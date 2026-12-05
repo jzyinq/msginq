@@ -111,6 +111,14 @@ class FakeSignalingHub implements SignalingAdapter {
     this.connections.get(connectionId)?.close();
   }
 
+  public emit(connectionId: string, message: SignalingMessage): void {
+    this.message(connectionId).emit(message);
+  }
+
+  public connection(connectionId: string): FakeConnection {
+    return this.message(connectionId);
+  }
+
   private message(connectionId: string): FakeConnection {
     const connection = this.connections.get(connectionId);
     if (!connection) throw new Error(`unknown connection ${connectionId}`);
@@ -587,6 +595,79 @@ describe('creator-controlled room sessions', () => {
     expect(close).toHaveBeenCalledOnce();
     expect(session.view().state).toBe('waiting');
     await session.leave();
+  });
+
+  it('does not send an old socket challenge through a replacement connection', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.bindIdentity('creator-socket', identity);
+    const peers = new FakePeerNetwork();
+    const session = createRoomSession(dependencies(
+      identity,
+      hub,
+      peers,
+      () => 1_000,
+    ));
+    await session.enter(null);
+    await vi.waitFor(() => {
+      expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(1);
+    });
+    const oldConnection = hub.connection('creator-socket');
+    const oldAuthenticationCount =
+      oldConnection.sent.filter((command) => command.type === 'authenticate').length;
+    const initialAuthentications =
+      hub.commands.filter((command) => command.type === 'authenticate').length;
+    const originalSign = crypto.subtle.sign.bind(crypto.subtle);
+    let release!: () => void;
+    let signStarted!: () => void;
+    let signFinished!: () => void;
+    const started = new Promise<void>((resolve) => { signStarted = resolve; });
+    const finished = new Promise<void>((resolve) => { signFinished = resolve; });
+    const delayedSign = new Promise<void>((resolve) => { release = resolve; });
+    let delayFirstSign = true;
+    const sign = vi.spyOn(crypto.subtle, 'sign').mockImplementation(
+      async (...args: Parameters<SubtleCrypto['sign']>) => {
+        const delayed = delayFirstSign;
+        if (delayFirstSign) {
+          delayFirstSign = false;
+          signStarted();
+          await delayedSign;
+        }
+        const result = await originalSign(...args);
+        if (delayed) signFinished();
+        return result;
+      },
+    );
+    try {
+      hub.emit('creator-socket', {
+        type: 'socket-challenge',
+        roomId: 'room-1',
+        connectionId: 'old-connection',
+        challengeId: 'old-challenge',
+        keyId: identity.keyId,
+        role: 'creator',
+      });
+      await started;
+      hub.drop('creator-socket');
+      await vi.waitFor(() => {
+        expect(hub.commands.filter((command) => command.type === 'authenticate'))
+          .toHaveLength(initialAuthentications + 1);
+      });
+      release();
+      await finished;
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(oldConnection.sent.filter((command) => command.type === 'authenticate'))
+        .toHaveLength(oldAuthenticationCount);
+      await vi.waitFor(() => {
+        expect(hub.commands.filter((command) => command.type === 'authenticate'))
+          .toHaveLength(initialAuthentications + 1);
+      });
+    } finally {
+      release();
+      sign.mockRestore();
+      await session.leave();
+    }
   });
   it('wires the verified remote roster reservation separately from the local reservation', async () => {
     const { creator, guest, peers, creatorIdentity } = await connectedRoom();

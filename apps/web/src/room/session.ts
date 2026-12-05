@@ -998,9 +998,13 @@ export function createRoomSession(
 
   const acceptGuestIntroduction = async (
     message: SignalingMessage,
+    isCurrent: () => boolean,
+    socket: SignalingConnection,
   ): Promise<void> => {
     if (role !== 'creator' || !admission || !identity) return;
     if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
+    const admittedBy = admission;
+    const ownerIdentity = identity;
     const inviteId = text(message.inviteId, 'invite ID');
     const guestKeyId = text(message.guestKeyId, 'guest key ID');
     const connectionId = text(message.connectionId, 'connection ID');
@@ -1011,11 +1015,13 @@ export function createRoomSession(
     } catch {
       return;
     }
+    if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     if (actualKeyId !== guestKeyId) return;
     let label: string | undefined;
     for (const [url, candidateLabel] of inviteLinks) {
       try {
         const material = await decodeInvite(new URL(url).hash);
+        if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
         if (material?.inviteId === inviteId) {
           label = candidateLabel;
           break;
@@ -1031,42 +1037,54 @@ export function createRoomSession(
       publicKey,
       label,
     };
+    if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     pendingGuests.set(connectionId, pending);
     try {
-      const token = await admission.issueChallenge(
+      const token = await admittedBy.issueChallenge(
         inviteId,
         guestKeyId,
         connectionId,
       );
-      await signaling?.send({
+      if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity ||
+          pendingGuests.get(connectionId) !== pending) return;
+      await socket.send({
         type: 'challenge',
         connectionId,
         token,
       });
     } catch {
-      pendingGuests.delete(connectionId);
+      if (pendingGuests.get(connectionId) === pending) {
+        pendingGuests.delete(connectionId);
+      }
     }
   };
 
   const acceptGuestProof = async (
     message: SignalingMessage,
+    isCurrent: () => boolean,
+    socket: SignalingConnection,
   ): Promise<void> => {
     if (role !== 'creator' || !admission) return;
     if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
+    const admittedBy = admission;
     const connectionId = text(message.connectionId, 'connection ID');
     const pending = pendingGuests.get(connectionId);
     if (!pending || typeof message.token !== 'string') return;
     try {
-      const reservation = await admission.acceptProof(message.token);
+      const reservation = await admittedBy.acceptProof(message.token);
+      if (!isCurrent() || admission !== admittedBy ||
+          pendingGuests.get(connectionId) !== pending) return;
       pending.reservation = reservation;
       reservations.set(pending.guestKeyId, reservation);
-      await signaling?.send({
+      await socket.send({
         type: 'reserve',
         connectionId,
         token: reservation.token,
       });
     } catch {
-      pendingGuests.delete(connectionId);
+      if (pendingGuests.get(connectionId) === pending) {
+        pendingGuests.delete(connectionId);
+      }
     }
   };
 
@@ -1162,7 +1180,11 @@ export function createRoomSession(
   };
 
   const handleSignal = async (message: SignalingMessage): Promise<void> => {
-    if (roomTerminal) return;
+    const epoch = roomEpoch;
+    const socket = signaling;
+    const isCurrent = (): boolean =>
+      epoch === roomEpoch && !roomTerminal && socket === signaling;
+    if (!isCurrent() || !socket) return;
     if (isMessageType(message, 'socket-challenge')) {
       const challengeRoomId = text(message.roomId, 'room ID');
       if (!identity || !signaling) return;
@@ -1197,7 +1219,8 @@ export function createRoomSession(
         keyId: identity.keyId,
         role: role as 'creator' | 'guest',
       });
-      await signaling.send({ type: 'authenticate', token });
+      if (!isCurrent()) return;
+      await socket.send({ type: 'authenticate', token });
       return;
     }
     if (isMessageType(message, 'room-opened') || isMessageType(message, 'room-resumed')) {
@@ -1260,11 +1283,11 @@ export function createRoomSession(
       return;
     }
     if (isMessageType(message, 'guest-introduction')) {
-      await acceptGuestIntroduction(message);
+      await acceptGuestIntroduction(message, isCurrent, socket);
       return;
     }
     if (isMessageType(message, 'join-proof')) {
-      await acceptGuestProof(message);
+      await acceptGuestProof(message, isCurrent, socket);
       return;
     }
     if (isMessageType(message, 'join-challenge')) {
@@ -1272,8 +1295,10 @@ export function createRoomSession(
         return;
       }
       try {
-        await admission.acceptChallenge(message.token);
+        const admittedBy = admission;
+        await admittedBy.acceptChallenge(message.token);
       } catch {
+        if (!isCurrent()) return;
         setState('offline', 'Join could not be completed');
       }
       return;
@@ -1345,6 +1370,7 @@ export function createRoomSession(
       } catch {
         return;
       }
+      if (!isCurrent()) return;
       if (
         verified.type !== 'member' ||
         verified.roomId !== roomId ||
@@ -1386,9 +1412,11 @@ export function createRoomSession(
             const welcome = pendingWelcome;
             pendingWelcome = undefined;
             await handlePeerFrame(creatorParticipant, creatorPeer, welcome);
+            if (!isCurrent()) return;
           }
         }
       }
+      if (!isCurrent()) return;
       startLiveness();
       return;
     }
@@ -1458,7 +1486,7 @@ export function createRoomSession(
       return;
     }
     if (isMessageType(message, 'heartbeat')) {
-      await signaling?.send({ type: 'heartbeat' });
+      if (isCurrent()) await socket.send({ type: 'heartbeat' });
       return;
     }
     if (
