@@ -84,6 +84,80 @@ export interface RoomEndFrame {
   readonly creatorKeyId: string;
 }
 
+export interface RosterMemberFrame {
+  readonly memberId: string;
+  readonly keyId: string;
+  readonly role: 'guest';
+  readonly alias: string;
+  readonly connectionId: string;
+  readonly credential: string;
+  readonly publicKey: JsonWebKey;
+}
+
+export interface RosterFrame {
+  readonly v: 1;
+  readonly type: 'roster';
+  readonly roomId: string;
+  readonly creatorKeyId: string;
+  readonly revision: number;
+  readonly members: readonly RosterMemberFrame[];
+}
+
+export type RosterUpdateFrame = RosterFrame;
+
+export interface RosterDataFrame {
+  readonly v: 1;
+  readonly type: 'roster';
+  readonly roomId: string;
+  readonly creatorKeyId: string;
+  readonly revision: number;
+  readonly credential: string;
+}
+
+export type RosterUpdateDataFrame = RosterDataFrame;
+
+export interface GuestLeaveFrame {
+  readonly v: 1;
+  readonly type: 'guest-leave';
+  readonly roomId: string;
+  readonly guestKeyId: string;
+  readonly memberId: string;
+}
+
+export interface GuestLeaveDataFrame extends GuestLeaveFrame {
+  readonly credential: string;
+}
+
+export interface LivenessChallengeFrame {
+  readonly v: 1;
+  readonly type: 'liveness-challenge';
+  readonly roomId: string;
+  readonly fromKeyId: string;
+  readonly toKeyId: string;
+  readonly nonce: string;
+}
+
+export interface LivenessChallengeDataFrame extends LivenessChallengeFrame {
+  readonly credential: string;
+}
+
+export interface LivenessResponseFrame {
+  readonly v: 1;
+  readonly type: 'liveness-response';
+  readonly roomId: string;
+  readonly fromKeyId: string;
+  readonly toKeyId: string;
+  readonly nonce: string;
+}
+
+export interface LivenessResponseDataFrame extends LivenessResponseFrame {
+  readonly credential: string;
+}
+
+export interface SignedRoomEndDataFrame extends RoomEndFrame {
+  readonly credential: string;
+}
+
 export interface SocketAuthFrame {
   readonly v: 1;
   readonly type: 'socket-auth';
@@ -102,6 +176,10 @@ export type SignedFrame =
   | OfferFrame
   | AnswerFrame
   | RoomEndFrame
+  | RosterFrame
+  | GuestLeaveFrame
+  | LivenessChallengeFrame
+  | LivenessResponseFrame
   | SocketAuthFrame;
 
 export type SignalFrame =
@@ -112,7 +190,15 @@ export type SignalFrame =
   | RoomEndFrame
   | SocketAuthFrame;
 
-export type DataFrame = MemberFrame | WelcomeFrame | RoomEndFrame;
+export type DataFrame =
+  | MemberFrame
+  | WelcomeFrame
+  | RoomEndFrame
+  | SignedRoomEndDataFrame
+  | RosterDataFrame
+  | GuestLeaveDataFrame
+  | LivenessChallengeDataFrame
+  | LivenessResponseDataFrame;
 
 interface CompactJws {
   readonly signingInput: Uint8Array;
@@ -126,6 +212,8 @@ const maxCompactTokenBytes = 256 * 1024;
 const maxSdpBytes = 128 * 1024;
 const maxWelcomeCredentialBytes = 16 * 1024;
 const maxWelcomeMessageBytes = 8 * 1024;
+const maxControlCredentialBytes = 64 * 1024;
+const maxRosterMembers = 5;
 
 function invalid(message: string): never {
   throw new TypeError(message);
@@ -293,6 +381,113 @@ function parseSignedFrame(input: unknown): SignedFrame {
         openingMessage: input.openingMessage,
       };
     }
+    case 'roster': {
+      const { roomId } = commonFrame(input, 'roster', [
+        'creatorKeyId',
+        'revision',
+        'members',
+      ]);
+      const creatorKeyId = requireKeyId(input.creatorKeyId, 'creator key ID');
+      if (
+        !Number.isSafeInteger(input.revision) ||
+        (input.revision as number) < 0
+      ) {
+        invalid('invalid roster revision');
+      }
+      if (
+        !Array.isArray(input.members) ||
+        input.members.length > maxRosterMembers
+      ) {
+        invalid('invalid roster members');
+      }
+      const members: RosterMemberFrame[] = [];
+      for (const value of input.members) {
+        if (!isRecord(value)) {
+          invalid('invalid roster member');
+        }
+        requireExactKeys(value, [
+          'memberId',
+          'keyId',
+          'role',
+          'alias',
+          'connectionId',
+          'credential',
+          'publicKey',
+        ]);
+        if (value.role !== 'guest') {
+          invalid('invalid roster member role');
+        }
+        const credential = requireText(
+          value.credential,
+          'roster member credential',
+          maxWelcomeCredentialBytes,
+        );
+        parseCompactJws(credential, 'ES256', 64);
+        members.push({
+          memberId: requireIdentifier(value.memberId, 'roster member ID'),
+          keyId: requireKeyId(value.keyId, 'roster member key ID'),
+          role: 'guest',
+          alias: requireText(value.alias, 'roster member alias', 128),
+          connectionId: requireIdentifier(
+            value.connectionId,
+            'roster member connection ID',
+          ),
+          credential,
+          publicKey: validatePublicJwk(value.publicKey),
+        });
+      }
+      return {
+        v: 1,
+        type: 'roster',
+        roomId,
+        creatorKeyId,
+        revision: input.revision as number,
+        members,
+      };
+    }
+    case 'guest-leave': {
+      const { roomId } = commonFrame(input, 'guest-leave', [
+        'guestKeyId',
+        'memberId',
+      ]);
+      return {
+        v: 1,
+        type: 'guest-leave',
+        roomId,
+        guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
+        memberId: requireIdentifier(input.memberId, 'member ID'),
+      };
+    }
+    case 'liveness-challenge': {
+      const { roomId } = commonFrame(input, 'liveness-challenge', [
+        'fromKeyId',
+        'toKeyId',
+        'nonce',
+      ]);
+      return {
+        v: 1,
+        type: 'liveness-challenge',
+        roomId,
+        fromKeyId: requireKeyId(input.fromKeyId, 'liveness sender key ID'),
+        toKeyId: requireKeyId(input.toKeyId, 'liveness recipient key ID'),
+        nonce: requireIdentifier(input.nonce, 'liveness nonce'),
+      };
+    }
+    case 'liveness-response': {
+      const { roomId } = commonFrame(input, 'liveness-response', [
+        'fromKeyId',
+        'toKeyId',
+        'nonce',
+      ]);
+      return {
+        v: 1,
+        type: 'liveness-response',
+        roomId,
+        fromKeyId: requireKeyId(input.fromKeyId, 'liveness sender key ID'),
+        toKeyId: requireKeyId(input.toKeyId, 'liveness recipient key ID'),
+        nonce: requireIdentifier(input.nonce, 'liveness nonce'),
+      };
+    }
     case 'offer': {
       const { roomId } = commonFrame(input, 'offer', [
         'attemptId',
@@ -395,13 +590,124 @@ function parseSignedFrame(input: unknown): SignedFrame {
 
 export function parseSignal(input: unknown): SignalFrame {
   const frame = parseSignedFrame(input);
-  if (frame.type === 'member' || frame.type === 'welcome') {
+  if (
+    frame.type === 'member' ||
+    frame.type === 'welcome' ||
+    frame.type === 'roster' ||
+    frame.type === 'guest-leave' ||
+    frame.type === 'liveness-challenge' ||
+    frame.type === 'liveness-response'
+  ) {
     return invalid('data-channel frame in signaling input');
   }
   return frame;
 }
 
+function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefined {
+  const type = input.type;
+  if (
+    type !== 'room-end' &&
+    type !== 'roster' &&
+    type !== 'guest-leave' &&
+    type !== 'liveness-challenge' &&
+    type !== 'liveness-response'
+  ) {
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(input, 'credential')) {
+    return undefined;
+  }
+  const credential = requireText(
+    input.credential,
+    'control credential',
+    maxControlCredentialBytes,
+  );
+  parseCompactJws(credential, 'ES256', 64);
+  if (type === 'room-end') {
+    const { roomId } = commonFrame(input, 'room-end', [
+      'creatorKeyId',
+      'credential',
+    ]);
+    return {
+      v: 1,
+      type: 'room-end',
+      roomId,
+      creatorKeyId: requireKeyId(input.creatorKeyId, 'creator key ID'),
+      credential,
+    };
+  }
+  if (type === 'roster') {
+    const { roomId } = commonFrame(input, 'roster', [
+      'creatorKeyId',
+      'revision',
+      'credential',
+    ]);
+    if (
+      !Number.isSafeInteger(input.revision) ||
+      (input.revision as number) < 0
+    ) {
+      invalid('invalid roster revision');
+    }
+    return {
+      v: 1,
+      type: 'roster',
+      roomId,
+      creatorKeyId: requireKeyId(input.creatorKeyId, 'creator key ID'),
+      revision: input.revision as number,
+      credential,
+    };
+  }
+  if (type === 'guest-leave') {
+    const { roomId } = commonFrame(input, 'guest-leave', [
+      'guestKeyId',
+      'memberId',
+      'credential',
+    ]);
+    return {
+      v: 1,
+      type: 'guest-leave',
+      roomId,
+      guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
+      memberId: requireIdentifier(input.memberId, 'member ID'),
+      credential,
+    };
+  }
+  const { roomId } = commonFrame(input, type, [
+    'fromKeyId',
+    'toKeyId',
+    'nonce',
+    'credential',
+  ]);
+  const fromKeyId = requireKeyId(input.fromKeyId, 'liveness sender key ID');
+  const toKeyId = requireKeyId(input.toKeyId, 'liveness recipient key ID');
+  const nonce = requireIdentifier(input.nonce, 'liveness nonce');
+  if (type === 'liveness-challenge') {
+    return {
+      v: 1,
+      type: 'liveness-challenge',
+      roomId,
+      fromKeyId,
+      toKeyId,
+      nonce,
+      credential,
+    };
+  }
+  return {
+    v: 1,
+    type: 'liveness-response',
+    roomId,
+    fromKeyId,
+    toKeyId,
+    nonce,
+    credential,
+  };
+}
+
 export function parseData(input: unknown): DataFrame {
+  if (isRecord(input)) {
+    const envelope = parseDataEnvelope(input);
+    if (envelope) return envelope;
+  }
   const frame = parseSignedFrame(input);
   if (
     frame.type !== 'member' &&

@@ -273,6 +273,120 @@ describe('wire protocol', () => {
     expect(() => parseData({ ...welcome, extra: true })).toThrow();
   });
 
+  it('accepts bounded signed roster, departure, liveness, and closure data frames', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const guestMember = {
+      v: 1 as const,
+      type: 'member' as const,
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      memberId: 'member-1',
+      alias: 'guest',
+      reservationId: 'reservation-1',
+    };
+    const roster = {
+      v: 1 as const,
+      type: 'roster' as const,
+      roomId: 'room-1',
+      creatorKeyId: creator.keyId,
+      revision: 1,
+      members: [
+        {
+          memberId: guestMember.memberId,
+          keyId: guest.keyId,
+          role: 'guest' as const,
+          alias: guestMember.alias,
+          connectionId: 'guest-socket',
+          credential: await signFrame(creator, guestMember),
+          publicKey: guest.publicKey,
+        },
+      ],
+    };
+    const rosterCredential = await signFrame(creator, roster);
+    expect(parseData({
+      v: 1,
+      type: 'roster',
+      roomId: 'room-1',
+      creatorKeyId: creator.keyId,
+      revision: 1,
+      credential: rosterCredential,
+    })).toMatchObject({
+      type: 'roster',
+      revision: 1,
+    });
+
+    const departure = {
+      v: 1 as const,
+      type: 'guest-leave' as const,
+      roomId: 'room-1',
+      guestKeyId: guest.keyId,
+      memberId: guestMember.memberId,
+    };
+    const departureCredential = await signFrame(guest, departure);
+    expect(parseData({
+      ...departure,
+      credential: departureCredential,
+    })).toMatchObject({
+      type: 'guest-leave',
+      guestKeyId: guest.keyId,
+    });
+
+    const challenge = {
+      v: 1 as const,
+      type: 'liveness-challenge' as const,
+      roomId: 'room-1',
+      fromKeyId: guest.keyId,
+      toKeyId: creator.keyId,
+      nonce: 'nonce-1',
+    };
+    const response = {
+      v: 1 as const,
+      type: 'liveness-response' as const,
+      roomId: 'room-1',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      nonce: 'nonce-1',
+    };
+    expect(parseData({
+      ...challenge,
+      credential: await signFrame(guest, challenge),
+    })).toMatchObject({ type: 'liveness-challenge' });
+    expect(parseData({
+      ...response,
+      credential: await signFrame(creator, response),
+    })).toMatchObject({ type: 'liveness-response' });
+
+    const end = {
+      v: 1 as const,
+      type: 'room-end' as const,
+      roomId: 'room-1',
+      creatorKeyId: creator.keyId,
+    };
+    expect(parseData({
+      ...end,
+      credential: await signFrame(creator, end),
+    })).toMatchObject({ type: 'room-end' });
+
+    expect(() => parseData({
+      v: 1,
+      type: 'liveness-response',
+      roomId: 'room-1',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      nonce: 'nonce-1',
+      credential: 'x'.repeat(16 * 1024),
+    })).toThrow();
+    expect(() => parseData({
+      ...roster,
+      members: Array.from({ length: 6 }, (_, index) => ({
+        ...roster.members[0],
+        memberId: `member-${index}`,
+      })),
+    })).toThrow();
+  });
+
   it('binds authenticated socket proofs to the room, socket, challenge, key and role', async () => {
     const identity = await createIdentity();
     const frame = {

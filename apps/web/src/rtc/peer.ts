@@ -58,6 +58,7 @@ export interface PeerOptions {
    */
   readonly iceServers: readonly RTCIceServer[];
   readonly identity?: Identity;
+  readonly localMemberId?: string;
   readonly attemptId?: string;
   readonly reservationId?: string;
   readonly channelLabel?: string;
@@ -80,6 +81,7 @@ export interface PeerOptions {
     frame: SignalFrame,
   ) => Promise<SignalFrame | void>;
   readonly onFrame?: (frame: DataFrame) => void | Promise<void>;
+  readonly onReadyChange?: (ready: boolean) => void;
   readonly authenticatePeer?: (
     context: PeerAuthenticationContext,
   ) => boolean | Promise<boolean>;
@@ -395,6 +397,9 @@ export function createPeer(options: PeerOptions): PeerSession {
   if (options.reservationId !== undefined) {
     requireIdentifier(options.reservationId, 'reservation ID');
   }
+  if (options.localMemberId !== undefined) {
+    requireIdentifier(options.localMemberId, 'local member ID');
+  }
   const creatorKeyId = options.creatorKeyId;
   const creatorPublicKey = options.creatorPublicKey;
   const remoteIsCreator = options.remoteRole === 'creator';
@@ -432,6 +437,16 @@ export function createPeer(options: PeerOptions): PeerSession {
   let authorityVerified = false;
   let authorityVerification: Promise<void> | undefined;
   let terminate: () => void = () => undefined;
+
+  const setReady = (value: boolean): void => {
+    if (ready === value) return;
+    ready = value;
+    try {
+      options.onReadyChange?.(value);
+    } catch {
+      // Session observers must not break peer lifecycle.
+    }
+  };
 
   const isLive = (generation: number): boolean =>
     !closed && lifecycle === generation;
@@ -522,7 +537,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       !remoteDescription ||
       !authorityVerified
     ) {
-      ready = false;
+      setReady(false);
       return;
     }
     const selectedRelay = await selectedPairIsRelay(connection);
@@ -530,7 +545,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     relayVerified = selectedRelay;
     if (!relayVerified) {
       authenticated = false;
-      ready = false;
+      setReady(false);
       return;
     }
     if (options.authenticatePeer) {
@@ -568,7 +583,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       authenticated = true;
     }
     if (!isLive(generation)) return;
-    ready = relayVerified && authenticated && channel.readyState === 'open';
+    setReady(relayVerified && authenticated && channel.readyState === 'open');
   };
 
   const scheduleReadyCheck = (): void => {
@@ -608,7 +623,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       void handleDataFrame(event).catch(() => undefined);
     };
     candidate.onclose = () => {
-      ready = false;
+      setReady(false);
       relayVerified = false;
       authenticated = false;
     };
@@ -630,11 +645,30 @@ export function createPeer(options: PeerOptions): PeerSession {
         options.reservationId !== undefined
       );
     }
-    if (!remoteIsCreator) return false;
+    if (frame.type === 'roster') {
+      return (
+        remoteIsCreator &&
+        options.localRole === 'guest' &&
+        frame.creatorKeyId === creatorKeyId
+      );
+    }
+    if (frame.type === 'guest-leave') {
+      return (
+        !remoteIsCreator &&
+        options.localRole === 'creator' &&
+        frame.guestKeyId === options.remoteKeyId &&
+        frame.memberId === options.rosterMember.memberId
+      );
+    }
+    if (
+      frame.type !== 'liveness-challenge' &&
+      frame.type !== 'liveness-response'
+    ) {
+      return false;
+    }
     return (
-      options.localRole === 'guest' &&
-      options.reservationId !== undefined &&
-      frame.guestKeyId === options.localKeyId
+      frame.fromKeyId === options.remoteKeyId &&
+      frame.toKeyId === options.localKeyId
     );
   };
 
@@ -664,6 +698,76 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (!isLive(generation) || !dataFrameAllowed(frame)) {
       return;
     }
+    if (frame.type === 'room-end' && 'credential' in frame) {
+      try {
+        const signed = await verifyFrame(frame.credential, creatorPublicKey);
+        if (
+          !isLive(generation) ||
+          signed.type !== 'room-end' ||
+          signed.roomId !== frame.roomId ||
+          signed.creatorKeyId !== frame.creatorKeyId
+        ) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    if (frame.type === 'room-end' && !('credential' in frame)) {
+      return;
+    }
+    if (frame.type === 'roster') {
+      try {
+        const signed = await verifyFrame(frame.credential, creatorPublicKey);
+        if (
+          !isLive(generation) ||
+          signed.type !== 'roster' ||
+          signed.roomId !== frame.roomId ||
+          signed.creatorKeyId !== frame.creatorKeyId ||
+          signed.revision !== frame.revision
+        ) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    if (frame.type === 'guest-leave') {
+      try {
+        const signed = await verifyFrame(frame.credential, options.remotePublicKey);
+        if (
+          !isLive(generation) ||
+          signed.type !== 'guest-leave' ||
+          signed.roomId !== frame.roomId ||
+          signed.guestKeyId !== frame.guestKeyId ||
+          signed.memberId !== frame.memberId
+        ) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    if (
+      frame.type === 'liveness-challenge' ||
+      frame.type === 'liveness-response'
+    ) {
+      try {
+        const signed = await verifyFrame(frame.credential, options.remotePublicKey);
+        if (
+          !isLive(generation) ||
+          signed.type !== frame.type ||
+          signed.roomId !== frame.roomId ||
+          signed.fromKeyId !== frame.fromKeyId ||
+          signed.toKeyId !== frame.toKeyId ||
+          signed.nonce !== frame.nonce
+        ) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
     if (frame.type === 'welcome') {
       let credential: Awaited<ReturnType<typeof verifyFrame>>;
       try {
@@ -676,7 +780,7 @@ export function createPeer(options: PeerOptions): PeerSession {
         credential.type !== 'member' ||
         credential.roomId !== options.roomId ||
         credential.guestKeyId !== options.localKeyId ||
-        credential.memberId !== options.memberId ||
+        credential.memberId !== (options.localMemberId ?? options.memberId) ||
         credential.reservationId !== options.reservationId
       ) {
         return;
@@ -964,6 +1068,9 @@ export function createPeer(options: PeerOptions): PeerSession {
       return false;
     }
     if (parsed.roomId !== options.roomId) return false;
+    if (parsed.type === 'room-end' && !('credential' in parsed)) {
+      return false;
+    }
     if (parsed.type === 'room-end') {
       if (!localIsCreator || parsed.creatorKeyId !== creatorKeyId) return false;
     } else if (parsed.type === 'welcome') {
@@ -974,9 +1081,27 @@ export function createPeer(options: PeerOptions): PeerSession {
       ) {
         return false;
       }
+    } else if (parsed.type === 'roster') {
+      if (
+        !localIsCreator ||
+        options.remoteRole !== 'guest' ||
+        parsed.creatorKeyId !== creatorKeyId
+      ) {
+        return false;
+      }
+    } else if (parsed.type === 'guest-leave') {
+      if (
+        localIsCreator ||
+        options.remoteRole !== 'creator' ||
+        parsed.guestKeyId !== options.localKeyId
+      ) {
+        return false;
+      }
     } else if (
-      !localIsCreator ||
-      parsed.guestKeyId !== options.remoteKeyId
+      (parsed.type === 'liveness-challenge' ||
+        parsed.type === 'liveness-response') &&
+      (parsed.fromKeyId !== options.localKeyId ||
+        parsed.toKeyId !== options.remoteKeyId)
     ) {
       return false;
     }
@@ -984,7 +1109,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       channel.send(JSON.stringify(parsed));
       return true;
     } catch {
-      ready = false;
+      setReady(false);
       return false;
     }
   };
@@ -997,7 +1122,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     gatheringCancellations.clear();
     connection.onicegatheringstatechange = null;
     for (const cancel of cancellations) cancel();
-    ready = false;
+    setReady(false);
     relayVerified = false;
     authenticated = false;
     try {

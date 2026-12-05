@@ -1,0 +1,1715 @@
+import {
+  createIdentity,
+  decodeInvite,
+  keyId,
+  signFrame,
+  verifyFrame,
+  type DataFrame,
+  type Identity,
+  type Invite,
+  type MemberFrame,
+  type RosterDataFrame,
+  type RosterFrame,
+  type RosterMemberFrame,
+  type SignalFrame,
+} from '@msginq/protocol';
+
+import {
+  createAdmission,
+  type Admission,
+  type ReservationResult,
+  type Welcome,
+} from './admission';
+import {
+  createMesh,
+  type Mesh,
+  type MeshRosterMember,
+} from '../rtc/mesh';
+import {
+  createPeer,
+  type PeerOptions,
+  type PeerSession,
+} from '../rtc/peer';
+import {
+  type SignalingAdapter,
+  type SignalingConnection,
+  type SignalingMessage,
+} from '../rtc/signaling';
+
+const defaultLivenessIntervalMs = 5_000;
+const defaultLivenessTimeoutMs = 15_000;
+const defaultReconnectWindowMs = 30_000;
+const defaultBaseUrl = 'https://msg.inq.pm/';
+
+export type RoomState =
+  | 'idle'
+  | 'creating'
+  | 'joining'
+  | 'waiting'
+  | 'connected'
+  | 'reconnecting'
+  | 'offline'
+  | 'full'
+  | 'no-conversation'
+  | 'ended'
+  | 'error';
+
+export type RoomRole = 'creator' | 'guest' | null;
+export type Presence = 'online' | 'offline' | 'pending';
+
+export interface RoomPerson {
+  readonly memberId: string;
+  readonly keyId: string;
+  readonly alias: string;
+  readonly role: 'creator' | 'guest';
+  readonly inviteLabel?: string;
+  readonly presence: Presence;
+  readonly typing: boolean;
+}
+
+export interface RoomTranscriptEntry {
+  readonly id: string;
+  readonly authorId: string;
+  readonly text: string;
+  readonly kind: 'opening';
+}
+
+export interface RoomComposerView {
+  readonly available: boolean;
+}
+
+export interface RoomView {
+  readonly state: RoomState;
+  readonly role: RoomRole;
+  readonly people: readonly RoomPerson[];
+  readonly transcript: readonly RoomTranscriptEntry[];
+  readonly composer: RoomComposerView;
+  readonly composerAvailable: boolean;
+  readonly error?: string;
+}
+
+export interface SessionDependencies {
+  readonly signaling: SignalingAdapter;
+  readonly identity?: Identity;
+  readonly createIdentity?: () => Promise<Identity>;
+  readonly openingMessage?: string;
+  readonly baseUrl?: string;
+  readonly iceServers?: readonly RTCIceServer[];
+  readonly now?: () => number;
+  readonly createPeer?: (options: PeerOptions) => PeerSession;
+  readonly livenessIntervalMs?: number;
+  readonly livenessTimeoutMs?: number;
+  readonly reconnectWindowMs?: number;
+}
+
+export interface RoomSession {
+  enter(invite: Invite | null): Promise<void>;
+  subscribe(listener: (state: RoomView) => void): () => void;
+  invite(): { label: string; url: string };
+  leave(): Promise<void>;
+  view(): RoomView;
+}
+
+interface Participant {
+  readonly memberId: string;
+  readonly keyId: string;
+  readonly role: 'creator' | 'guest';
+  alias: string;
+  inviteLabel?: string;
+  credential?: string;
+  publicKey: JsonWebKey;
+  connectionId?: string;
+  reservationId?: string;
+  presence: Presence;
+}
+
+interface PendingGuest {
+  readonly inviteId: string;
+  readonly guestKeyId: string;
+  readonly connectionId: string;
+  readonly publicKey: JsonWebKey;
+  label?: string;
+  reservation?: ReservationResult;
+}
+
+interface LivenessState {
+  readonly peer: PeerSession;
+  readonly remoteKeyId: string;
+  readonly pending: Set<string>;
+  lastReceivedAt: number;
+}
+
+function invalid(message: string): never {
+  throw new TypeError(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown, field: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 256 ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
+    invalid(`invalid ${field}`);
+  }
+  return value;
+}
+
+function numberValue(value: unknown, field: string): number {
+  if (!Number.isFinite(value) || typeof value !== 'number' || value < 0) {
+    invalid(`invalid ${field}`);
+  }
+  return value;
+}
+
+function boundedDuration(value: number | undefined, fallback: number): number {
+  const result = value ?? fallback;
+  if (!Number.isInteger(result) || result <= 0 || result > 24 * 60 * 60 * 1000) {
+    throw new RangeError('invalid session duration');
+  }
+  return result;
+}
+
+function parseIceServers(value: unknown): RTCIceServer[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) {
+    invalid('invalid TURN servers');
+  }
+  return value.map((entry) => {
+    if (!isRecord(entry)) invalid('invalid TURN server');
+    const rawUrls = entry.urls;
+    const urls =
+      typeof rawUrls === 'string'
+        ? [rawUrls]
+        : Array.isArray(rawUrls)
+          ? rawUrls
+          : invalid('invalid TURN server URLs');
+    if (
+      urls.length === 0 ||
+      urls.length > 8 ||
+      urls.some(
+        (url) =>
+          typeof url !== 'string' ||
+          url.length === 0 ||
+          url.length > 2048 ||
+          !/^turns?:[^\s]+$/u.test(url),
+      )
+    ) {
+      invalid('invalid TURN server URLs');
+    }
+    const username = entry.username;
+    const credential = entry.credential;
+    if (
+      (username !== undefined &&
+        (typeof username !== 'string' || username.length > 512)) ||
+      (credential !== undefined &&
+        (typeof credential !== 'string' || credential.length > 512))
+    ) {
+      invalid('invalid TURN server credentials');
+    }
+    return {
+      urls: [...urls],
+      ...(username === undefined ? {} : { username }),
+      ...(credential === undefined ? {} : { credential }),
+    };
+  });
+}
+
+function randomIdentifier(): string {
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi) throw new Error('Web Crypto is unavailable');
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+function peerKey(localKeyId: string, remoteKeyId: string): string {
+  return `${localKeyId}\u0000${remoteKeyId}`;
+}
+
+function isMessageType(message: SignalingMessage, type: string): boolean {
+  return message.type === type;
+}
+
+function objectMessage(message: SignalingMessage, field: string): Record<string, unknown> {
+  const value = message[field];
+  if (!isRecord(value)) invalid(`invalid signaling ${field}`);
+  return value;
+}
+
+export function createRoomSession(
+  dependencies: SessionDependencies,
+): RoomSession {
+  if (!dependencies.signaling || typeof dependencies.signaling.connect !== 'function') {
+    invalid('signaling adapter is required');
+  }
+  const now = dependencies.now ?? (() => Date.now());
+  const livenessIntervalMs = boundedDuration(
+    dependencies.livenessIntervalMs,
+    defaultLivenessIntervalMs,
+  );
+  const livenessTimeoutMs = boundedDuration(
+    dependencies.livenessTimeoutMs,
+    defaultLivenessTimeoutMs,
+  );
+  const reconnectWindowMs = boundedDuration(
+    dependencies.reconnectWindowMs,
+    defaultReconnectWindowMs,
+  );
+  const peerFactory = dependencies.createPeer ?? createPeer;
+  const initialIceServers = [...(dependencies.iceServers ?? [])];
+
+  let identity: Identity | undefined = dependencies.identity;
+  let role: RoomRole = null;
+  let roomId: string | undefined;
+  let creatorKeyId: string | undefined;
+  let invite: Invite | undefined;
+  let admission: Admission | undefined;
+  let signaling: SignalingConnection | undefined;
+  let unsubscribeSignaling: (() => void) | undefined;
+  let unsubscribeSignalingClose: (() => void) | undefined;
+  let signalingGeneration = 0;
+  let signalingRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  let signalingReconnectInFlight = false;
+  let mesh: Mesh | undefined;
+  let iceServers = initialIceServers;
+  let rebindingPeers = false;
+  let localConnectionId: string | undefined;
+  let needsPeerRebind = false;
+  let creatorConnectionId: string | undefined;
+  let localReservationId: string | undefined;
+  let localMember: MemberFrame | undefined;
+  let pendingWelcome: Extract<DataFrame, { type: 'welcome' }> | undefined;
+  let roomTerminal = false;
+  let enterResolve: (() => void) | undefined;
+  let enterReject: ((reason: unknown) => void) | undefined;
+  let livenessTimer: ReturnType<typeof setInterval> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let rosterRevision = 0;
+  let receivedRosterRevision = -1;
+  let openingTranscriptAdded = false;
+  let view: RoomView = {
+    state: 'idle',
+    role: null,
+    people: [],
+    transcript: [],
+    composer: { available: false },
+    composerAvailable: false,
+  };
+  const listeners = new Set<(state: RoomView) => void>();
+  const participants = new Map<string, Participant>();
+  const pendingGuests = new Map<string, PendingGuest>();
+  const reservations = new Map<string, ReservationResult>();
+  const peers = new Map<string, PeerSession>();
+  const liveness = new Map<string, LivenessState>();
+  const inviteLinks = new Map<string, string>();
+  const welcomeByGuest = new Map<string, Welcome>();
+  const welcomeSent = new Set<string>();
+
+  const currentTime = (): number => numberValue(now(), 'session clock');
+
+  const composerAvailable = (state: RoomState): boolean => {
+    if (state !== 'connected') return false;
+    if (role === 'guest') return true;
+    return [...participants.values()].some(
+      (participant) =>
+        participant.role === 'guest' && participant.presence === 'online',
+    );
+  };
+
+  const publish = (
+    nextState: RoomState = view.state,
+    error?: string,
+  ): void => {
+    const people = [...participants.values()].map((participant) => ({
+      memberId: participant.memberId,
+      keyId: participant.keyId,
+      alias: participant.alias,
+      role: participant.role,
+      ...(participant.inviteLabel
+        ? { inviteLabel: participant.inviteLabel }
+        : {}),
+      presence: participant.presence,
+      typing: false,
+    }));
+    const available = composerAvailable(nextState);
+    view = {
+      state: nextState,
+      role,
+      people,
+      transcript: [...view.transcript],
+      composer: { available },
+      composerAvailable: available,
+      ...(error ? { error } : {}),
+    };
+    for (const listener of [...listeners]) listener(view);
+  };
+
+  const setState = (nextState: RoomState, error?: string): void => {
+    publish(nextState, error);
+  };
+
+  const addOpeningTranscript = (memberId: string, openingMessage: string): void => {
+    if (openingTranscriptAdded || openingMessage.length === 0) return;
+    openingTranscriptAdded = true;
+    view = {
+      ...view,
+      transcript: [{
+        id: `opening:${memberId}`,
+        authorId: memberId,
+        text: openingMessage,
+        kind: 'opening',
+      }],
+    };
+  };
+
+  const setPresence = (
+    keyIdValue: string,
+    presence: Presence,
+  ): void => {
+    const participant = participants.get(keyIdValue);
+    if (!participant || participant.presence === presence) return;
+    participant.presence = presence;
+    const nextState =
+      role === 'guest' &&
+      keyIdValue === creatorKeyId &&
+      presence === 'offline' &&
+      view.state === 'connected'
+        ? 'reconnecting'
+        : view.state;
+    publish(nextState);
+  };
+
+  const closeReconnectTimer = (): void => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+  };
+
+  const clearRoomState = (): void => {
+    if (livenessTimer) {
+      clearInterval(livenessTimer);
+      livenessTimer = undefined;
+    }
+    closeReconnectTimer();
+    mesh?.close();
+    mesh = undefined;
+    peers.clear();
+    liveness.clear();
+    participants.clear();
+    pendingGuests.clear();
+    reservations.clear();
+    inviteLinks.clear();
+    welcomeByGuest.clear();
+    welcomeSent.clear();
+    admission = undefined;
+    invite = undefined;
+    roomId = undefined;
+    creatorKeyId = undefined;
+    localConnectionId = undefined;
+    needsPeerRebind = false;
+    creatorConnectionId = undefined;
+    localReservationId = undefined;
+    localMember = undefined;
+    pendingWelcome = undefined;
+    rosterRevision = 0;
+    receivedRosterRevision = -1;
+    identity = undefined;
+    openingTranscriptAdded = false;
+    role = null;
+    view = {
+      state: 'ended',
+      role: null,
+      people: [],
+      transcript: [],
+      composer: { available: false },
+      composerAvailable: false,
+    };
+    for (const listener of [...listeners]) listener(view);
+  };
+
+  const terminal = (): void => {
+    if (roomTerminal) return;
+    roomTerminal = true;
+    signalingGeneration += 1;
+    if (signalingRetryTimer) {
+      clearTimeout(signalingRetryTimer);
+      signalingRetryTimer = undefined;
+    }
+    unsubscribeSignaling?.();
+    unsubscribeSignaling = undefined;
+    unsubscribeSignalingClose?.();
+    unsubscribeSignalingClose = undefined;
+    signaling?.close();
+    signaling = undefined;
+    clearRoomState();
+  };
+
+  const rejectEnter = (reason: unknown): void => {
+    const reject = enterReject;
+    enterResolve = undefined;
+    enterReject = undefined;
+    reject?.(reason);
+  };
+
+  const resolveEnter = (): void => {
+    const resolve = enterResolve;
+    enterResolve = undefined;
+    enterReject = undefined;
+    resolve?.();
+  };
+
+  const rosterEntries = (): RosterMemberFrame[] =>
+    [...participants.values()]
+      .filter(
+        (participant): participant is Participant & {
+          credential: string;
+          connectionId: string;
+        } =>
+          participant.role === 'guest' &&
+          participant.credential !== undefined &&
+          participant.connectionId !== undefined,
+      )
+      .map((participant) => ({
+        memberId: participant.memberId,
+        keyId: participant.keyId,
+        role: 'guest',
+        alias: participant.alias,
+        connectionId: participant.connectionId,
+        credential: participant.credential,
+        publicKey: participant.publicKey,
+      }));
+
+  const rosterForMesh = (): MeshRosterMember[] =>
+    [...participants.values()]
+      .filter(
+        (participant) =>
+          participant.keyId !== identity?.keyId &&
+          participant.connectionId !== undefined &&
+          (participant.role === 'creator' || participant.credential !== undefined),
+      )
+      .map((participant) => ({
+        memberId: participant.memberId,
+        keyId: participant.keyId,
+        role: participant.role,
+        ...(participant.credential
+          ? { credential: participant.credential }
+          : {}),
+        publicKey: participant.publicKey,
+      }));
+
+  const updateMeshRoster = (): void => {
+    mesh?.updateRoster(rosterForMesh());
+  };
+
+  const sendSignal = async (
+    signal: {
+      readonly token: string;
+      readonly connectionId: string;
+    },
+  ): Promise<void> => {
+    await signaling?.send({
+      type: 'signal',
+      token: signal.token,
+      connectionId: signal.connectionId,
+    });
+  };
+
+  const sendRoster = async (peer: PeerSession): Promise<void> => {
+    if (!identity || !roomId || role !== 'creator' || !peer.ready) return;
+    const frame: RosterFrame = {
+      v: 1,
+      type: 'roster',
+      roomId,
+      creatorKeyId: identity.keyId,
+      revision: rosterRevision,
+      members: rosterEntries(),
+    };
+    const credential = await signFrame(identity, frame);
+    if (roomTerminal || !peer.ready) return;
+    peer.send({
+      v: 1,
+      type: 'roster',
+      roomId,
+      creatorKeyId: identity.keyId,
+      revision: rosterRevision,
+      credential,
+    });
+  };
+
+  const sendWelcome = async (
+    participant: Participant,
+    peer: PeerSession,
+  ): Promise<void> => {
+    if (
+      role !== 'creator' ||
+      participant.role !== 'guest' ||
+      !identity ||
+      !peer.ready ||
+      welcomeSent.has(participant.keyId)
+    ) {
+      return;
+    }
+    const welcome = welcomeByGuest.get(participant.keyId);
+    if (!welcome) return;
+    if (
+      peer.send({
+        v: 1,
+        type: 'welcome',
+        roomId: roomId as string,
+        credential: welcome.credential,
+        openingMessage: welcome.openingMessage,
+      })
+    ) {
+      welcomeSent.add(participant.keyId);
+      participant.presence = 'online';
+      if (view.state === 'waiting' || view.state === 'joining') {
+        addOpeningTranscript(
+          participants.get(identity.keyId)?.memberId ?? identity.keyId,
+          dependencies.openingMessage ?? welcome.openingMessage,
+        );
+      }
+      setState('connected');
+    }
+  };
+
+  const handleReadyChange = (
+    participant: Participant,
+    peer: PeerSession,
+    ready: boolean,
+  ): void => {
+    if (roomTerminal) return;
+    if (ready) {
+      const state = liveness.get(participant.keyId);
+      if (state) state.lastReceivedAt = currentTime();
+      setPresence(participant.keyId, 'online');
+      if (
+        role === 'guest' &&
+        participant.role === 'creator' &&
+        view.state === 'reconnecting'
+      ) {
+        closeReconnectTimer();
+        participant.presence = 'online';
+        setState('connected');
+      }
+      if (role === 'creator') {
+        void sendWelcome(participant, peer);
+        void sendRoster(peer);
+      }
+      return;
+    }
+    if (rebindingPeers) return;
+    setPresence(participant.keyId, 'offline');
+    if (
+      role === 'guest' &&
+      participant.role === 'creator' &&
+      view.state !== 'ended'
+    ) {
+      setState('reconnecting');
+      closeReconnectTimer();
+      reconnectTimer = setTimeout(() => {
+        if (view.state === 'reconnecting') terminal();
+      }, reconnectWindowMs);
+    }
+  };
+
+  const handlePeerFrame = async (
+    participant: Participant,
+    peer: PeerSession,
+    frame: DataFrame,
+  ): Promise<void> => {
+    if (roomTerminal || !roomId || frame.roomId !== roomId) return;
+    if (frame.type === 'room-end') {
+      terminal();
+      return;
+    }
+    if (frame.type === 'welcome') {
+      if (!identity || role !== 'guest' || !invite) return;
+      let member: Awaited<ReturnType<typeof verifyFrame>>;
+      try {
+        member = await verifyFrame(frame.credential, invite.creatorKey);
+      } catch {
+        return;
+      }
+      if (
+        member.type !== 'member' ||
+        member.roomId !== roomId ||
+        member.guestKeyId !== identity.keyId ||
+        (localMember !== undefined && member.memberId !== localMember.memberId)
+      ) {
+        return;
+      }
+      if (!localMember) {
+        pendingWelcome = frame;
+        return;
+      }
+      addOpeningTranscript(
+        creatorKeyId ?? participant.memberId,
+        frame.openingMessage,
+      );
+      participant.presence = 'online';
+      setState('connected');
+      const state = liveness.get(participant.keyId);
+      if (state) state.lastReceivedAt = currentTime();
+      return;
+    }
+    if (frame.type === 'roster') {
+      await applyRoster(frame, participant);
+      return;
+    }
+    if (frame.type === 'guest-leave') {
+      if (role !== 'creator') return;
+      const departing = participants.get(frame.guestKeyId);
+      if (!departing || departing.memberId !== frame.memberId) return;
+      if (departing.presence === 'offline' && departing.connectionId === undefined) {
+        return;
+      }
+      departing.presence = 'offline';
+      departing.connectionId = undefined;
+      const departingPeerKey = peerKey(identity?.keyId ?? '', departing.keyId);
+      peers.get(departingPeerKey)?.close();
+      peers.delete(departingPeerKey);
+      liveness.delete(departing.keyId);
+      rosterRevision += 1;
+      updateMeshRoster();
+      publish(view.state === 'connected' ? 'connected' : 'waiting');
+      await broadcastRoster();
+      return;
+    }
+    if (frame.type === 'liveness-challenge') {
+      const state = liveness.get(participant.keyId);
+      if (state) state.lastReceivedAt = currentTime();
+      setPresence(participant.keyId, 'online');
+      if (!identity) return;
+      const response = {
+        v: 1 as const,
+        type: 'liveness-response' as const,
+        roomId,
+        fromKeyId: identity.keyId,
+        toKeyId: participant.keyId,
+        nonce: frame.nonce,
+      };
+      peer.send({
+        ...response,
+        credential: await signFrame(identity, response),
+      });
+      return;
+    }
+    if (frame.type === 'liveness-response') {
+      const state = liveness.get(participant.keyId);
+      if (state?.pending.has(frame.nonce)) {
+        state.pending.delete(frame.nonce);
+        state.lastReceivedAt = currentTime();
+        setPresence(participant.keyId, 'online');
+        if (
+          role === 'guest' &&
+          participant.role === 'creator' &&
+          view.state === 'reconnecting'
+        ) {
+          closeReconnectTimer();
+          setState('connected');
+        }
+      }
+    }
+  };
+
+  const addPeer = (participant: Participant): PeerSession | undefined => {
+    if (
+      !mesh ||
+      !identity ||
+      !roomId ||
+      !localConnectionId ||
+      !participant.connectionId ||
+      participant.keyId === identity.keyId
+    ) {
+      return undefined;
+    }
+    const key = peerKey(identity.keyId, participant.keyId);
+    const existing = peers.get(key);
+    if (existing) return existing;
+    updateMeshRoster();
+    let session: PeerSession;
+    const options: PeerOptions = {
+      roomId,
+      memberId: participant.memberId,
+      localKeyId: identity.keyId,
+      remoteKeyId: participant.keyId,
+      remotePublicKey: participant.publicKey,
+      rosterMember: {
+        memberId: participant.memberId,
+        keyId: participant.keyId,
+        role: participant.role,
+        ...(participant.credential
+          ? { credential: participant.credential }
+          : {}),
+      },
+      localConnectionId,
+      remoteConnectionId: participant.connectionId,
+      iceServers,
+      identity,
+      localMemberId: role === 'guest' ? localMember?.memberId : undefined,
+      reservationId:
+        role === 'guest'
+          ? localReservationId
+          : participant.reservationId,
+      localRole: role as 'creator' | 'guest',
+      remoteRole: participant.role,
+      creatorKeyId: creatorKeyId as string,
+      creatorPublicKey:
+        role === 'creator'
+          ? (identity.publicKey as JsonWebKey)
+          : (invite?.creatorKey as JsonWebKey),
+      allowIncomingOffer: true,
+      onSignal: sendSignal,
+      onFrame: (frame) => handlePeerFrame(participant, session, frame),
+      onReadyChange: (ready) => handleReadyChange(participant, session, ready),
+    };
+    session = mesh.add(options);
+    peers.set(key, session);
+    liveness.set(participant.keyId, {
+      peer: session,
+      remoteKeyId: participant.keyId,
+      pending: new Set(),
+      lastReceivedAt: currentTime(),
+    });
+    return session;
+  };
+
+  const detachPeer = (participant: Participant): void => {
+    const key = peerKey(identity?.keyId ?? '', participant.keyId);
+    peers.get(key)?.close();
+    peers.delete(key);
+    liveness.delete(participant.keyId);
+    mesh?.updateRoster(
+      rosterForMesh().filter((member) => member.memberId !== participant.memberId),
+    );
+    participant.presence = 'pending';
+  };
+
+  const replacePeer = (participant: Participant): void => {
+    const wasRebinding = rebindingPeers;
+    rebindingPeers = true;
+    try {
+      detachPeer(participant);
+    } finally {
+      rebindingPeers = wasRebinding;
+    }
+  };
+
+  const rebindPeers = (): void => {
+    const current = [...participants.values()].filter(
+      (participant) =>
+        participant.keyId !== identity?.keyId &&
+        participant.connectionId !== undefined,
+    );
+    const wasRebinding = rebindingPeers;
+    rebindingPeers = true;
+    try {
+      for (const participant of current) {
+        detachPeer(participant);
+        if (role === 'creator') {
+          welcomeSent.delete(participant.keyId);
+        }
+      }
+      updateMeshRoster();
+      for (const participant of current) {
+        addPeer(participant);
+      }
+    } finally {
+      rebindingPeers = wasRebinding;
+    }
+  };
+
+  const broadcastRoster = async (): Promise<void> => {
+    if (role !== 'creator') return;
+    for (const peer of peers.values()) {
+      await sendRoster(peer);
+    }
+  };
+
+  const applyRoster = async (
+    frame: RosterDataFrame,
+    creatorParticipant: Participant,
+  ): Promise<void> => {
+    if (role !== 'guest' || !invite || !identity || frame.revision <= receivedRosterRevision) {
+      return;
+    }
+    let roster: Awaited<ReturnType<typeof verifyFrame>>;
+    try {
+      roster = await verifyFrame(frame.credential, invite.creatorKey);
+    } catch {
+      return;
+    }
+    if (
+      roster.type !== 'roster' ||
+      roster.roomId !== roomId ||
+      roster.creatorKeyId !== creatorKeyId ||
+      roster.revision !== frame.revision
+    ) {
+      return;
+    }
+    receivedRosterRevision = frame.revision;
+    const seen = new Set<string>();
+    for (const entry of roster.members) {
+      let member: Awaited<ReturnType<typeof verifyFrame>>;
+      try {
+        member = await verifyFrame(entry.credential, invite.creatorKey);
+      } catch {
+        return;
+      }
+      if (
+        member.type !== 'member' ||
+        member.roomId !== roomId ||
+        member.memberId !== entry.memberId ||
+        member.guestKeyId !== entry.keyId ||
+        member.alias !== entry.alias
+      ) {
+        return;
+      }
+      seen.add(entry.keyId);
+      if (entry.keyId === identity.keyId) {
+        continue;
+      }
+      const existing = participants.get(entry.keyId);
+      if (
+        existing &&
+        existing.connectionId !== undefined &&
+        existing.connectionId !== entry.connectionId
+      ) {
+        replacePeer(existing);
+      }
+      const participant: Participant = existing ?? {
+        memberId: entry.memberId,
+        keyId: entry.keyId,
+        role: 'guest',
+        alias: entry.alias,
+        publicKey: entry.publicKey,
+        presence: 'pending',
+      };
+      participant.alias = entry.alias;
+      participant.publicKey = entry.publicKey;
+      participant.credential = entry.credential;
+      participant.connectionId = entry.connectionId;
+      participant.presence = existing?.presence ?? 'pending';
+      participants.set(entry.keyId, participant);
+      addPeer(participant);
+    }
+    for (const [keyIdValue, participant] of participants) {
+      if (
+        participant.role === 'guest' &&
+        keyIdValue !== identity.keyId &&
+        !seen.has(keyIdValue)
+      ) {
+        participant.presence = 'offline';
+        replacePeer(participant);
+        participant.presence = 'offline';
+        participant.connectionId = undefined;
+      }
+    }
+    if (creatorParticipant.presence !== 'online') {
+      creatorParticipant.presence = 'online';
+    }
+    publish(view.state);
+  };
+
+  const tickLiveness = (): void => {
+    if (roomTerminal || !identity || !roomId) return;
+    const current = currentTime();
+    for (const state of liveness.values()) {
+      if (!state.peer.ready) continue;
+      if (current - state.lastReceivedAt > livenessTimeoutMs) {
+        setPresence(state.remoteKeyId, 'offline');
+        if (
+          role === 'guest' &&
+          state.remoteKeyId === creatorKeyId
+        ) {
+          if (view.state !== 'reconnecting' || !reconnectTimer) {
+            setState('reconnecting');
+            closeReconnectTimer();
+            reconnectTimer = setTimeout(() => {
+              if (view.state === 'reconnecting') terminal();
+            }, reconnectWindowMs);
+          }
+        }
+        continue;
+      }
+      const challenge = {
+        v: 1 as const,
+        type: 'liveness-challenge' as const,
+        roomId,
+        fromKeyId: identity.keyId,
+        toKeyId: state.remoteKeyId,
+        nonce: randomIdentifier(),
+      };
+      state.pending.add(challenge.nonce);
+      void signFrame(identity, challenge).then((credential) => {
+        if (!roomTerminal && state.peer.ready && state.pending.has(challenge.nonce)) {
+          state.peer.send({ ...challenge, credential });
+        }
+      }).catch(() => {
+        state.pending.delete(challenge.nonce);
+      });
+    }
+  };
+
+  const startLiveness = (): void => {
+    if (livenessTimer) return;
+    livenessTimer = setInterval(tickLiveness, livenessIntervalMs);
+  };
+
+  const createMeshForRole = (): void => {
+    if (mesh || !identity || !roomId || !creatorKeyId || !role) return;
+    mesh = createMesh({
+      roster: rosterForMesh(),
+      localRole: role,
+      creatorKeyId,
+      creatorPublicKey:
+        role === 'creator' ? identity.publicKey : (invite?.creatorKey as JsonWebKey),
+      createPeer: peerFactory,
+    });
+  };
+
+  const acceptGuestIntroduction = async (
+    message: SignalingMessage,
+  ): Promise<void> => {
+    if (role !== 'creator' || !admission || !identity) return;
+    if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
+    const inviteId = text(message.inviteId, 'invite ID');
+    const guestKeyId = text(message.guestKeyId, 'guest key ID');
+    const connectionId = text(message.connectionId, 'connection ID');
+    const publicKey = objectMessage(message, 'publicKey') as JsonWebKey;
+    let actualKeyId: string;
+    try {
+      actualKeyId = await keyId(publicKey);
+    } catch {
+      return;
+    }
+    if (actualKeyId !== guestKeyId) return;
+    let label: string | undefined;
+    for (const [url, candidateLabel] of inviteLinks) {
+      try {
+        const material = await decodeInvite(new URL(url).hash);
+        if (material?.inviteId === inviteId) {
+          label = candidateLabel;
+          break;
+        }
+      } catch {
+        // A malformed local URL cannot authorize an introduction.
+      }
+    }
+    const pending: PendingGuest = {
+      inviteId,
+      guestKeyId,
+      connectionId,
+      publicKey,
+      label,
+    };
+    pendingGuests.set(connectionId, pending);
+    try {
+      const token = await admission.issueChallenge(
+        inviteId,
+        guestKeyId,
+        connectionId,
+      );
+      await signaling?.send({
+        type: 'challenge',
+        connectionId,
+        token,
+      });
+    } catch {
+      pendingGuests.delete(connectionId);
+    }
+  };
+
+  const acceptGuestProof = async (
+    message: SignalingMessage,
+  ): Promise<void> => {
+    if (role !== 'creator' || !admission) return;
+    if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
+    const connectionId = text(message.connectionId, 'connection ID');
+    const pending = pendingGuests.get(connectionId);
+    if (!pending || typeof message.token !== 'string') return;
+    try {
+      const reservation = await admission.acceptProof(message.token);
+      pending.reservation = reservation;
+      reservations.set(pending.guestKeyId, reservation);
+      await signaling?.send({
+        type: 'reserve',
+        connectionId,
+        token: reservation.token,
+      });
+    } catch {
+      pendingGuests.delete(connectionId);
+    }
+  };
+
+  const admitAuthenticatedGuest = async (
+    message: SignalingMessage,
+  ): Promise<void> => {
+    if (role !== 'creator' || !admission || !identity) return;
+    if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
+    const guestKeyId = text(message.guestKeyId, 'guest key ID');
+    const connectionId = text(message.connectionId, 'connection ID');
+    const existing = participants.get(guestKeyId);
+    const existingReservation = reservations.get(guestKeyId);
+    const publicKey = isRecord(message.publicKey)
+      ? (message.publicKey as JsonWebKey)
+      : existing?.publicKey ?? pendingGuests.get(connectionId)?.publicKey;
+    if (!publicKey) return;
+    try {
+      if (await keyId(publicKey) !== guestKeyId) return;
+    } catch {
+      return;
+    }
+    const pending =
+      pendingGuests.get(connectionId) ??
+      (existing && existingReservation
+        ? {
+            inviteId: existingReservation.inviteId,
+            guestKeyId,
+            connectionId,
+            publicKey,
+            label: existing.inviteLabel,
+            reservation: existingReservation,
+          }
+        : undefined);
+    const reservation = pending?.reservation ?? reservations.get(guestKeyId);
+    if (!pending || !reservation || reservation.guestKeyId !== guestKeyId) return;
+    try {
+      const welcome = await admission.commit(
+        reservation.inviteId,
+        guestKeyId,
+        connectionId,
+      );
+      welcomeByGuest.set(guestKeyId, welcome);
+      const member = await verifyFrame(welcome.credential, identity.publicKey);
+      if (member.type !== 'member') return;
+      const rosterChanged =
+        !existing || existing.connectionId !== connectionId;
+      if (existing) {
+        replacePeer(existing);
+        welcomeSent.delete(guestKeyId);
+      }
+      const participant: Participant = {
+        memberId: member.memberId,
+        keyId: guestKeyId,
+        role: 'guest',
+        alias: member.alias,
+        inviteLabel: pending.label,
+        credential: welcome.credential,
+        publicKey,
+        connectionId,
+        reservationId: reservation.reservationId,
+        presence: 'pending',
+      };
+      participants.set(guestKeyId, participant);
+      if (rosterChanged) rosterRevision += 1;
+      updateMeshRoster();
+      createMeshForRole();
+      updateMeshRoster();
+      addPeer(participant);
+      await signaling?.send({
+        type: 'authorize',
+        token: welcome.credential,
+      });
+      await broadcastRoster();
+    } catch {
+      return;
+    }
+  };
+
+  const handleSignal = async (message: SignalingMessage): Promise<void> => {
+    if (roomTerminal) return;
+    if (isMessageType(message, 'socket-challenge')) {
+      const challengeRoomId = text(message.roomId, 'room ID');
+      if (!identity || !signaling) return;
+      if (roomId === undefined && role === 'creator') {
+        roomId = challengeRoomId;
+      }
+      if (!roomId) return;
+      const connectionId = text(message.connectionId, 'connection ID');
+      const challengeId = text(message.challengeId, 'challenge ID');
+      const challengeKeyId = text(message.keyId, 'key ID');
+      const challengeRole = message.role;
+      if (
+        challengeRoomId !== roomId ||
+        challengeKeyId !== identity.keyId ||
+        challengeRole !== role
+      ) {
+        return;
+      }
+      if (
+        localConnectionId !== undefined &&
+        localConnectionId !== connectionId
+      ) {
+        needsPeerRebind = true;
+      }
+      localConnectionId = connectionId;
+      const token = await signFrame(identity, {
+        v: 1,
+        type: 'socket-auth',
+        roomId,
+        connectionId,
+        challengeId,
+        keyId: identity.keyId,
+        role: role as 'creator' | 'guest',
+      });
+      await signaling.send({ type: 'authenticate', token });
+      return;
+    }
+    if (isMessageType(message, 'room-opened') || isMessageType(message, 'room-resumed')) {
+      if (!identity || role !== 'creator') return;
+      const resumed = isMessageType(message, 'room-resumed');
+      const openedRoomId = text(message.roomId, 'room ID');
+      const openedCreatorKeyId = text(message.creatorKeyId, 'creator key ID');
+      if (openedCreatorKeyId !== identity.keyId) {
+        rejectEnter(new Error('creator key mismatch'));
+        return;
+      }
+      roomId = openedRoomId;
+      creatorKeyId = identity.keyId;
+      if (!admission) {
+        admission = createAdmission({
+          role: 'creator',
+          identity,
+          roomId,
+          baseUrl: dependencies.baseUrl ?? defaultBaseUrl,
+          openingMessage: dependencies.openingMessage ?? '',
+          verifyProofContext: () => true,
+          isSeatApproved: () => true,
+          isAuthenticatedRelay: () => true,
+        });
+      }
+      const creatorParticipant = participants.get(identity.keyId);
+      if (creatorParticipant) {
+        creatorParticipant.presence = 'online';
+      } else {
+        participants.set(identity.keyId, {
+          memberId: identity.keyId,
+          keyId: identity.keyId,
+          role: 'creator',
+          alias: 'You',
+          publicKey: identity.publicKey,
+          presence: 'online',
+        });
+      }
+      createMeshForRole();
+      if (!resumed) {
+        addOpeningTranscript(identity.keyId, dependencies.openingMessage ?? '');
+      } else {
+        rebindPeers();
+        needsPeerRebind = false;
+      }
+      setState('waiting');
+      startLiveness();
+      resolveEnter();
+      return;
+    }
+    if (isMessageType(message, 'turn')) {
+      if (typeof message.roomId !== 'string' || message.roomId !== roomId) {
+        return;
+      }
+      try {
+        iceServers = parseIceServers(message.servers);
+      } catch {
+        setState('error', 'turn-unavailable');
+      }
+      return;
+    }
+    if (isMessageType(message, 'guest-introduction')) {
+      await acceptGuestIntroduction(message);
+      return;
+    }
+    if (isMessageType(message, 'join-proof')) {
+      await acceptGuestProof(message);
+      return;
+    }
+    if (isMessageType(message, 'join-challenge')) {
+      if (role !== 'guest' || !admission || typeof message.token !== 'string') {
+        return;
+      }
+      try {
+        await admission.acceptChallenge(message.token);
+      } catch {
+        setState('offline', 'Join could not be completed');
+      }
+      return;
+    }
+    if (isMessageType(message, 'guest-authenticated')) {
+      await admitAuthenticatedGuest(message);
+      return;
+    }
+    if (isMessageType(message, 'guest-connected')) {
+      if (role !== 'guest' || !identity || !creatorKeyId) return;
+      if (typeof message.roomId !== 'string' || message.roomId !== roomId) {
+        return;
+      }
+      if (
+        typeof message.guestKeyId !== 'string' ||
+        message.guestKeyId !== identity.keyId
+      ) {
+        return;
+      }
+      creatorConnectionId =
+        typeof message.creatorConnectionId === 'string'
+          ? message.creatorConnectionId
+          : creatorConnectionId;
+      localReservationId =
+        typeof message.reservationId === 'string'
+          ? message.reservationId
+          : localReservationId;
+      if (roomId && creatorConnectionId) {
+        const creatorParticipant = participants.get(creatorKeyId);
+        if (!creatorParticipant) {
+          participants.set(creatorKeyId, {
+            memberId: creatorKeyId,
+            keyId: creatorKeyId,
+            role: 'creator',
+            alias: 'Creator',
+            publicKey: invite?.creatorKey as JsonWebKey,
+            connectionId: creatorConnectionId,
+            presence: 'pending',
+          });
+        } else if (creatorParticipant.connectionId !== creatorConnectionId) {
+          replacePeer(creatorParticipant);
+          creatorParticipant.connectionId = creatorConnectionId;
+          creatorParticipant.presence = 'pending';
+        }
+        updateMeshRoster();
+        createMeshForRole();
+        const creator = participants.get(creatorKeyId);
+        if (creator && !peers.has(peerKey(identity.keyId, creatorKeyId))) {
+          addPeer(creator);
+        }
+        if (needsPeerRebind && participants.has(identity.keyId)) {
+          rebindPeers();
+          needsPeerRebind = false;
+        }
+      }
+      return;
+    }
+    if (isMessageType(message, 'guest-admitted')) {
+      if (role !== 'guest' || !identity || !invite) return;
+      const member = objectMessage(message, 'member') as unknown as MemberFrame;
+      const credential =
+        typeof message.credential === 'string'
+          ? message.credential
+          : undefined;
+      if (!credential) return;
+      let verified: Awaited<ReturnType<typeof verifyFrame>>;
+      try {
+        verified = await verifyFrame(credential, invite.creatorKey);
+      } catch {
+        return;
+      }
+      if (
+        verified.type !== 'member' ||
+        verified.roomId !== roomId ||
+        verified.guestKeyId !== identity.keyId ||
+        member.memberId !== verified.memberId
+      ) {
+        return;
+      }
+      localMember = verified;
+      localReservationId = verified.reservationId;
+      participants.set(identity.keyId, {
+        memberId: verified.memberId,
+        keyId: identity.keyId,
+        role: 'guest',
+        alias: verified.alias,
+        credential,
+        publicKey: identity.publicKey,
+        connectionId: localConnectionId,
+        reservationId: verified.reservationId,
+        presence: 'pending',
+      });
+      if (creatorKeyId && creatorConnectionId) {
+        const creatorParticipant = participants.get(creatorKeyId);
+        if (creatorParticipant) {
+          creatorParticipant.connectionId = creatorConnectionId;
+          creatorParticipant.presence = 'pending';
+        }
+      }
+      createMeshForRole();
+      updateMeshRoster();
+      if (needsPeerRebind) {
+        rebindPeers();
+        needsPeerRebind = false;
+      } else if (creatorKeyId) {
+        const creatorParticipant = participants.get(creatorKeyId);
+        if (creatorParticipant) {
+          const creatorPeer = addPeer(creatorParticipant);
+          if (creatorPeer && pendingWelcome) {
+            const welcome = pendingWelcome;
+            pendingWelcome = undefined;
+            await handlePeerFrame(creatorParticipant, creatorPeer, welcome);
+          }
+        }
+      }
+      startLiveness();
+      return;
+    }
+    if (isMessageType(message, 'signal')) {
+      if (
+        typeof message.token !== 'string' ||
+        !isRecord(message.frame) ||
+        typeof message.roomId !== 'string' ||
+        typeof message.connectionId !== 'string' ||
+        typeof message.sourceConnectionId !== 'string'
+      ) {
+        return;
+      }
+      const frame = message.frame;
+      const remoteKeyId =
+        frame.fromKeyId === identity?.keyId
+          ? frame.toKeyId
+          : frame.fromKeyId;
+      if (typeof remoteKeyId !== 'string' || !identity) return;
+      const peer = peers.get(peerKey(identity.keyId, remoteKeyId));
+      if (!peer) return;
+      await peer.acceptSignal({
+        token: message.token,
+        frame: frame as unknown as SignalFrame,
+        roomId: message.roomId,
+        connectionId: message.connectionId,
+        sourceConnectionId: message.sourceConnectionId,
+      });
+      return;
+    }
+    if (isMessageType(message, 'guest-left')) {
+      if (role !== 'creator') return;
+      if (typeof message.roomId !== 'string' || message.roomId !== roomId) {
+        return;
+      }
+      const guestKeyId = text(message.guestKeyId, 'guest key ID');
+      const participant = participants.get(guestKeyId);
+      if (!participant) return;
+      if (participant.presence === 'offline' && participant.connectionId === undefined) {
+        return;
+      }
+      participant.presence = 'offline';
+      participant.connectionId = undefined;
+      const departingPeerKey = peerKey(identity?.keyId ?? '', guestKeyId);
+      peers.get(departingPeerKey)?.close();
+      peers.delete(departingPeerKey);
+      liveness.delete(guestKeyId);
+      rosterRevision += 1;
+      updateMeshRoster();
+      setState(
+        [...participants.values()].some(
+          (value) => value.role === 'guest' && value.presence === 'online',
+        )
+          ? 'connected'
+          : 'waiting',
+      );
+      await broadcastRoster();
+      return;
+    }
+    if (isMessageType(message, 'room-ended')) {
+      if (view.state === 'joining') {
+        setState('no-conversation', 'No conversation');
+        resolveEnter();
+        return;
+      }
+      terminal();
+      return;
+    }
+    if (isMessageType(message, 'heartbeat')) {
+      await signaling?.send({ type: 'heartbeat' });
+      return;
+    }
+    if (
+      isMessageType(message, 'room-not-found') ||
+      isMessageType(message, 'room-ended')
+    ) {
+      setState('no-conversation', 'No conversation');
+      resolveEnter();
+      return;
+    }
+    if (isMessageType(message, 'room-full')) {
+      setState('full', 'Room is full');
+      resolveEnter();
+      return;
+    }
+    if (
+      isMessageType(message, 'invite-used') ||
+      isMessageType(message, 'guest-key-used') ||
+      isMessageType(message, 'seat-expired')
+    ) {
+      setState('error', String(message.type));
+      resolveEnter();
+      return;
+    }
+    if (isMessageType(message, 'creator-unavailable')) {
+      if (view.state === 'joining') {
+        setState('offline', 'Creator is unavailable');
+        resolveEnter();
+      } else if (role === 'guest' && view.state !== 'connected') {
+        setState('reconnecting', 'Creator is unavailable');
+      }
+      return;
+    }
+    if (typeof message.type === 'string' && message.type.endsWith('error')) {
+      setState('error', message.type);
+      resolveEnter();
+    }
+  };
+
+  let reconnectSignaling = async (): Promise<void> => undefined;
+
+  const scheduleSignalingReconnect = (): void => {
+    if (
+      roomTerminal ||
+      !roomId ||
+      !identity ||
+      !role ||
+      signalingRetryTimer ||
+      signalingReconnectInFlight
+    ) {
+      return;
+    }
+    void reconnectSignaling();
+  };
+
+  const connectSignaling = async (): Promise<SignalingConnection> => {
+    const connection = await dependencies.signaling.connect();
+    if (roomTerminal) {
+      connection.close();
+      throw new Error('room session is closed');
+    }
+    unsubscribeSignaling?.();
+    unsubscribeSignalingClose?.();
+    const generation = ++signalingGeneration;
+    signaling = connection;
+    const unsubscribeMessages = connection.subscribe((message) => {
+      if (generation !== signalingGeneration) return;
+      void handleSignal(message).catch((error: unknown) => {
+        if (view.state === 'creating' || view.state === 'joining') {
+          rejectEnter(error);
+        }
+      });
+    });
+    const unsubscribeClose = connection.onClose(() => {
+      if (generation !== signalingGeneration) return;
+      unsubscribeMessages();
+      unsubscribeClose();
+      if (signaling === connection) signaling = undefined;
+      if (unsubscribeSignaling === unsubscribeMessages) {
+        unsubscribeSignaling = undefined;
+      }
+      if (unsubscribeSignalingClose === unsubscribeClose) {
+        unsubscribeSignalingClose = undefined;
+      }
+      // An authenticated peer channel is the room authority. A signaling
+      // outage is only an introduction/reconnect outage and must not tear it
+      // down.
+      if (view.state === 'creating' || view.state === 'joining') {
+        setState('offline', 'Signaling is unavailable');
+        resolveEnter();
+      } else {
+        scheduleSignalingReconnect();
+      }
+    });
+    unsubscribeSignaling = unsubscribeMessages;
+    unsubscribeSignalingClose = unsubscribeClose;
+    return connection;
+  };
+
+  reconnectSignaling = async (): Promise<void> => {
+    if (
+      signalingReconnectInFlight ||
+      roomTerminal ||
+      !roomId ||
+      !identity ||
+      !role
+    ) {
+      return;
+    }
+    signalingReconnectInFlight = true;
+    if (signalingRetryTimer) {
+      clearTimeout(signalingRetryTimer);
+      signalingRetryTimer = undefined;
+    }
+    let connected = false;
+    try {
+      const connection = await connectSignaling();
+      if (role === 'creator') {
+        await connection.send({
+          type: 'resume',
+          roomId,
+          publicKey: identity.publicKey,
+        });
+      } else if (invite) {
+        await connection.send({
+          type: 'join',
+          roomId: invite.roomId,
+          inviteId: invite.inviteId,
+          publicKey: identity.publicKey,
+        });
+      }
+      connected = true;
+    } catch {
+      // The authenticated peer channel remains authoritative while signaling
+      // reconnects. Retry without changing the room to a terminal state.
+    } finally {
+      signalingReconnectInFlight = false;
+      if (!connected && !roomTerminal) {
+        signalingRetryTimer = setTimeout(() => {
+          signalingRetryTimer = undefined;
+          scheduleSignalingReconnect();
+        }, livenessIntervalMs);
+      }
+    }
+  };
+
+  const enter = async (nextInvite: Invite | null): Promise<void> => {
+    if (view.state !== 'idle' && view.state !== 'ended') {
+      throw new Error('room session is already active');
+    }
+    roomTerminal = false;
+    view = {
+      state: nextInvite ? 'joining' : 'creating',
+      role: nextInvite ? 'guest' : 'creator',
+      people: [],
+      transcript: [],
+      composer: { available: false },
+      composerAvailable: false,
+    };
+    role = nextInvite ? 'guest' : 'creator';
+    invite = nextInvite ?? undefined;
+    roomId = nextInvite?.roomId;
+    iceServers = [...initialIceServers];
+    identity =
+      identity ??
+      (dependencies.createIdentity
+        ? await dependencies.createIdentity()
+        : await createIdentity());
+    creatorKeyId = nextInvite ? await keyId(nextInvite.creatorKey) : undefined;
+    const currentIdentity = identity;
+    const ready = new Promise<void>((resolve, reject) => {
+      enterResolve = resolve;
+      enterReject = reject;
+    });
+    try {
+      await connectSignaling();
+    } catch {
+      setState('offline', 'Signaling is unavailable');
+      resolveEnter();
+      await ready;
+      return;
+    }
+    if (!signaling) {
+      setState('offline', 'Signaling is unavailable');
+      resolveEnter();
+      await ready;
+      return;
+    }
+    if (nextInvite) {
+      admission = createAdmission({
+        role: 'guest',
+        identity: currentIdentity,
+        invite: nextInvite,
+        emitProof: async (proof) => {
+          await signaling?.send({ type: 'proof', token: proof });
+        },
+      });
+      await signaling.send({
+        type: 'join',
+        roomId: nextInvite.roomId,
+        inviteId: nextInvite.inviteId,
+        publicKey: currentIdentity.publicKey,
+      });
+      startLiveness();
+      resolveEnter();
+    } else {
+      await signaling.send({
+        type: 'open',
+        publicKey: currentIdentity.publicKey,
+      });
+    }
+    await ready;
+  };
+
+  const leave = async (): Promise<void> => {
+    if (roomTerminal) return;
+    if (!identity || !roomId || !role) {
+      terminal();
+      return;
+    }
+    if (role === 'creator') {
+      const frame = {
+        v: 1 as const,
+        type: 'room-end' as const,
+        roomId,
+        creatorKeyId: identity.keyId,
+      };
+      const credential = await signFrame(identity, frame);
+      for (const peer of peers.values()) {
+        peer.send({ ...frame, credential });
+      }
+      try {
+        await signaling?.send({
+          type: 'signal',
+          token: credential,
+        });
+      } catch {
+        // The authenticated data-channel closure remains authoritative.
+      }
+      terminal();
+      return;
+    }
+    const creator = creatorKeyId
+      ? peers.get(peerKey(identity.keyId, creatorKeyId))
+      : undefined;
+    const memberId = localMember?.memberId;
+    if (creator && memberId) {
+      const frame = {
+        v: 1 as const,
+        type: 'guest-leave' as const,
+        roomId,
+        guestKeyId: identity.keyId,
+        memberId,
+      };
+      creator.send({
+        ...frame,
+        credential: await signFrame(identity, frame),
+      });
+    }
+    try {
+      await signaling?.send({ type: 'leave' });
+    } catch {
+      // Local terminal cleanup is independent of signaling availability.
+    }
+    terminal();
+  };
+
+  return {
+    enter,
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(view);
+      return () => listeners.delete(listener);
+    },
+    invite() {
+      if (role !== 'creator' || !admission) {
+        throw new Error('only the creator can create invitations');
+      }
+      const material = admission.createInvite();
+      inviteLinks.set(material.url, material.label);
+      return material;
+    },
+    leave,
+    view() {
+      return view;
+    },
+  };
+}

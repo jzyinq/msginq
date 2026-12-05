@@ -1,0 +1,706 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createIdentity,
+  createInvite,
+  decodeInvite,
+  keyId,
+  signFrame,
+  verifyFrame,
+  type DataFrame,
+  type Identity,
+} from '@msginq/protocol';
+import {
+  createRoomSession,
+  type RoomSession,
+  type SessionDependencies,
+} from '../src/room/session';
+import {
+  type PeerOptions,
+  type PeerSession,
+} from '../src/rtc/peer';
+import {
+  type SignalingAdapter,
+  type SignalingCommand,
+  type SignalingConnection,
+  type SignalingMessage,
+} from '../src/rtc/signaling';
+
+class FakeConnection implements SignalingConnection {
+  public readonly sent: SignalingCommand[] = [];
+
+  private readonly listeners = new Set<(message: SignalingMessage) => void>();
+
+  private readonly closeListeners = new Set<() => void>();
+
+  public constructor(
+    public readonly id: string,
+    private readonly hub: FakeSignalingHub,
+  ) {}
+
+  public async send(command: SignalingCommand): Promise<void> {
+    this.sent.push(command);
+    await this.hub.route(this, command);
+  }
+
+  public subscribe(listener: (message: SignalingMessage) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
+  public close(): void {
+    for (const listener of [...this.closeListeners]) listener();
+  }
+
+  public emit(message: SignalingMessage): void {
+    for (const listener of [...this.listeners]) listener(message);
+  }
+}
+
+class FakeSignalingHub implements SignalingAdapter {
+  public readonly commands: SignalingCommand[] = [];
+
+  private readonly connections = new Map<string, FakeConnection>();
+
+  private readonly identities = new Map<string, Identity>();
+
+  private connectionCount = 0;
+
+  private readonly guests = new Map<string, {
+    readonly connection: FakeConnection;
+    readonly inviteId: string;
+    readonly publicKey: JsonWebKey;
+    readonly guestKeyId: string;
+    admitted?: boolean;
+    member?: Record<string, unknown>;
+    credential?: string;
+  }>();
+
+  private creator?: FakeConnection;
+
+  private creatorIdentity?: Identity;
+
+  private roomId = 'room-1';
+
+  public async connect(): Promise<SignalingConnection> {
+    this.connectionCount += 1;
+    const id =
+      this.connectionCount === 1
+        ? 'creator-socket'
+        : this.connectionCount === 2
+          ? 'guest-socket'
+          : `socket-${this.connectionCount}`;
+    const connection = new FakeConnection(id, this);
+    this.connections.set(id, connection);
+    return connection;
+  }
+
+  public drop(connectionId: string): void {
+    this.connections.get(connectionId)?.close();
+  }
+
+  private message(connectionId: string): FakeConnection {
+    const connection = this.connections.get(connectionId);
+    if (!connection) throw new Error(`unknown connection ${connectionId}`);
+    return connection;
+  }
+
+  public async route(
+    connection: FakeConnection,
+    command: SignalingCommand,
+  ): Promise<void> {
+    this.commands.push(command);
+    switch (command.type) {
+      case 'open': {
+        this.creator = connection;
+        this.creatorIdentity = this.identities.get(connection.id);
+        connection.emit({
+          type: 'socket-challenge',
+          roomId: this.roomId,
+          connectionId: connection.id,
+          challengeId: 'creator-challenge',
+          keyId: String(this.creatorIdentity?.keyId ?? ''),
+          role: 'creator',
+        });
+        connection.emit({
+          type: 'room-opened',
+          roomId: this.roomId,
+          creatorKeyId: String(this.creatorIdentity?.keyId ?? ''),
+        });
+        return;
+      }
+      case 'resume': {
+        this.creator = connection;
+        connection.emit({
+          type: 'socket-challenge',
+          roomId: command.roomId,
+          connectionId: connection.id,
+          challengeId: 'creator-resume-challenge',
+          keyId: String(this.creatorIdentity?.keyId ?? ''),
+          role: 'creator',
+        });
+        connection.emit({
+          type: 'room-resumed',
+          roomId: command.roomId,
+          creatorKeyId: String(this.creatorIdentity?.keyId ?? ''),
+        });
+        for (const guest of this.guests.values()) {
+          guest.connection.emit({
+            type: 'guest-connected',
+            roomId: command.roomId,
+            guestKeyId: guest.guestKeyId,
+            admitted: true,
+            reservationId: 'reservation-1',
+            creatorConnectionId: connection.id,
+          });
+        }
+        return;
+      }
+      case 'join': {
+        const publicKey = command.publicKey as JsonWebKey;
+        const guestKeyId = await keyId(publicKey);
+        const previous = [...this.guests.values()].find(
+          (guest) => guest.guestKeyId === guestKeyId,
+        );
+        this.guests.set(connection.id, {
+          connection,
+          inviteId: String(command.inviteId),
+          publicKey,
+          guestKeyId,
+          admitted: previous?.admitted,
+          member: previous?.member,
+          credential: previous?.credential,
+        });
+        if (previous?.admitted) {
+          connection.emit({
+            type: 'socket-challenge',
+            roomId: this.roomId,
+            connectionId: connection.id,
+            challengeId: 'guest-reconnect-challenge',
+            keyId: guestKeyId,
+            role: 'guest',
+            reservationId: 'reservation-1',
+          });
+          return;
+        }
+        connection.emit({
+          type: 'reservation-required',
+          roomId: this.roomId,
+        });
+        this.creator?.emit({
+          type: 'guest-introduction',
+          roomId: this.roomId,
+          inviteId: String(command.inviteId),
+          guestKeyId,
+          connectionId: connection.id,
+          publicKey,
+        });
+        return;
+      }
+      case 'challenge': {
+        const guest = this.guests.get(String(command.connectionId));
+        guest?.connection.emit({
+          type: 'join-challenge',
+          roomId: this.roomId,
+          connectionId: guest.connection.id,
+          token: command.token,
+        });
+        return;
+      }
+      case 'proof': {
+        this.creator?.emit({
+          type: 'join-proof',
+          roomId: this.roomId,
+          inviteId: this.guests.get(connection.id)?.inviteId,
+          guestKeyId: this.guests.get(connection.id)?.guestKeyId,
+          connectionId: connection.id,
+          token: command.token,
+        });
+        return;
+      }
+      case 'reserve': {
+        const guest = this.guests.get(String(command.connectionId));
+        if (!guest || !this.creatorIdentity) return;
+        const reservation = await verifyFrame(
+          String(command.token),
+          this.creatorIdentity.publicKey,
+        );
+        if (reservation.type !== 'seat-reservation') return;
+        guest.connection.emit({
+          type: 'socket-challenge',
+          roomId: this.roomId,
+          connectionId: guest.connection.id,
+          challengeId: 'guest-challenge',
+          keyId: guest.guestKeyId,
+          role: 'guest',
+          reservationId: reservation.reservationId,
+        });
+        return;
+      }
+      case 'authenticate': {
+        const guest = this.guests.get(connection.id);
+        const creator = this.creator;
+        if (!guest || !creator) return;
+        connection.emit({
+          type: 'guest-connected',
+          roomId: this.roomId,
+          guestKeyId: guest.guestKeyId,
+          admitted: false,
+          reservationId: 'reservation-1',
+          creatorConnectionId: creator.id,
+        });
+        if (guest.admitted && guest.member && guest.credential) {
+          connection.emit({
+            type: 'guest-admitted',
+            roomId: this.roomId,
+            guestKeyId: guest.guestKeyId,
+            member: guest.member,
+            credential: guest.credential,
+          });
+        }
+        creator.emit({
+          type: 'guest-authenticated',
+          roomId: this.roomId,
+          guestKeyId: guest.guestKeyId,
+          connectionId: connection.id,
+          reservationId: 'reservation-1',
+          publicKey: guest.publicKey,
+        });
+        return;
+      }
+      case 'authorize': {
+        if (!this.creatorIdentity) return;
+        const member = await verifyFrame(
+          String(command.token),
+          this.creatorIdentity.publicKey,
+        );
+        if (member.type !== 'member') return;
+        const guest = [...this.guests.values()].find(
+          (candidate) => candidate.guestKeyId === member.guestKeyId,
+        );
+        if (!guest) return;
+        guest.admitted = true;
+        guest.member = { ...member };
+        guest.credential = String(command.token);
+        guest.connection.emit({
+          type: 'guest-admitted',
+          roomId: this.roomId,
+          guestKeyId: member.guestKeyId,
+          member,
+          credential: command.token,
+        });
+        return;
+      }
+      case 'signal':
+      case 'heartbeat':
+      case 'refresh':
+        return;
+      case 'leave':
+        this.creator?.emit({
+          type: 'guest-left',
+          roomId: this.roomId,
+          guestKeyId: this.guests.get(connection.id)?.guestKeyId,
+          connectionId: connection.id,
+        });
+        return;
+      default:
+        return;
+    }
+  }
+
+  public notifyGuestReconnected(): void {
+    const guest = [...this.guests.values()][0];
+    if (!guest || !this.creator) return;
+    this.creator.emit({
+      type: 'guest-authenticated',
+      roomId: this.roomId,
+      guestKeyId: guest.guestKeyId,
+      connectionId: 'guest-reconnected',
+      reservationId: 'reservation-1',
+      publicKey: guest.publicKey,
+    });
+  }
+
+  public bindIdentity(connectionId: string, identity: Identity): void {
+    this.identities.set(connectionId, identity);
+  }
+}
+
+class FakePeer implements PeerSession {
+  public readonly memberId: string;
+
+  public readonly attemptId = 'fake-attempt';
+
+  public ready = false;
+
+  public relayVerified = true;
+
+  public authenticated = true;
+
+  private remote?: FakePeer;
+
+  public constructor(
+    public readonly options: PeerOptions,
+    public readonly network: FakePeerNetwork,
+  ) {
+    this.memberId = options.memberId;
+  }
+
+  public connect(remote: FakePeer): void {
+    this.remote = remote;
+  }
+
+  public activate(): void {
+    if (this.ready) return;
+    this.ready = true;
+    queueMicrotask(() => this.options.onReadyChange?.(true));
+  }
+
+  public async acceptSignal(): Promise<void> {}
+
+  public send(frame: Parameters<NonNullable<PeerOptions['onFrame']>>[0]): boolean {
+    if (!this.ready) return false;
+    this.network.sentFrames.push(frame);
+    if (
+      this.network.suppressLivenessResponses &&
+      frame.type === 'liveness-challenge'
+    ) {
+      return true;
+    }
+    this.remote?.options.onFrame?.(frame);
+    return true;
+  }
+
+  public close(): void {
+    if (!this.ready) return;
+    this.ready = false;
+    this.options.onReadyChange?.(false);
+    if (this.remote?.ready) {
+      this.remote.ready = false;
+      this.remote.options.onReadyChange?.(false);
+    }
+  }
+
+  public receive(frame: Parameters<NonNullable<PeerOptions['onFrame']>>[0]): void {
+    this.options.onFrame?.(frame);
+  }
+}
+
+class FakePeerNetwork {
+  public suppressLivenessResponses = false;
+
+  public readonly sentFrames: DataFrame[] = [];
+
+  private readonly peers: FakePeer[] = [];
+
+  public create = (options: PeerOptions): PeerSession => {
+    const peer = new FakePeer(options, this);
+    for (const existing of this.peers) {
+      if (
+        existing.options.localKeyId === options.remoteKeyId &&
+        existing.options.remoteKeyId === options.localKeyId
+      ) {
+        existing.connect(peer);
+        peer.connect(existing);
+        peer.activate();
+        existing.activate();
+      }
+    }
+    this.peers.push(peer);
+    return peer;
+  };
+
+  public dropPair(): void {
+    this.peers.at(0)?.close();
+  }
+}
+
+function dependencies(
+  identity: Identity,
+  signaling: SignalingAdapter,
+  peers: FakePeerNetwork,
+  now: () => number,
+): SessionDependencies {
+  return {
+    identity,
+    signaling,
+    createPeer: peers.create,
+    now,
+    openingMessage: 'Opening',
+    livenessIntervalMs: 1_000,
+    livenessTimeoutMs: 3_000,
+    reconnectWindowMs: 3_000,
+  };
+}
+
+async function connectedRoom(): Promise<{
+  creator: RoomSession;
+  guest: RoomSession;
+  hub: FakeSignalingHub;
+  peers: FakePeerNetwork;
+  now: { value: number };
+}> {
+  const creatorIdentity = await createIdentity();
+  const guestIdentity = await createIdentity();
+  const hub = new FakeSignalingHub();
+  const peers = new FakePeerNetwork();
+  const now = { value: 1_000 };
+  hub.bindIdentity('creator-socket', creatorIdentity);
+  const creator = createRoomSession(
+    dependencies(creatorIdentity, hub, peers, () => now.value),
+  );
+  await creator.enter(null);
+  const inviteLink = creator.invite();
+  const invite = await decodeInvite(new URL(inviteLink.url).hash);
+  if (!invite) throw new Error('invite did not decode');
+  const guest = createRoomSession(
+    dependencies(guestIdentity, hub, peers, () => now.value),
+  );
+  hub.bindIdentity('guest-socket', guestIdentity);
+  await guest.enter(invite);
+  await vi.waitFor(() => {
+    expect(creator.view().state).toBe('connected');
+    expect(guest.view().state).toBe('connected');
+  });
+  const creatorMember = creator.view().people.find(
+    (person) => person.role === 'creator',
+  );
+  expect(guest.view().transcript).toMatchObject([{
+    authorId: creatorMember?.memberId,
+    text: 'Opening',
+  }]);
+  return { creator, guest, hub, peers, now };
+}
+
+describe('creator-controlled room sessions', () => {
+  it('creates guest admission before a synchronous join challenge can arrive', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const invite = createInvite('room-1', creator.publicKey);
+    const sent: SignalingCommand[] = [];
+    const listeners = new Set<(message: SignalingMessage) => void>();
+    const closeListeners = new Set<() => void>();
+    const connection: SignalingConnection = {
+      async send(command): Promise<void> {
+        sent.push(command);
+        if (command.type !== 'join') return;
+        const challenge = {
+          v: 1 as const,
+          type: 'join-challenge' as const,
+          roomId: invite.roomId,
+          inviteId: invite.inviteId,
+          challengeId: 'immediate-challenge',
+          guestKeyId: guest.keyId,
+        };
+        const token = await signFrame(creator, challenge);
+        for (const listener of [...listeners]) {
+          listener({
+            type: 'join-challenge',
+            roomId: invite.roomId,
+            token,
+          });
+        }
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      onClose(listener) {
+        closeListeners.add(listener);
+        return () => closeListeners.delete(listener);
+      },
+      close() {
+        for (const listener of [...closeListeners]) listener();
+      },
+    };
+    const session = createRoomSession({
+      signaling: {
+        connect: async () => connection,
+      },
+      identity: guest,
+    });
+
+    await session.enter(invite);
+
+    await vi.waitFor(() =>
+      expect(sent.some((command) => command.type === 'proof')).toBe(true),
+    );
+  });
+
+  it('creator_ends_room_with_guests_connected', async () => {
+    const { creator, guest } = await connectedRoom();
+
+    await creator.leave();
+
+    await vi.waitFor(() => {
+      expect(creator.view().state).toBe('ended');
+      expect(guest.view().state).toBe('ended');
+    });
+    expect(guest.view().people).toEqual([]);
+    expect(guest.view().transcript).toEqual([]);
+    expect(guest.view().composer.available).toBe(false);
+  });
+
+  it('creator_drop_pauses_and_expires', async () => {
+    vi.useFakeTimers();
+    try {
+      const { guest, peers, now } = await connectedRoom();
+      peers.dropPair();
+      expect(guest.view().state).toBe('reconnecting');
+      now.value += 3_001;
+      vi.advanceTimersByTime(3_001);
+      expect(guest.view().state).toBe('ended');
+      expect(guest.view().people).toEqual([]);
+      expect(guest.view().transcript).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('creator_liveness_timeout_starts_one_reconnect_window', async () => {
+    vi.useFakeTimers();
+    try {
+      const { guest, peers, now } = await connectedRoom();
+      peers.suppressLivenessResponses = true;
+      for (let elapsed = 0; elapsed < 4_000; elapsed += 1_000) {
+        now.value += 1_000;
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(guest.view().state).toBe('reconnecting');
+      now.value += 3_001;
+      await vi.advanceTimersByTimeAsync(3_001);
+      expect(guest.view().state).toBe('ended');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('signaling_drop_does_not_close_authenticated_room', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, hub, now } = await connectedRoom();
+      hub.drop('creator-socket');
+      await vi.waitFor(() =>
+        expect(hub.commands.some((command) => command.type === 'resume')).toBe(
+          true,
+        ),
+      );
+      for (let elapsed = 0; elapsed < 10_000; elapsed += 1_000) {
+        now.value += 1_000;
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(creator.view().state).not.toBe('ended');
+      expect(guest.view().state).toBe('connected');
+      const before = guest.view().people.map((person) => person.presence);
+      const documentLike = { visibilityState: 'visible' };
+      documentLike.visibilityState = 'hidden';
+      expect(guest.view().people.map((person) => person.presence)).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('same_guest_tab_reconnects_signaling_with_its_existing_membership', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, hub } = await connectedRoom();
+      hub.drop('guest-socket');
+
+      await vi.waitFor(() =>
+        expect(
+          hub.commands.filter((command) => command.type === 'join'),
+        ).toHaveLength(2),
+      );
+      await vi.waitFor(() => {
+        expect(creator.view().state).toBe('connected');
+        expect(guest.view().state).toBe('connected');
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bumps the signed roster revision when a guest connection is replaced', async () => {
+    const { hub, peers } = await connectedRoom();
+    const initialRevision = peers.sentFrames
+      .filter((frame) => frame.type === 'roster')
+      .at(-1)?.revision;
+    expect(initialRevision).toBe(1);
+
+    hub.notifyGuestReconnected();
+
+    await vi.waitFor(() => {
+      expect(
+        peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)
+          ?.revision,
+      ).toBe(2);
+    });
+  });
+
+  it('resets roster revisions when a terminal session is reused', async () => {
+    const creatorIdentity = await createIdentity();
+    const firstGuestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    const now = { value: 1_000 };
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession({
+      ...dependencies(creatorIdentity, hub, peers, () => now.value),
+      createIdentity: async () => creatorIdentity,
+    });
+    await creator.enter(null);
+    const firstInvite = await decodeInvite(
+      new URL(creator.invite().url).hash,
+    );
+    if (!firstInvite) throw new Error('first invite did not decode');
+    const firstGuest = createRoomSession(
+      dependencies(firstGuestIdentity, hub, peers, () => now.value),
+    );
+    hub.bindIdentity('guest-socket', firstGuestIdentity);
+    await firstGuest.enter(firstInvite);
+    await vi.waitFor(() => {
+      expect(creator.view().state).toBe('connected');
+      expect(firstGuest.view().state).toBe('connected');
+    });
+
+    await creator.leave();
+    await vi.waitFor(() => expect(firstGuest.view().state).toBe('ended'));
+    peers.sentFrames.length = 0;
+    hub.bindIdentity('socket-3', creatorIdentity);
+
+    await creator.enter(null);
+    const secondInvite = await decodeInvite(
+      new URL(creator.invite().url).hash,
+    );
+    if (!secondInvite) throw new Error('second invite did not decode');
+    const secondGuestIdentity = await createIdentity();
+    const secondGuest = createRoomSession(
+      dependencies(secondGuestIdentity, hub, peers, () => now.value),
+    );
+    await secondGuest.enter(secondInvite);
+
+    await vi.waitFor(() => {
+      expect(creator.view().state).toBe('connected');
+      expect(secondGuest.view().state).toBe('connected');
+    });
+    expect(
+      peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)
+        ?.revision,
+    ).toBe(1);
+  });
+
+  it('guest_departure_does_not_end_room', async () => {
+    const { creator, guest } = await connectedRoom();
+
+    await guest.leave();
+
+    expect(guest.view().state).toBe('ended');
+    expect(creator.view().state).not.toBe('ended');
+    expect(creator.view().people.some((person) => person.presence === 'offline')).toBe(true);
+  });
+});

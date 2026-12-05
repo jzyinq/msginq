@@ -10,6 +10,7 @@ export interface MeshRosterMember {
   readonly keyId: string;
   readonly role: PeerRole;
   readonly credential?: string;
+  readonly publicKey?: JsonWebKey;
 }
 
 export interface MeshOptions {
@@ -24,11 +25,12 @@ export interface MeshOptions {
 export interface Mesh {
   get(memberId: string): PeerSession | undefined;
   add(options: PeerOptions): PeerSession;
+  updateRoster(roster: readonly MeshRosterMember[]): void;
   close(): void;
 }
 
 export function createMesh(options: MeshOptions): Mesh {
-  const roster = options.roster;
+  let roster = [...options.roster];
   if (
     !Array.isArray(roster) ||
     options.localRole === undefined ||
@@ -82,6 +84,27 @@ export function createMesh(options: MeshOptions): Mesh {
     return session;
   };
 
+  const updateRoster = (nextRoster: readonly MeshRosterMember[]): void => {
+    if (!Array.isArray(nextRoster)) {
+      throw new TypeError('mesh roster is required');
+    }
+    for (const [memberId, session] of sessions) {
+      const previous = roster.find((member) => member.memberId === memberId);
+      const next = nextRoster.find((member) => member.memberId === memberId);
+      if (
+        !next ||
+        previous?.keyId !== next.keyId ||
+        previous?.role !== next.role ||
+        previous?.credential !== next.credential ||
+        JSON.stringify(previous?.publicKey) !== JSON.stringify(next.publicKey)
+      ) {
+        session.close();
+        sessions.delete(memberId);
+      }
+    }
+    roster = [...nextRoster];
+  };
+
   for (const peerOptions of options.peers ?? []) {
     add(peerOptions);
   }
@@ -91,6 +114,7 @@ export function createMesh(options: MeshOptions): Mesh {
       return sessions.get(memberId);
     },
     add,
+    updateRoster,
     close() {
       for (const session of sessions.values()) {
         session.close();

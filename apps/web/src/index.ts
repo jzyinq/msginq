@@ -18,3 +18,26 @@ export type {
   ReservationResult,
   Welcome,
 } from './room/admission';
+
+export { createRoomSession } from './room/session';
+export type {
+  Presence,
+  RoomComposerView,
+  RoomPerson,
+  RoomRole,
+  RoomSession,
+  RoomState,
+  RoomTranscriptEntry,
+  RoomView,
+  SessionDependencies,
+} from './room/session';
+
+export { createWebSocketSignaling } from './rtc/signaling';
+export type {
+  SignalingAdapter,
+  SignalingCommand,
+  SignalingConnection,
+  SignalingMessage,
+  WebSocketLike,
+  WebSocketSignalingOptions,
+} from './rtc/signaling';
