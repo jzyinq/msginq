@@ -1,0 +1,507 @@
+import {
+  asBuffer,
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeUtf8,
+  getCrypto,
+  isRecord,
+  keyId,
+  parseJsonUtf8,
+  requireExactKeys,
+  requireIdentifier,
+  requireText,
+  validatePublicJwk,
+} from './invite';
+import type { Identity } from './invite';
+
+export interface JoinChallengeFrame {
+  readonly v: 1;
+  readonly type: 'join-challenge';
+  readonly roomId: string;
+  readonly inviteId: string;
+  readonly challengeId: string;
+  readonly guestKeyId: string;
+}
+
+export interface SeatReservationFrame {
+  readonly v: 1;
+  readonly type: 'seat-reservation';
+  readonly roomId: string;
+  readonly inviteId: string;
+  readonly guestKeyId: string;
+  readonly reservationId: string;
+}
+
+export interface MemberFrame {
+  readonly v: 1;
+  readonly type: 'member';
+  readonly roomId: string;
+  readonly inviteId: string;
+  readonly guestKeyId: string;
+  readonly memberId: string;
+  readonly alias: string;
+  readonly reservationId: string;
+}
+
+export interface OfferFrame {
+  readonly v: 1;
+  readonly type: 'offer';
+  readonly roomId: string;
+  readonly attemptId: string;
+  readonly fromKeyId: string;
+  readonly toKeyId: string;
+  readonly sdp: string;
+}
+
+export interface AnswerFrame {
+  readonly v: 1;
+  readonly type: 'answer';
+  readonly roomId: string;
+  readonly attemptId: string;
+  readonly fromKeyId: string;
+  readonly toKeyId: string;
+  readonly offerHash: string;
+  readonly sdp: string;
+}
+
+export interface RoomEndFrame {
+  readonly v: 1;
+  readonly type: 'room-end';
+  readonly roomId: string;
+  readonly creatorKeyId: string;
+}
+
+export type SignedFrame =
+  | JoinChallengeFrame
+  | SeatReservationFrame
+  | MemberFrame
+  | OfferFrame
+  | AnswerFrame
+  | RoomEndFrame;
+
+export type SignalFrame =
+  | JoinChallengeFrame
+  | SeatReservationFrame
+  | OfferFrame
+  | AnswerFrame
+  | RoomEndFrame;
+
+export type DataFrame = MemberFrame | RoomEndFrame;
+
+interface CompactJws {
+  readonly signingInput: Uint8Array;
+  readonly payload: Uint8Array;
+  readonly signature: Uint8Array;
+}
+
+const es256Header = encodeBase64Url(encodeUtf8('{"alg":"ES256"}'));
+const hs256Header = encodeBase64Url(encodeUtf8('{"alg":"HS256"}'));
+const maxTokenBytes = 256 * 1024;
+const maxSdpBytes = 128 * 1024;
+
+function invalid(message: string): never {
+  throw new TypeError(message);
+}
+
+function parseJson(value: Uint8Array, field: string): unknown {
+  try {
+    return parseJsonUtf8(value);
+  } catch {
+    return invalid(`invalid ${field} JSON`);
+  }
+}
+
+function parseCompactJws(
+  token: string,
+  expectedAlgorithm: 'ES256' | 'HS256',
+  signatureLength: number,
+): CompactJws {
+  if (
+    typeof token !== 'string' ||
+    token.length === 0 ||
+    encodeUtf8(token).byteLength > maxTokenBytes
+  ) {
+    return invalid('invalid compact JWS');
+  }
+
+  const segments = token.split('.');
+  if (segments.length !== 3 || segments.some((segment) => segment.length === 0)) {
+    return invalid('invalid compact JWS');
+  }
+
+  const [headerSegment, payloadSegment, signatureSegment] = segments;
+  const header = parseJson(decodeBase64Url(headerSegment), 'JWS header');
+  if (!isRecord(header)) {
+    return invalid('invalid JWS header');
+  }
+  requireExactKeys(header, ['alg']);
+  if (header.alg !== expectedAlgorithm) {
+    return invalid('unsupported JWS algorithm');
+  }
+
+  const payload = decodeBase64Url(payloadSegment);
+  const signature = decodeBase64Url(signatureSegment);
+  if (signature.byteLength !== signatureLength) {
+    return invalid('invalid JWS signature');
+  }
+
+  return {
+    signingInput: encodeUtf8(`${headerSegment}.${payloadSegment}`),
+    payload,
+    signature,
+  };
+}
+
+function commonFrame(
+  input: Record<string, unknown>,
+  type: string,
+  fields: readonly string[],
+): { roomId: string } {
+  requireExactKeys(input, ['v', 'type', 'roomId', ...fields]);
+  if (input.v !== 1 || input.type !== type) {
+    invalid('invalid frame version or type');
+  }
+  return {
+    roomId: requireIdentifier(input.roomId, 'room ID'),
+  };
+}
+
+function parseSignedFrame(input: unknown): SignedFrame {
+  if (!isRecord(input)) {
+    return invalid('frame must be an object');
+  }
+  if (typeof input.type !== 'string') {
+    return invalid('frame type is required');
+  }
+
+  switch (input.type) {
+    case 'join-challenge': {
+      const { roomId } = commonFrame(input, 'join-challenge', [
+        'inviteId',
+        'challengeId',
+        'guestKeyId',
+      ]);
+      return {
+        v: 1,
+        type: 'join-challenge',
+        roomId,
+        inviteId: requireIdentifier(input.inviteId, 'invite ID'),
+        challengeId: requireIdentifier(input.challengeId, 'challenge ID'),
+        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+      };
+    }
+    case 'seat-reservation': {
+      const { roomId } = commonFrame(input, 'seat-reservation', [
+        'inviteId',
+        'guestKeyId',
+        'reservationId',
+      ]);
+      return {
+        v: 1,
+        type: 'seat-reservation',
+        roomId,
+        inviteId: requireIdentifier(input.inviteId, 'invite ID'),
+        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+        reservationId: requireIdentifier(input.reservationId, 'reservation ID'),
+      };
+    }
+    case 'member': {
+      const { roomId } = commonFrame(input, 'member', [
+        'inviteId',
+        'guestKeyId',
+        'memberId',
+        'alias',
+        'reservationId',
+      ]);
+      return {
+        v: 1,
+        type: 'member',
+        roomId,
+        inviteId: requireIdentifier(input.inviteId, 'invite ID'),
+        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+        memberId: requireIdentifier(input.memberId, 'member ID'),
+        alias: requireText(input.alias, 'alias', 128),
+        reservationId: requireIdentifier(input.reservationId, 'reservation ID'),
+      };
+    }
+    case 'offer': {
+      const { roomId } = commonFrame(input, 'offer', [
+        'attemptId',
+        'fromKeyId',
+        'toKeyId',
+        'sdp',
+      ]);
+      return {
+        v: 1,
+        type: 'offer',
+        roomId,
+        attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
+        fromKeyId: requireIdentifier(input.fromKeyId, 'sender key ID'),
+        toKeyId: requireIdentifier(input.toKeyId, 'recipient key ID'),
+        sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
+      };
+    }
+    case 'answer': {
+      const { roomId } = commonFrame(input, 'answer', [
+        'attemptId',
+        'fromKeyId',
+        'toKeyId',
+        'offerHash',
+        'sdp',
+      ]);
+      const offerHash = requireText(input.offerHash, 'offer hash', 64);
+      let hash: Uint8Array;
+      try {
+        hash = decodeBase64Url(offerHash);
+      } catch {
+        return invalid('invalid offer hash');
+      }
+      if (hash.byteLength !== 32) {
+        return invalid('invalid offer hash');
+      }
+      return {
+        v: 1,
+        type: 'answer',
+        roomId,
+        attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
+        fromKeyId: requireIdentifier(input.fromKeyId, 'sender key ID'),
+        toKeyId: requireIdentifier(input.toKeyId, 'recipient key ID'),
+        offerHash,
+        sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
+      };
+    }
+    case 'room-end': {
+      const { roomId } = commonFrame(input, 'room-end', ['creatorKeyId']);
+      return {
+        v: 1,
+        type: 'room-end',
+        roomId,
+        creatorKeyId: requireIdentifier(input.creatorKeyId, 'creator key ID'),
+      };
+    }
+    default:
+      return invalid('unsupported frame type');
+  }
+}
+
+export function parseSignal(input: unknown): SignalFrame {
+  const frame = parseSignedFrame(input);
+  if (frame.type === 'member') {
+    return invalid('member frames are data-channel only');
+  }
+  return frame;
+}
+
+export function parseData(input: unknown): DataFrame {
+  const frame = parseSignedFrame(input);
+  if (frame.type !== 'member' && frame.type !== 'room-end') {
+    return invalid('unsupported data frame type');
+  }
+  return frame;
+}
+
+function identityIsUsable(identity: Identity): void {
+  if (
+    !identity ||
+    typeof identity !== 'object' ||
+    !identity.privateKey ||
+    identity.privateKey.type !== 'private' ||
+    identity.privateKey.algorithm.name !== 'ECDSA' ||
+    (identity.privateKey.algorithm as EcKeyAlgorithm).namedCurve !== 'P-256'
+  ) {
+    invalid('invalid signing identity');
+  }
+}
+
+export async function signFrame(
+  identity: Identity,
+  frame: SignedFrame,
+): Promise<string> {
+  identityIsUsable(identity);
+  const expectedKeyId = await keyId(identity.publicKey);
+  if (identity.keyId !== expectedKeyId) {
+    invalid('identity key ID does not match its public key');
+  }
+
+  const normalized = parseSignedFrame(frame);
+  const payloadSegment = encodeBase64Url(
+    encodeUtf8(JSON.stringify(normalized)),
+  );
+  const signingInput = encodeUtf8(`${es256Header}.${payloadSegment}`);
+  const signature = new Uint8Array(
+    await getCrypto().subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      identity.privateKey,
+      asBuffer(signingInput),
+    ),
+  );
+  if (signature.byteLength !== 64) {
+    invalid('unexpected ES256 signature length');
+  }
+  return `${es256Header}.${payloadSegment}.${encodeBase64Url(signature)}`;
+}
+
+export async function verifyFrame(
+  token: string,
+  key: JsonWebKey,
+): Promise<SignedFrame> {
+  const publicKey = validatePublicJwk(key);
+  const compact = parseCompactJws(token, 'ES256', 64);
+  const frame = parseSignedFrame(parseJson(compact.payload, 'JWS payload'));
+  const imported = await getCrypto().subtle.importKey(
+    'jwk',
+    publicKey,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['verify'],
+  );
+  const valid = await getCrypto().subtle.verify(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    imported,
+    asBuffer(compact.signature),
+    asBuffer(compact.signingInput),
+  );
+  if (!valid) {
+    invalid('invalid frame signature');
+  }
+  return frame;
+}
+
+interface JoinProofPayload {
+  readonly v: 1;
+  readonly type: 'join-proof';
+  readonly roomId: string;
+  readonly inviteId: string;
+  readonly guestKeyId: string;
+  readonly challengeToken: string;
+}
+
+function parseChallengeToken(token: string): JoinChallengeFrame {
+  const compact = parseCompactJws(token, 'ES256', 64);
+  const frame = parseSignedFrame(parseJson(compact.payload, 'challenge payload'));
+  if (frame.type !== 'join-challenge') {
+    invalid('challenge token is not a join challenge');
+  }
+  return frame;
+}
+
+function parseJoinProof(
+  token: string,
+): { readonly compact: CompactJws; readonly payload: JoinProofPayload } {
+  const compact = parseCompactJws(token, 'HS256', 32);
+  const input = parseJson(compact.payload, 'proof payload');
+  if (!isRecord(input)) {
+    return invalid('invalid proof payload');
+  }
+  requireExactKeys(input, [
+    'v',
+    'type',
+    'roomId',
+    'inviteId',
+    'guestKeyId',
+    'challengeToken',
+  ]);
+  if (input.v !== 1 || input.type !== 'join-proof') {
+    return invalid('invalid proof payload');
+  }
+  return {
+    compact,
+    payload: {
+      v: 1,
+      type: 'join-proof',
+      roomId: requireIdentifier(input.roomId, 'room ID'),
+      inviteId: requireIdentifier(input.inviteId, 'invite ID'),
+      guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+      challengeToken: requireText(
+        input.challengeToken,
+        'challenge token',
+        maxTokenBytes,
+      ),
+    },
+  };
+}
+
+async function hmac(
+  secret: Uint8Array,
+  data: Uint8Array,
+  usage: 'sign' | 'verify',
+): Promise<CryptoKey> {
+  if (secret.byteLength !== 32) {
+    invalid('invite secret must be 32 bytes');
+  }
+  return getCrypto().subtle.importKey(
+    'raw',
+    asBuffer(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    [usage],
+  );
+}
+
+export async function proveInvite(
+  secret: Uint8Array,
+  challengeToken: string,
+  guestKeyId: string,
+): Promise<string> {
+  if (!(secret instanceof Uint8Array) || secret.byteLength !== 32) {
+    invalid('invite secret must be 32 bytes');
+  }
+  const challenge = parseChallengeToken(challengeToken);
+  const guestId = requireIdentifier(guestKeyId, 'guest key ID');
+  if (challenge.guestKeyId !== guestId) {
+    invalid('guest key ID does not match challenge');
+  }
+
+  const payload: JoinProofPayload = {
+    v: 1,
+    type: 'join-proof',
+    roomId: challenge.roomId,
+    inviteId: challenge.inviteId,
+    guestKeyId: guestId,
+    challengeToken,
+  };
+  const payloadSegment = encodeBase64Url(
+    encodeUtf8(JSON.stringify(payload)),
+  );
+  const signingInput = encodeUtf8(`${hs256Header}.${payloadSegment}`);
+  const key = await hmac(secret, signingInput, 'sign');
+  const signature = new Uint8Array(
+    await getCrypto().subtle.sign('HMAC', key, asBuffer(signingInput)),
+  );
+  return `${hs256Header}.${payloadSegment}.${encodeBase64Url(signature)}`;
+}
+
+export async function verifyInviteProof(
+  secret: Uint8Array,
+  proof: string,
+  challengeToken: string,
+  guestKeyId: string,
+): Promise<boolean> {
+  try {
+    if (!(secret instanceof Uint8Array) || secret.byteLength !== 32) {
+      return false;
+    }
+    const challenge = parseChallengeToken(challengeToken);
+    const guestId = requireIdentifier(guestKeyId, 'guest key ID');
+    const parsed = parseJoinProof(proof);
+    if (
+      parsed.payload.challengeToken !== challengeToken ||
+      parsed.payload.roomId !== challenge.roomId ||
+      parsed.payload.inviteId !== challenge.inviteId ||
+      parsed.payload.guestKeyId !== guestId ||
+      challenge.guestKeyId !== guestId
+    ) {
+      return false;
+    }
+
+    const key = await hmac(secret, parsed.compact.signingInput, 'verify');
+    return await getCrypto().subtle.verify(
+      'HMAC',
+      key,
+      asBuffer(parsed.compact.signature),
+      asBuffer(parsed.compact.signingInput),
+    );
+  } catch {
+    return false;
+  }
+}

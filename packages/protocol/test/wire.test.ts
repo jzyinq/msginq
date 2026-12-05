@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  createIdentity,
+  parseData,
+  parseSignal,
+  proveInvite,
+  signFrame,
+  verifyFrame,
+  verifyInviteProof,
+  type JoinChallengeFrame,
+} from '../src/index';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary)
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+function decodeSegment(segment: string): unknown {
+  const binary = atob(segment.replaceAll('-', '+').replaceAll('_', '/') + '==='.slice((segment.length + 3) % 4));
+  return JSON.parse(
+    decoder.decode(Uint8Array.from(binary, (character) => character.charCodeAt(0))),
+  ) as unknown;
+}
+
+function encodeSegment(value: unknown): string {
+  return base64Url(encoder.encode(JSON.stringify(value)));
+}
+
+function replacePayload(token: string, update: (payload: Record<string, unknown>) => void): string {
+  const [header, payload, signature] = token.split('.');
+  const parsed = decodeSegment(payload) as Record<string, unknown>;
+  update(parsed);
+  return `${header}.${encodeSegment(parsed)}.${signature}`;
+}
+
+describe('wire protocol', () => {
+  it('frame_and_proof_bind_context', async () => {
+    const creator = await createIdentity();
+    const other = await createIdentity();
+    const guestKeyId = (await createIdentity()).keyId;
+    const challenge: JoinChallengeFrame = {
+      v: 1,
+      type: 'join-challenge',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      challengeId: 'challenge-1',
+      guestKeyId,
+    };
+
+    const token = await signFrame(creator, challenge);
+
+    expect(await verifyFrame(token, creator.publicKey)).toEqual(challenge);
+    await expect(verifyFrame(token, other.publicKey)).rejects.toThrow();
+    await expect(
+      verifyFrame(replacePayload(token, (payload) => {
+        payload.type = 'offer';
+      }), creator.publicKey),
+    ).rejects.toThrow();
+    await expect(
+      verifyFrame(replacePayload(token, (payload) => {
+        payload.roomId = 'other-room';
+      }), creator.publicKey),
+    ).rejects.toThrow();
+
+    const secret = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+    const proof = await proveInvite(secret, token, guestKeyId);
+
+    expect(await verifyInviteProof(secret, proof, token, guestKeyId)).toBe(true);
+    const changedChallenge =
+      token.slice(0, -1) + (token.endsWith('A') ? 'Q' : 'A');
+    expect(
+      await verifyInviteProof(secret, proof, changedChallenge, guestKeyId),
+    ).toBe(false);
+    expect(await verifyInviteProof(secret, proof, token, `${guestKeyId}-other`)).toBe(false);
+    expect(
+      await verifyInviteProof(new Uint8Array(32), proof, token, guestKeyId),
+    ).toBe(false);
+  });
+
+  it('keeps signaling and data schemas strict and distinct', async () => {
+    const creator = await createIdentity();
+    const roomEnd = {
+      v: 1 as const,
+      type: 'room-end' as const,
+      roomId: 'room-1',
+      creatorKeyId: creator.keyId,
+    };
+
+    expect(parseSignal(roomEnd)).toEqual(roomEnd);
+    expect(parseData(roomEnd)).toEqual(roomEnd);
+    const member = {
+      v: 1 as const,
+      type: 'member' as const,
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: creator.keyId,
+      memberId: 'member-1',
+      alias: 'guest',
+      reservationId: 'reservation-1',
+    };
+    expect(parseData(member)).toEqual(member);
+    expect(() => parseSignal(member)).toThrow();
+
+    expect(() =>
+      parseSignal({
+        v: 1,
+        type: 'chat',
+        roomId: 'room-1',
+        messageId: 'message-1',
+        text: 'not a signaling frame',
+      }),
+    ).toThrow();
+    expect(() =>
+      parseSignal({
+        v: 1,
+        type: 'typing',
+        roomId: 'room-1',
+        typing: true,
+      }),
+    ).toThrow();
+    expect(() => parseSignal({ ...roomEnd, secret: 'invite-secret' })).toThrow();
+    expect(() => parseData({ ...roomEnd, secret: 'invite-secret' })).toThrow();
+  });
+});
