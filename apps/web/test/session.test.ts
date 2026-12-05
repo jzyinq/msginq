@@ -562,6 +562,28 @@ describe('creator-controlled room sessions', () => {
     await guest.leave();
   });
 
+  it('broadcasts throttled typing only over authenticated data peers and expires remote indicators', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, hub, peers } = await connectedRoom();
+      const guestPeer = peers.optionsFor(guest.view().people.find((p) => p.role === 'creator')!.keyId);
+      expect(guest.view().typingMembers).toEqual([]);
+      guest.setTyping(true);
+      guest.setTyping(true);
+      expect(guestPeer).toBeDefined();
+      expect(peers.sentFrames.filter((frame) => frame.type === 'typing')).toHaveLength(1);
+      expect(hub.commands.some((command) => JSON.stringify(command).includes('typing'))).toBe(false);
+      expect(creator.view().typingMembers).toHaveLength(1);
+      guest.setTyping(false);
+      vi.advanceTimersByTime(3_000);
+      expect(creator.view().typingMembers).toEqual([]);
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('marks a definitively departed recipient not-delivered', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();

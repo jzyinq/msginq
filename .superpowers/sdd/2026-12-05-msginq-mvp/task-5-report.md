@@ -10,3 +10,60 @@ Verification evidence:
 - `npx tsc --noEmit` — exit 0.
 - `npm test` — 15 test files passed, 124 tests passed.
 - `npm test -- --run packages/protocol/test/wire.test.ts` — 1 file passed, 10 tests passed.
+
+# Task 5 slice c — decision required
+
+No implementation committed. A focused cross-peer audience-request test was written and observed failing because the creator currently does not answer, then removed. The request protocol permits an authenticated guest to submit arbitrarily many distinct message IDs. The brief requires the creator to retain each assignment for stable replay, but does not specify a bound or lifecycle for those creator-side assignments; the 100 pending-send bound is sender-local and cannot enforce a bound against a remote guest. A safe admission/retention policy needs a controller decision before implementing the exchange. Existing task-4 report and untracked research remain untouched.
+
+# Task 5 slice c — audience exchange increment
+
+The controller resolved the capacity question: room-global 4096 lifetime assignments, replay at capacity, explicit `audience-capacity` rejection. Implemented the creator's authenticated guest request handling, immutable cached assignment keyed by author key and message ID, disconnected-member reconnect-window filtering, and the strict data-only creator-to-guest rejection frame. `createAudienceAssignments().assign(authorKeyId, messageId, recipients)` returns the original fixed member-ID list or throws `Error('audience-capacity')`; its `clear()` is called on room cleanup. Local creator sending should use this same room-owned tracker, rather than a second cache, in the continuation.
+
+Focused RED: session request produced no assignment and the new frame was rejected by the parser before implementation. Verification after implementation: focused protocol/audience/peer/session 4 files, 67 tests passed; `npm exec -- vitest run apps/web/test` 6 files, 74 tests passed; `npm test` 16 files, 128 tests passed; `npx tsc --noEmit` and strict explicit web session typecheck passed; `git diff --check` passed.
+
+Continuation: wire guest handling/correlation of assignments and rejections into `send` while preserving draft on rejection; wire creator local send to the room-owned tracker and propagate its capacity error; implement bounded sender queue, same-recipient retry/backpressure, transcript deduplication and authenticated delivery/view receipts with cross-peer tests. Guest session currently ignores assignment/rejection replies and no ordinary `send` API is implemented. Opener and typing remain separate. No offline/server history.
+
+# Task 5 slice d — audience response and initial chat
+
+Implemented `RoomSession.send(text): Promise<void>` with nonblank/8192-byte UTF-8 validation, creator-side immutable audience assignment, guest pending audience correlation established before sending the request, `audience-capacity` rejection, 30-second timeout, terminal cancellation, and a 100 unresolved-send ceiling. A successful assignment appends sender transcript text once and sends `chat-message` only on authenticated, ready owned peers named by the fixed recipient member IDs. Incoming chat is accepted only when addressed to the local member, derives author from the authenticated peer roster participant, and deduplicates by author/member plus message ID. Creator-alone sends reject with `no-audience` without adding transcript content. No signaling fallback, retries, delivery queue, receipts, typing, or opener behavior was added.
+
+Focused full-session fake-peer test confirms guest-to-creator chat, duplicate delivery suppression, and creator-alone send rejection after guest departure. TDD red observed (`guest.send is not a function`) before implementation.
+
+Verification evidence:
+- `npm exec -- vitest run apps/web/test/session.test.ts` — 1 file passed, 30 tests passed.
+- `npm test` — 16 files passed, 129 tests passed.
+- `npx tsc --noEmit` — exit 0.
+- `git diff --check` — exit 0.
+
+# Task 5 slice e — ordinary message receipts
+
+Connected `createReceipts` to ordinary outgoing transcript messages. Sender-side audience IDs are registered before handoff; `sent` is recorded only when `peer.send` accepts the frame. Readonly receipt snapshots are exposed on transcript entries. Incoming chat is appended before `delivered` is emitted, deduplicated by authenticated author member ID plus message ID, and duplicates replay the current delivered/viewed state. `RoomSession.markViewed` marks only an existing incoming chat once; receipt state remains in memory and is replayed when the author peer becomes ready. Incoming receipts are accepted only from the active authenticated peer for a known local-authored message and are applied against its exact member ID. No opener, typing, timers, or persistence changes.
+
+Focused RED: both new cross-peer tests failed because transcript entries lacked receipt snapshots and duplicate receipt handling did not exist. Tests cover delivered versus viewed, foreign receipt rejection, and duplicate-message re-acknowledgment without duplicate transcript insertion.
+
+Verification:
+- `npm exec -- vitest run apps/web/test/session.test.ts` — 1 file passed, 32 tests passed.
+- `npm test` — 16 files passed, 131 tests passed.
+- `npx tsc --noEmit` — exit 0.
+- `npx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --skipLibCheck apps/web/src/room/session.ts` — exit 0.
+- `git diff --check` — exit 0.
+
+# Task 5 slice f — bounded retry/expiry increment (partial)
+
+Added a shared 100-entry cap for unresolved audience and delivery sends, a bounded one-second retry cadence for pending/sent fixed recipients on the current authenticated and relay-verified peer, per-message 30-second expiry, and epoch-guarded outgoing timers and receipt-tracker reset on terminal cleanup. Successful acknowledgments remove the outgoing entry when all recipients resolve; false handoffs remain pending. Existing received receipt replay is retained. The guest audience wait and delivery phases occupy one slot at a time.
+
+Focused fake-clock cross-peer tests cover duplicate-free re-acknowledgment, message-specific expiry, backpressure and queue capacity. RED observed for retry and expiry before implementation. Verification: `npm exec -- vitest run apps/web/test/session.test.ts` 35 tests passed; `npm exec -- vitest run apps/web/test` 80 tests passed; `npm test` 134 tests passed; `npx tsc --noEmit`, explicit strict session typecheck, and `git diff --check` passed.
+
+Remaining for slice f: wire definitive guest departure and reconnect-lease expiration to `recipientLeft`, including guest roster propagation and queue release; add focused same-key reconnect, immutable-audience, terminal room reuse and departure/lease tests. This increment retries periodically on a matching reconnected peer but does not yet explicitly test reconnect. Opening receipts and typing remain outside this slice. Pre-existing report changes remain uncommitted; this evidence was appended without replacing them.
+
+# Task 5 slice f2 — definitive departure and server notice hardening
+
+Definitive authenticated guest-leave frames, signaling guest-left notices, and authenticated creator roster omission now mark that stable recipient member ID `not-delivered`; ordinary peer offline/rebind still does not. Server `room-ended` signaling notices fail a pending join but no longer terminally close an admitted session. Added session regressions for a connected guest's signal-only notice and definitive recipient departure.
+
+Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 37 tests passed; `npx tsc --noEmit` — exit 0. Remaining requested reconnect same-key/immutable-audience and room-reuse regression coverage was not completed in this increment.
+
+# Task 5 slice g — typing
+
+Added the approved Svelte-facing API: `RoomView.typingMembers` is always present and contains `{ memberId, alias }` records from the current participant roster, and `RoomSession.setTyping(typing)` broadcasts transient state over authenticated, relay-verified peer data channels only. Repeated `true` calls are throttled to one broadcast per second; active composing refreshes at that cadence. Incoming state is validated against room, peer, role and current participant, excludes own identity, and expires after three seconds. Typing timers/state are cleared on offline/terminal cleanup. Typing frames are never sent through signaling.
+
+Focused RED: `npm exec -- vitest run apps/web/test/session.test.ts` failed because `typingMembers` was undefined before implementation. GREEN: same command — 1 file passed, 38 tests passed. Full verification: `npm test` — 16 files, 137 tests passed; strict session TypeScript check passed; `git diff --check` passed.

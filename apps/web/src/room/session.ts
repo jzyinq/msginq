@@ -88,6 +88,7 @@ export interface RoomView {
   readonly transcript: readonly RoomTranscriptEntry[];
   readonly composer: RoomComposerView;
   readonly composerAvailable: boolean;
+  readonly typingMembers: readonly { readonly memberId: string; readonly alias: string }[];
   readonly error?: string;
 }
 
@@ -114,6 +115,7 @@ export interface RoomSession {
   view(): RoomView;
   send(text: string): Promise<void>;
   markViewed(messageId: string, authorId: string): void;
+  setTyping(typing: boolean): void;
 }
 
 interface Participant {
@@ -315,8 +317,12 @@ export function createRoomSession(
     transcript: [],
     composer: { available: false },
     composerAvailable: false,
+    typingMembers: [],
   };
   const listeners = new Set<(state: RoomView) => void>();
+  const typingExpiry = new Map<string, ReturnType<typeof setTimeout>>();
+  let typingThrottle: ReturnType<typeof setTimeout> | undefined;
+  let typingActive = false;
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
   let receipts = createReceipts();
@@ -447,6 +453,9 @@ export function createRoomSession(
       })),
       composer: { available },
       composerAvailable: available,
+      typingMembers: [...participants.values()]
+        .filter((person) => typingExpiry.has(person.keyId))
+        .map(({ memberId, alias }) => ({ memberId, alias })),
       ...(error ? { error } : {}),
     };
     for (const listener of [...listeners]) listener(view);
@@ -477,6 +486,11 @@ export function createRoomSession(
     const participant = participants.get(keyIdValue);
     if (!participant || participant.presence === presence) return;
     participant.presence = presence;
+    if (presence === 'offline') {
+      const timer = typingExpiry.get(keyIdValue);
+      if (timer) clearTimeout(timer);
+      typingExpiry.delete(keyIdValue);
+    }
     if (presence === 'offline' && !disconnectedAt.has(keyIdValue)) {
       disconnectedAt.set(keyIdValue, currentTime());
     } else if (presence === 'online') {
@@ -508,6 +522,11 @@ export function createRoomSession(
   };
 
   const clearRoomState = (): void => {
+    for (const timer of typingExpiry.values()) clearTimeout(timer);
+    typingExpiry.clear();
+    if (typingThrottle) clearTimeout(typingThrottle);
+    typingThrottle = undefined;
+    typingActive = false;
     for (const entry of outgoing.values()) {
       clearTimeout(entry.timer);
       clearInterval(entry.retry);
@@ -571,6 +590,7 @@ export function createRoomSession(
       transcript: [],
       composer: { available: false },
       composerAvailable: false,
+      typingMembers: [],
     };
     try {
       for (const listener of [...listeners]) {
@@ -853,6 +873,27 @@ export function createRoomSession(
       return;
     }
     if (role === 'guest' && !localMember) return;
+    if (frame.type === 'typing') {
+      if (!roomId || frame.roomId !== roomId ||
+          participants.get(participant.keyId) !== participant ||
+          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer) ||
+          (role === 'creator' ? participant.role !== 'guest' : participant.role !== 'creator')) return;
+      const oldTimer = typingExpiry.get(participant.keyId);
+      if (oldTimer) clearTimeout(oldTimer);
+      if (frame.typing) {
+        const key = participant.keyId;
+        const epoch = roomEpoch;
+        typingExpiry.set(key, setTimeout(() => {
+          if (epoch !== roomEpoch || participants.get(key) !== participant) return;
+          typingExpiry.delete(key);
+          publish(view.state);
+        }, 3_000));
+      } else {
+        typingExpiry.delete(participant.keyId);
+      }
+      publish(view.state);
+      return;
+    }
     if (frame.type === 'audience-request') {
       if (role !== 'creator' || participant.role !== 'guest' || !participant.credential ||
           participants.get(participant.keyId) !== participant || !peer.ready ||
@@ -2259,6 +2300,7 @@ export function createRoomSession(
       transcript: [],
       composer: { available: false },
       composerAvailable: false,
+      typingMembers: [],
     };
     role = nextInvite ? 'guest' : 'creator';
     invite = nextInvite ?? undefined;
@@ -2390,6 +2432,35 @@ export function createRoomSession(
     leave,
     send,
     markViewed,
+    setTyping(typing) {
+      if (roomTerminal || !identity || !roomId || view.state !== 'connected') return;
+      typingActive = typing;
+      if (!typing && typingThrottle) {
+        clearTimeout(typingThrottle);
+        typingThrottle = undefined;
+      }
+      const broadcast = (): void => {
+        if (!identity || !roomId || roomTerminal) return;
+        const epoch = roomEpoch;
+        const room = roomId;
+        const localKeyId = identity.keyId;
+        for (const participant of participants.values()) {
+          if (participant.keyId === localKeyId || participant.presence !== 'online') continue;
+          const target = peers.get(peerKey(localKeyId, participant.keyId));
+          if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
+              epoch === roomEpoch && roomId === room) {
+            target.send({ v: 1, type: 'typing', roomId: room, typing });
+          }
+        }
+        if (typing && typingActive) {
+          typingThrottle = setTimeout(() => {
+            typingThrottle = undefined;
+            if (typingActive) broadcast();
+          }, 1_000);
+        }
+      };
+      if (!typing || !typingThrottle) broadcast();
+    },
     view() {
       return view;
     },
