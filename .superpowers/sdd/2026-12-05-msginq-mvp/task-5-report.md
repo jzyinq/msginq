@@ -83,3 +83,13 @@ Focused reproduction before changes: `npx vitest run apps/web/test/peer.test.ts`
 RED: `npx vitest run apps/web/test/peer.test.ts -t 'accepts a pinned Welcome for a provisional'` — failed because send remained false after verified Welcome. GREEN and direction checks: `npx vitest run apps/web/test/peer.test.ts apps/web/test/session.test.ts` — 2 files, 64 tests passed. Real PeerSession tests use controlled RTC for creator/guest and guest/guest application frames and provisional admission.
 
 Verification: `npm test` — 16 files, 137 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0 (config extends repository tsconfig and includes all apps and packages TS); `git diff --check` — exit 0. Targeted diff self-reviewed. Existing task-4 report and untracked paths left untouched.
+
+# Task 5 review round 1b — cohesive receipt state
+
+`not-delivered` is now terminal against late delivered/viewed receipts after recipient departure or expiry; `viewed` remains monotonic over a later delivered receipt. `recipientLeft` returns the messages it resolved, and the session immediately calls `finishDeliveryIfResolved` for those messages so outgoing slots are freed, while other still-pending recipients remain outstanding. Transport-only disconnect/rebind behavior is unchanged.
+
+Openers now use explicit `recordOpening` and opener-scoped `addOpeningRecipient`; ordinary send audiences remain fixed. A successfully handed-off Welcome records `sent` for that guest on the stable opening-message receipt, without resetting prior status. Focused receipt tests cover both departure and expiry terminality, ordinary audience immutability, and opener handoff. Session regression covers immediate capacity release following definitive departure.
+
+RED: `npm exec -- vitest run apps/web/test/receipts.test.ts apps/web/test/session.test.ts` — 3 expected failures: late receipt upgraded `not-delivered` (`expected 1, received 2`), `recordOpening` unavailable, and post-departure send remained `send-queue-full`.
+
+GREEN: `npm exec -- vitest run apps/web/test/receipts.test.ts apps/web/test/session.test.ts` — 2 files passed, 44 tests passed. Full verification: `npm test` — 16 files passed, 139 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0; `git diff --check` — exit 0.

@@ -469,7 +469,7 @@ export function createRoomSession(
     if (openingTranscriptAdded || openingMessage.length === 0) return;
     openingTranscriptAdded = true;
     const openingId = `opening:${memberId}`;
-    if (role === 'creator') receipts.recordSend(openingId, []);
+    if (role === 'creator') receipts.recordOpening(openingId);
     view = {
       ...view,
       transcript: [{
@@ -775,8 +775,9 @@ export function createRoomSession(
       const openingText = dependencies.openingMessage ?? welcome.openingMessage;
       if (openingText.length > 0) {
         const openingId = `opening:${participants.get(identity.keyId)?.memberId ?? identity.keyId}`;
-        receipts.recordSend(openingId, []);
-        receipts.addRecipient(openingId, participant.memberId);
+        receipts.recordOpening(openingId);
+        receipts.addOpeningRecipient(openingId, participant.memberId);
+        receipts.recordHandoff(openingId, participant.memberId);
       }
       if (view.state === 'waiting' || view.state === 'joining') {
         addOpeningTranscript(
@@ -967,7 +968,7 @@ export function createRoomSession(
       if (role !== 'creator') return;
       const departing = participants.get(frame.guestKeyId);
       if (!departing || departing.memberId !== frame.memberId) return;
-      receipts.recipientLeft(departing.memberId);
+      markRecipientLeft(departing.memberId);
       if (departing.presence === 'offline' && departing.connectionId === undefined) {
         return;
       }
@@ -1077,6 +1078,12 @@ export function createRoomSession(
     clearTimeout(entry.timer);
     clearInterval(entry.retry);
     outgoing.delete(messageId);
+  };
+
+  const markRecipientLeft = (memberId: string): void => {
+    for (const messageId of receipts.recipientLeft(memberId)) {
+      finishDeliveryIfResolved(messageId);
+    }
   };
 
   const retryDelivery = (messageId: string): void => {
@@ -1378,7 +1385,7 @@ export function createRoomSession(
         keyIdValue !== identity.keyId &&
         !seen.has(keyIdValue)
       ) {
-        receipts.recipientLeft(participant.memberId);
+        markRecipientLeft(participant.memberId);
         participant.presence = 'offline';
         replacePeer(participant);
         participant.presence = 'offline';
@@ -2106,7 +2113,7 @@ export function createRoomSession(
       const guestKeyId = text(message.guestKeyId, 'guest key ID');
       const participant = participants.get(guestKeyId);
       if (!participant) return;
-      receipts.recipientLeft(participant.memberId);
+      markRecipientLeft(participant.memberId);
       if (participant.presence === 'offline' && participant.connectionId === undefined) {
         return;
       }

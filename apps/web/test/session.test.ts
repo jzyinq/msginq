@@ -606,6 +606,22 @@ describe('creator-controlled room sessions', () => {
     }
   });
 
+  it('releases outgoing queue capacity immediately when its recipient leaves', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.suppressReceipts = true;
+      for (let i = 0; i < 100; i++) await creator.send(`Queued ${i}`);
+      await expect(creator.send('Overflow')).rejects.toThrow('send-queue-full');
+      await guest.leave();
+      await expect(creator.send('After departure')).rejects.toThrow('no-audience');
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
+
   it('retries an unacknowledged message without duplicate transcript entries', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
