@@ -498,6 +498,8 @@ describe('in-memory signaling rooms', () => {
         attemptId: 'attempt-1',
         fromKeyId: creator.keyId,
         toKeyId: guest.keyId,
+        fromConnectionId: creatorSocket.id,
+        toConnectionId: guestSocket.id,
         sdp: 'v=0\r\n',
       }),
     });
@@ -505,7 +507,42 @@ describe('in-memory signaling rooms', () => {
     expect(lastMessage(guestSocket)).toMatchObject({
       type: 'signal',
       sourceConnectionId: creatorSocket.id,
+      connectionId: guestSocket.id,
     });
+
+    const wrongSource = await signFrame(creator, {
+      v: 1,
+      type: 'offer',
+      roomId,
+      attemptId: 'attempt-wrong-source',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      fromConnectionId: 'creator-retired',
+      toConnectionId: guestSocket.id,
+      sdp: 'v=0\r\n',
+    });
+    await service.handle(creatorSocket, {
+      type: 'signal',
+      token: wrongSource,
+    });
+    expect(messagesOf(guestSocket, 'signal')).toHaveLength(1);
+
+    const wrongTarget = await signFrame(creator, {
+      v: 1,
+      type: 'offer',
+      roomId,
+      attemptId: 'attempt-wrong-target',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      fromConnectionId: creatorSocket.id,
+      toConnectionId: 'guest-replaced',
+      sdp: 'v=0\r\n',
+    });
+    await service.handle(creatorSocket, {
+      type: 'signal',
+      token: wrongTarget,
+    });
+    expect(messagesOf(guestSocket, 'signal')).toHaveLength(1);
 
     await service.handle(creatorSocket, {
       v: 1,

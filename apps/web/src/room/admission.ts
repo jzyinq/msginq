@@ -259,19 +259,22 @@ export function createAdmission(options: AdmissionOptions): Admission {
       }
       const current = state.pending;
       const currentNow = nowMs(now);
-      if (
-        current &&
-        current.expiresAt > currentNow &&
-        current.guestKeyId === guestKeyId &&
-        current.connectionId === connectionId
-      ) {
-        if (current.reservation) {
+      if (current && current.expiresAt > currentNow) {
+        if (
+          current.guestKeyId === guestKeyId &&
+          current.connectionId === connectionId &&
+          current.reservation
+        ) {
           throw new Error('join challenge was already consumed');
         }
-        return current.token;
-      }
-      if (current && current.expiresAt > currentNow) {
-        throw new Error('invite has a pending claim');
+        if (
+          current.guestKeyId !== guestKeyId ||
+          current.connectionId !== connectionId
+        ) {
+          throw new Error('invite has a pending claim');
+        }
+        // A second explicit issue is a retry: rotate the challenge so a proof
+        // made for a lost delivery can never authorize the new attempt.
       }
 
       const challenge: JoinChallengeFrame = {
@@ -441,6 +444,12 @@ export function createAdmission(options: AdmissionOptions): Admission {
         throw new Error('approved reservation is required');
       }
       const context = pending.reservation;
+      if (
+        connectionId !== undefined &&
+        connectionId !== context.connectionId
+      ) {
+        throw new Error('commit connection context does not match reservation');
+      }
       if (!options.isSeatApproved || !(await options.isSeatApproved(context))) {
         throw new Error('approved seat is required');
       }

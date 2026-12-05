@@ -139,6 +139,7 @@ async function offerToken(
   creator: Identity,
   roomId: string,
   guest: Identity,
+  guestConnectionId: string,
 ): Promise<string> {
   return signFrame(creator, {
     v: 1,
@@ -147,6 +148,8 @@ async function offerToken(
     attemptId: 'round1-attempt',
     fromKeyId: creator.keyId,
     toKeyId: guest.keyId,
+    fromConnectionId: 'creator',
+    toConnectionId: guestConnectionId,
     sdp: 'v=0\r\n',
   });
 }
@@ -267,7 +270,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
 
     await service.handle(creatorSocket, {
       type: 'signal',
-      token: await offerToken(creator, roomId, guest),
+      token: await offerToken(creator, roomId, guest, first.id),
     });
     expect(count(first, 'signal')).toBe(1);
     expect(count(replacement, 'signal')).toBe(0);
@@ -288,7 +291,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
     await authenticate(service, replacement, guest, 'join', roomId);
     await service.handle(creatorSocket, {
       type: 'signal',
-      token: await offerToken(creator, roomId, guest),
+      token: await offerToken(creator, roomId, guest, replacement.id),
     });
     expect(count(first, 'signal')).toBe(0);
     expect(count(replacement, 'signal')).toBe(1);

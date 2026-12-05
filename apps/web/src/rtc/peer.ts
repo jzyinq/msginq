@@ -19,10 +19,10 @@ export type PeerRole = 'creator' | 'guest';
 
 export interface RoutedSignal {
   readonly token: string;
-  readonly frame?: SignalFrame;
-  readonly roomId?: string;
-  readonly connectionId?: string;
-  readonly sourceConnectionId?: string;
+  readonly frame: SignalFrame;
+  readonly roomId: string;
+  readonly connectionId: string;
+  readonly sourceConnectionId: string;
 }
 
 export interface PeerAuthenticationContext {
@@ -31,6 +31,8 @@ export interface PeerAuthenticationContext {
   readonly attemptId: string;
   readonly localKeyId: string;
   readonly remoteKeyId: string;
+  readonly localConnectionId: string;
+  readonly remoteConnectionId: string;
   readonly remoteDescription: RTCSessionDescriptionInit;
   readonly channel: RTCDataChannel;
 }
@@ -41,6 +43,14 @@ export interface PeerOptions {
   readonly localKeyId: string;
   readonly remoteKeyId: string;
   readonly remotePublicKey: JsonWebKey;
+  readonly rosterMember: {
+    readonly memberId: string;
+    readonly keyId: string;
+    readonly role: PeerRole;
+    readonly credential?: string;
+  };
+  readonly localConnectionId: string;
+  readonly remoteConnectionId: string;
   /**
    * TURN configuration is supplied by the already-authorized signaling
    * connection. This module never fetches, refreshes, or interprets provider
@@ -49,14 +59,14 @@ export interface PeerOptions {
   readonly iceServers: readonly RTCIceServer[];
   readonly identity?: Identity;
   readonly attemptId?: string;
-  readonly remoteConnectionId?: string;
+  readonly reservationId?: string;
   readonly channelLabel?: string;
   readonly autoStart?: boolean;
   readonly allowIncomingOffer?: boolean;
-  readonly localRole?: PeerRole;
-  readonly remoteRole?: PeerRole;
-  readonly creatorKeyId?: string;
-  readonly creatorPublicKey?: JsonWebKey;
+  readonly localRole: PeerRole;
+  readonly remoteRole: PeerRole;
+  readonly creatorKeyId: string;
+  readonly creatorPublicKey: JsonWebKey;
   readonly gatherTimeoutMs?: number;
   readonly connectionFactory?: (
     configuration: RTCConfiguration,
@@ -330,64 +340,65 @@ export function createPeer(options: PeerOptions): PeerSession {
     invalid('remote public key is required');
   }
 
-  const factory =
-    options.connectionFactory ??
-    ((configuration: RTCConfiguration) => new RTCPeerConnection(configuration));
-  const connection = factory(configurationFor(options));
-  const localIsOfferer = options.localKeyId < options.remoteKeyId;
-  const roleContextConfigured =
-    options.localRole !== undefined ||
-    options.remoteRole !== undefined ||
-    options.creatorKeyId !== undefined ||
-    options.creatorPublicKey !== undefined;
   if (
-    options.creatorKeyId !== undefined &&
-    (typeof options.creatorKeyId !== 'string' ||
-      options.creatorKeyId.length === 0)
+    options.localRole === undefined ||
+    options.remoteRole === undefined ||
+    options.creatorKeyId === undefined ||
+    options.creatorPublicKey === undefined ||
+    !options.rosterMember
   ) {
-    invalid('invalid creator key ID');
+    invalid('explicit peer authorization context is required');
   }
   if (
-    options.creatorPublicKey !== undefined &&
-    (!options.creatorPublicKey ||
-      typeof options.creatorPublicKey !== 'object')
+    (options.localRole !== 'creator' && options.localRole !== 'guest') ||
+    (options.remoteRole !== 'creator' && options.remoteRole !== 'guest') ||
+    (options.rosterMember.role !== 'creator' &&
+      options.rosterMember.role !== 'guest')
   ) {
+    invalid('invalid peer authorization role');
+  }
+  if (
+    options.localConnectionId === undefined ||
+    options.remoteConnectionId === undefined
+  ) {
+    invalid('local and remote connection IDs are required');
+  }
+  requireIdentifier(options.localConnectionId, 'local connection ID');
+  requireIdentifier(options.remoteConnectionId, 'remote connection ID');
+  requireIdentifier(options.rosterMember.memberId, 'roster member ID');
+  requireIdentifier(options.rosterMember.keyId, 'roster member key ID');
+  requireIdentifier(options.creatorKeyId, 'creator key ID');
+  if (!options.creatorPublicKey || typeof options.creatorPublicKey !== 'object') {
     invalid('invalid creator public key');
+  }
+  if (options.rosterMember.memberId !== options.memberId) {
+    invalid('roster member does not match peer member');
+  }
+  if (options.rosterMember.keyId !== options.remoteKeyId) {
+    invalid('roster member does not match peer key');
+  }
+  if (options.rosterMember.role !== options.remoteRole) {
+    invalid('roster member does not match peer role');
   }
   if (
     options.localRole === 'creator' &&
-    options.creatorKeyId !== undefined &&
     options.creatorKeyId !== options.localKeyId
   ) {
     invalid('creator key ID does not match local role');
   }
   if (
     options.remoteRole === 'creator' &&
-    options.creatorKeyId !== undefined &&
     options.creatorKeyId !== options.remoteKeyId
   ) {
     invalid('creator key ID does not match remote role');
   }
-  const creatorKeyId =
-    options.creatorKeyId ??
-    (options.remoteRole === 'creator'
-      ? options.remoteKeyId
-      : options.localRole === 'creator'
-        ? options.localKeyId
-        : options.remoteKeyId);
-  const creatorPublicKey =
-    options.creatorPublicKey ??
-    (creatorKeyId === options.remoteKeyId
-      ? options.remotePublicKey
-      : undefined);
-  const remoteIsCreator =
-    !roleContextConfigured ||
-    options.remoteRole === 'creator' ||
-    (options.remoteRole === undefined && creatorKeyId === options.remoteKeyId);
-  const localIsCreator =
-    !roleContextConfigured ||
-    options.localRole === 'creator' ||
-    (options.localRole === undefined && creatorKeyId === options.localKeyId);
+  if (options.reservationId !== undefined) {
+    requireIdentifier(options.reservationId, 'reservation ID');
+  }
+  const creatorKeyId = options.creatorKeyId;
+  const creatorPublicKey = options.creatorPublicKey;
+  const remoteIsCreator = options.remoteRole === 'creator';
+  const localIsCreator = options.localRole === 'creator';
   const channelLabel = options.channelLabel ?? defaultChannelLabel;
   const gatherTimeoutMs = options.gatherTimeoutMs ?? defaultGatherTimeoutMs;
   if (
@@ -397,6 +408,11 @@ export function createPeer(options: PeerOptions): PeerSession {
   ) {
     invalid('invalid ICE gathering timeout');
   }
+  const factory =
+    options.connectionFactory ??
+    ((configuration: RTCConfiguration) => new RTCPeerConnection(configuration));
+  const connection = factory(configurationFor(options));
+  const localIsOfferer = options.localKeyId < options.remoteKeyId;
 
   let closed = false;
   let channel: RTCDataChannel | undefined;
@@ -413,6 +429,8 @@ export function createPeer(options: PeerOptions): PeerSession {
   let lifecycle = 0;
   const gatheringCancellations = new Set<() => void>();
   let terminal = false;
+  let authorityVerified = false;
+  let authorityVerification: Promise<void> | undefined;
   let terminate: () => void = () => undefined;
 
   const isLive = (generation: number): boolean =>
@@ -424,6 +442,53 @@ export function createPeer(options: PeerOptions): PeerSession {
     }
   };
 
+  const verifyAuthority = async (): Promise<void> => {
+    if (authorityVerified) return;
+    if (!authorityVerification) {
+      authorityVerification = (async () => {
+        const [creatorId, remoteId] = await Promise.all([
+          keyId(creatorPublicKey),
+          keyId(options.remotePublicKey),
+        ]);
+        if (creatorId !== creatorKeyId) {
+          throw new Error('creator public key does not match pinned key ID');
+        }
+        if (remoteId !== options.remoteKeyId) {
+          throw new Error('remote public key does not match pinned key ID');
+        }
+        if (
+          (options.remoteRole === 'creator' &&
+            creatorId !== options.remoteKeyId) ||
+          (options.localRole === 'creator' &&
+            creatorId !== options.localKeyId)
+        ) {
+          throw new Error('creator public key does not match peer role');
+        }
+        if (options.rosterMember.role === 'guest') {
+          if (!options.rosterMember.credential) {
+            throw new Error('creator-signed roster credential is required');
+          }
+          const member = await verifyFrame(
+            options.rosterMember.credential,
+            creatorPublicKey,
+          );
+          if (
+            member.type !== 'member' ||
+            member.roomId !== options.roomId ||
+            member.guestKeyId !== options.rosterMember.keyId ||
+            member.memberId !== options.rosterMember.memberId ||
+            (options.reservationId !== undefined &&
+              member.reservationId !== options.reservationId)
+          ) {
+            throw new Error('creator-signed roster credential mismatch');
+          }
+        }
+        authorityVerified = true;
+      })();
+    }
+    await authorityVerification;
+  };
+
   const emitSignal = async (
     frame: NegotiationFrame,
     token: string,
@@ -432,7 +497,9 @@ export function createPeer(options: PeerOptions): PeerSession {
     await options.onSignal({
       token,
       frame,
+      roomId: options.roomId,
       connectionId: options.remoteConnectionId,
+      sourceConnectionId: options.localConnectionId,
     });
   };
 
@@ -452,7 +519,8 @@ export function createPeer(options: PeerOptions): PeerSession {
       !isLive(generation) ||
       !channel ||
       channel.readyState !== 'open' ||
-      !remoteDescription
+      !remoteDescription ||
+      !authorityVerified
     ) {
       ready = false;
       return;
@@ -474,6 +542,8 @@ export function createPeer(options: PeerOptions): PeerSession {
             attemptId: activeAttemptId as string,
             localKeyId: options.localKeyId,
             remoteKeyId: options.remoteKeyId,
+            localConnectionId: options.localConnectionId,
+            remoteConnectionId: options.remoteConnectionId,
             remoteDescription,
             channel,
           }),
@@ -546,6 +616,7 @@ export function createPeer(options: PeerOptions): PeerSession {
   };
 
   const dataFrameAllowed = (frame: DataFrame): boolean => {
+    if (!authorityVerified) return false;
     if (frame.type === 'room-end') {
       return (
         remoteIsCreator &&
@@ -555,13 +626,14 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (frame.type === 'welcome') {
       return (
         remoteIsCreator &&
-        (!roleContextConfigured || options.localRole === 'guest')
+        options.localRole === 'guest' &&
+        options.reservationId !== undefined
       );
     }
     if (!remoteIsCreator) return false;
     return (
-      !roleContextConfigured ||
-      options.localRole !== 'guest' ||
+      options.localRole === 'guest' &&
+      options.reservationId !== undefined &&
       frame.guestKeyId === options.localKeyId
     );
   };
@@ -580,12 +652,19 @@ export function createPeer(options: PeerOptions): PeerSession {
     } catch {
       return;
     }
-    if (frame.roomId !== options.roomId || !dataFrameAllowed(frame)) {
+    if (frame.roomId !== options.roomId) {
       return;
     }
     const generation = lifecycle;
+    try {
+      await verifyAuthority();
+    } catch {
+      return;
+    }
+    if (!isLive(generation) || !dataFrameAllowed(frame)) {
+      return;
+    }
     if (frame.type === 'welcome') {
-      if (!creatorPublicKey) return;
       let credential: Awaited<ReturnType<typeof verifyFrame>>;
       try {
         credential = await verifyFrame(frame.credential, creatorPublicKey);
@@ -596,7 +675,9 @@ export function createPeer(options: PeerOptions): PeerSession {
         !isLive(generation) ||
         credential.type !== 'member' ||
         credential.roomId !== options.roomId ||
-        credential.guestKeyId !== options.localKeyId
+        credential.guestKeyId !== options.localKeyId ||
+        credential.memberId !== options.memberId ||
+        credential.reservationId !== options.reservationId
       ) {
         return;
       }
@@ -665,6 +746,8 @@ export function createPeer(options: PeerOptions): PeerSession {
   const startOffer = async (): Promise<void> => {
     const generation = lifecycle;
     if (!isLive(generation) || pendingOffer) return;
+    await verifyAuthority();
+    requireLive(generation);
     activeAttemptId ??= randomIdentifier();
     const offer = await connection.createOffer();
     requireLive(generation);
@@ -687,6 +770,8 @@ export function createPeer(options: PeerOptions): PeerSession {
       attemptId: activeAttemptId,
       fromKeyId: options.localKeyId,
       toKeyId: options.remoteKeyId,
+      fromConnectionId: options.localConnectionId,
+      toConnectionId: options.remoteConnectionId,
       sdp: local.sdp,
     };
     const token = await signSignal(frame);
@@ -709,6 +794,8 @@ export function createPeer(options: PeerOptions): PeerSession {
     token: string,
   ): Promise<void> => {
     const generation = lifecycle;
+    requireLive(generation);
+    await verifyAuthority();
     requireLive(generation);
     await connection.setRemoteDescription({
       type: 'offer',
@@ -737,6 +824,8 @@ export function createPeer(options: PeerOptions): PeerSession {
       attemptId: frame.attemptId,
       fromKeyId: options.localKeyId,
       toKeyId: options.remoteKeyId,
+      fromConnectionId: options.localConnectionId,
+      toConnectionId: options.remoteConnectionId,
       offerHash: await offerHash(token),
       sdp: local.sdp,
     };
@@ -794,32 +883,26 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (!isNegotiationFrame(frame)) {
       throw new Error('unsupported peer signal');
     }
-    if (options.remoteConnectionId !== undefined) {
-      if (
-        sourceConnectionId !== undefined &&
-        sourceConnectionId !== options.remoteConnectionId
-      ) {
-        throw new Error('signaling connection mismatch');
-      }
-      if (
-        sourceConnectionId === undefined &&
-        connectionId !== undefined &&
-        connectionId !== options.remoteConnectionId
-      ) {
-        throw new Error('signaling connection mismatch');
-      }
-      if (sourceConnectionId === undefined && connectionId === undefined) {
-        throw new Error('signaling connection context required');
-      }
+    if (
+      sourceConnectionId === undefined ||
+      connectionId === undefined ||
+      sourceConnectionId !== frame.fromConnectionId ||
+      connectionId !== frame.toConnectionId ||
+      sourceConnectionId !== options.remoteConnectionId ||
+      connectionId !== options.localConnectionId
+    ) {
+      throw new Error('signaling connection mismatch');
     }
     if (
-      (outerRoomId !== undefined && outerRoomId !== options.roomId) ||
+      outerRoomId !== options.roomId ||
       frame.roomId !== options.roomId ||
       frame.fromKeyId !== options.remoteKeyId ||
       frame.toKeyId !== options.localKeyId
     ) {
       throw new Error('peer signal identity mismatch');
     }
+    await verifyAuthority();
+    if (closed) throw new Error('peer is closed');
     if (activeAttemptId !== undefined && frame.attemptId !== activeAttemptId) {
       throw new Error('stale peer signal');
     }
@@ -886,13 +969,14 @@ export function createPeer(options: PeerOptions): PeerSession {
     } else if (parsed.type === 'welcome') {
       if (
         !localIsCreator ||
-        (roleContextConfigured && options.remoteRole === 'creator')
+        options.remoteRole === 'creator' ||
+        options.reservationId === undefined
       ) {
         return false;
       }
     } else if (
       !localIsCreator ||
-      (roleContextConfigured && parsed.guestKeyId !== options.remoteKeyId)
+      parsed.guestKeyId !== options.remoteKeyId
     ) {
       return false;
     }

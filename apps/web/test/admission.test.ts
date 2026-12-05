@@ -9,6 +9,7 @@ import {
 
 import {
   createAdmission,
+  type CommitContext,
   type AdmissionOptions,
 } from '../src/room/admission';
 
@@ -197,6 +198,85 @@ describe('single-use invite admission', () => {
     await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow(
       'already used',
     );
+  });
+
+  it('rotates an explicit challenge retry and invalidates the old proof', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const creatorAdmission = createAdmission(await creatorOptions(creator));
+    const inviteLink = creatorAdmission.createInvite();
+    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    expect(invite).not.toBeNull();
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({
+      role: 'guest',
+      identity: guest,
+      invite,
+    });
+
+    const firstChallenge = await creatorAdmission.issueChallenge(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+    const oldProof = await guestAdmission.acceptChallenge(firstChallenge);
+    const retryChallenge = await creatorAdmission.issueChallenge(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+
+    expect(retryChallenge).not.toBe(firstChallenge);
+    await expect(creatorAdmission.acceptProof(oldProof)).rejects.toThrow();
+
+    const retryProof = await guestAdmission.acceptChallenge(retryChallenge);
+    const reservation = await creatorAdmission.acceptProof(retryProof);
+    expect(reservation.connectionId).toBe('guest-socket-1');
+  });
+
+  it('rejects an initial commit bound to a different current connection', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const checkedContexts: CommitContext[] = [];
+    const creatorAdmission = createAdmission(
+      await creatorOptions(creator, {
+        isSeatApproved: (context) => {
+          checkedContexts.push(context);
+          return true;
+        },
+        isAuthenticatedRelay: (context) => {
+          checkedContexts.push(context);
+          return true;
+        },
+      }),
+    );
+    const inviteLink = creatorAdmission.createInvite();
+    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    expect(invite).not.toBeNull();
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({
+      role: 'guest',
+      identity: guest,
+      invite,
+    });
+    const challenge = await creatorAdmission.issueChallenge(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+    const proof = await guestAdmission.acceptChallenge(challenge);
+    await creatorAdmission.acceptProof(proof);
+
+    await expect(
+      creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-2'),
+    ).rejects.toThrow();
+    expect(checkedContexts).toHaveLength(0);
+
+    await expect(
+      creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-1'),
+    ).resolves.toEqual(expect.objectContaining({
+      credential: expect.any(String),
+    }));
   });
 
   it('rebinds a committed welcome retry to the current connection', async () => {

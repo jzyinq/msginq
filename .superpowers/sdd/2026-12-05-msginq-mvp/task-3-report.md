@@ -127,3 +127,78 @@ multi-role room lifetime work:
 
 The unrelated untracked `reports/` and `research_notes/` paths were not
 modified.
+
+## Fix round 2
+
+The four remaining review findings were fixed without adding room lifecycle,
+deployment, credentials, or UI behavior:
+
+- offer and answer payloads now carry signed `fromConnectionId` and
+  `toConnectionId` values; the peer requires both IDs in the routed envelope,
+  checks them against its local and expected remote generations, and never
+  uses the recipient ID as a source fallback;
+- the signaling service checks signed source and target generations against the
+  authenticated source socket and current recipient socket, and forwards the
+  original token plus bounded `connectionId` and `sourceConnectionId` routing
+  metadata;
+- a second `issueChallenge` call for the same unconsumed guest/socket pair is
+  an explicit retry and rotates the signed challenge, invalidating proofs made
+  for the old token while preserving concurrent proof idempotence for one
+  valid token;
+- initial commit context must match the reservation socket before seat and
+  relay callbacks run; committed same-key retries retain their current-socket
+  rebinding checks;
+- direct peers and meshes now require explicit role, creator-key, connection,
+  and roster context; creator public-key thumbprints and creator-signed guest
+  roster credentials are verified before negotiation is installed or data is
+  dispatched; Welcome credentials additionally bind room, guest key, member,
+  and reservation, and room-end remains creator-only and terminal.
+
+### Round-2 integration interfaces
+
+- `OfferFrame` and `AnswerFrame` contain
+  `fromConnectionId` and `toConnectionId` alongside the existing key and
+  attempt bindings. The sender signs its own current connection ID and the
+  exact recipient generation.
+- The normal server forwarding message is
+  `{type: 'signal', roomId, token, frame, connectionId, sourceConnectionId}`.
+  `sourceConnectionId` is server-authenticated routing metadata, not peer
+  identity: clients must still verify the original `token`, key IDs, attempt,
+  and signed connection IDs. A web signaling adapter should submit only
+  `{type: 'signal', token, connectionId}` from `onSignal`; it must not echo
+  untrusted envelope metadata as authentication.
+- `PeerOptions` requires `localConnectionId`, `remoteConnectionId`,
+  `localRole`, `remoteRole`, `creatorKeyId`, `creatorPublicKey`, and a
+  matching `rosterMember`. A guest roster entry carries its creator-signed
+  member `credential`. A guest Welcome path also requires `reservationId`.
+  `MeshOptions` requires the same creator context and a non-optional roster.
+- `Admission.issueChallenge` rotates an unconsumed challenge when explicitly
+  called again for the same guest/socket. `Admission.commit(..., connectionId)`
+  rejects an initial connection mismatch; after commitment, a same-key retry
+  may rebind only after the current seat and authenticated-relay checks pass.
+
+### Round-2 TDD evidence
+
+- RED: protocol, admission, peer, and mesh regressions failed respectively on
+  missing signed connection generations, challenge replay, ignored initial
+  commit context, and implicit role/roster authority.
+- RED: a wrong creator thumbprint, wrong reservation credential, wrong
+  creator-signed roster credential, and actual-server missing/mismatched/
+  replaced source envelopes were rejected by the new tests before the fixes.
+- GREEN: the focused suites passed after each implementation group, including
+  the cross-layer server-to-peer forwarding test.
+
+### Round-2 verification
+
+- `npm exec -- vitest run apps/web/test/peer.test.ts apps/web/test/admission.test.ts`
+  — PASS, 2 files / 28 tests.
+- `npm exec -- vitest run apps/web/test/peer.test.ts apps/web/test/admission.test.ts packages/protocol/test/wire.test.ts apps/signal/test/rooms.test.ts`
+  — PASS, 4 files / 49 tests.
+- `npm test` — PASS, 12 files / 77 tests.
+- Explicit strict TypeScript check over protocol, web, and signaling sources
+  and tests — PASS.
+- `npm audit --omit=optional` — 0 vulnerabilities.
+- `git diff --check` — PASS.
+
+The unrelated untracked `reports/` and `research_notes/` paths were not
+modified.

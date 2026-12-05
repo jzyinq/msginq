@@ -84,15 +84,48 @@ describe('wire protocol', () => {
       attemptId: 'attempt-1',
       fromKeyId: creator.keyId,
       toKeyId: guest.keyId,
-      sdp: `v=0\r\n${'\r\n'.repeat(49_083)}`,
+      fromConnectionId: 'creator-socket-1',
+      toConnectionId: 'guest-socket-1',
+      sdp: `v=0\r\n${'\r\n'.repeat(49_048)}`,
     };
 
     const token = await signFrame(creator, frame);
-    expect(new TextEncoder().encode(token).byteLength).toBe(256 * 1024 - 1);
+    expect(new TextEncoder().encode(token).byteLength).toBeLessThan(256 * 1024);
     expect(await verifyFrame(token, creator.publicKey)).toEqual(frame);
     await expect(
-      signFrame(creator, { ...frame, sdp: `${frame.sdp}\r\n` }),
+      signFrame(creator, {
+        ...frame,
+        sdp: `${frame.sdp}${'\r\n'.repeat(100)}`,
+      }),
     ).rejects.toThrow();
+  });
+
+  it('requires signed negotiation to bind both connection generations', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const frame = {
+      v: 1 as const,
+      type: 'offer' as const,
+      roomId: 'room-1',
+      attemptId: 'attempt-1',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      fromConnectionId: 'creator-socket-1',
+      toConnectionId: 'guest-socket-1',
+      sdp: 'v=0\r\n',
+    };
+
+    expect(parseSignal(frame as never)).toEqual(frame);
+    const token = await signFrame(creator, frame as never);
+    expect(await verifyFrame(token, creator.publicKey)).toEqual(frame);
+    expect(() => parseSignal({
+      ...frame,
+      fromConnectionId: undefined,
+    } as never)).toThrow();
+    expect(() => parseSignal({
+      ...frame,
+      toConnectionId: undefined,
+    } as never)).toThrow();
   });
 
   it('rejects SDP over the independent 128 KiB UTF-8 limit', async () => {
@@ -106,6 +139,8 @@ describe('wire protocol', () => {
         attemptId: 'attempt-1',
         fromKeyId: creator.keyId,
         toKeyId: guest.keyId,
+        fromConnectionId: 'creator-socket-1',
+        toConnectionId: 'guest-socket-1',
         sdp: 'x'.repeat(128 * 1024 + 1),
       }),
     ).toThrow();

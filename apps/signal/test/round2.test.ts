@@ -453,6 +453,8 @@ describe('Task 2 round 2 room state', () => {
       attemptId: 'pending-attempt',
       fromKeyId: creator.keyId,
       toKeyId: guest.keyId,
+      fromConnectionId: creatorSocket.id,
+      toConnectionId: guestSocket.id,
       sdp: 'v=0\r\n',
     });
     const guestAnswer = await signFrame(guest, {
@@ -462,6 +464,8 @@ describe('Task 2 round 2 room state', () => {
       attemptId: 'pending-attempt',
       fromKeyId: guest.keyId,
       toKeyId: creator.keyId,
+      fromConnectionId: guestSocket.id,
+      toConnectionId: creatorSocket.id,
       offerHash: 'A'.repeat(43),
       sdp: 'v=0\r\n',
     });
@@ -496,6 +500,8 @@ describe('Task 2 round 2 room state', () => {
       attemptId: 'guest-to-guest-pending',
       fromKeyId: guest.keyId,
       toKeyId: guestTwo.keyId,
+      fromConnectionId: guestSocket.id,
+      toConnectionId: guestTwoSocket.id,
       sdp: 'v=0\r\n',
     });
     await service.handle(guestSocket, {

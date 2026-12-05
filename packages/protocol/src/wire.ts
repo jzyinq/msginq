@@ -59,6 +59,8 @@ export interface OfferFrame {
   readonly attemptId: string;
   readonly fromKeyId: string;
   readonly toKeyId: string;
+  readonly fromConnectionId: string;
+  readonly toConnectionId: string;
   readonly sdp: string;
 }
 
@@ -69,6 +71,8 @@ export interface AnswerFrame {
   readonly attemptId: string;
   readonly fromKeyId: string;
   readonly toKeyId: string;
+  readonly fromConnectionId: string;
+  readonly toConnectionId: string;
   readonly offerHash: string;
   readonly sdp: string;
 }
@@ -294,6 +298,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         'attemptId',
         'fromKeyId',
         'toKeyId',
+        'fromConnectionId',
+        'toConnectionId',
         'sdp',
       ]);
       return {
@@ -303,6 +309,14 @@ function parseSignedFrame(input: unknown): SignedFrame {
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
         fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
         toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
+        fromConnectionId: requireIdentifier(
+          input.fromConnectionId,
+          'sender connection ID',
+        ),
+        toConnectionId: requireIdentifier(
+          input.toConnectionId,
+          'recipient connection ID',
+        ),
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };
     }
@@ -311,6 +325,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         'attemptId',
         'fromKeyId',
         'toKeyId',
+        'fromConnectionId',
+        'toConnectionId',
         'offerHash',
         'sdp',
       ]);
@@ -331,6 +347,14 @@ function parseSignedFrame(input: unknown): SignedFrame {
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
         fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
         toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
+        fromConnectionId: requireIdentifier(
+          input.fromConnectionId,
+          'sender connection ID',
+        ),
+        toConnectionId: requireIdentifier(
+          input.toConnectionId,
+          'recipient connection ID',
+        ),
         offerHash,
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };

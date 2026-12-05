@@ -1618,6 +1618,13 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'sender-key-mismatch', room.roomId);
       return;
     }
+    if (
+      (frame.type === 'offer' || frame.type === 'answer') &&
+      frame.fromConnectionId !== state.connectionId
+    ) {
+      this.sendError(state, 'sender-connection-mismatch', room.roomId);
+      return;
+    }
     if (frame.type === 'join-challenge') {
       if (
         state.role !== 'creator' ||
@@ -1636,6 +1643,13 @@ class InMemoryRoomService implements RoomService {
       return;
     }
     if (frame.type === 'offer' || frame.type === 'answer') {
+      if (
+        connectionId !== undefined &&
+        connectionId !== frame.toConnectionId
+      ) {
+        this.sendError(state, 'recipient-connection-mismatch', room.roomId);
+        return;
+      }
       if (state.role === 'guest') {
         const claim = state.keyId
           ? room.guestClaims.get(state.keyId)
@@ -1650,15 +1664,18 @@ class InMemoryRoomService implements RoomService {
           return;
         }
       }
-      this.forward(
+      const forwarded = this.forward(
         room,
         frame.toKeyId,
         token,
         frame,
         state.role === 'creator',
-        connectionId,
+        frame.toConnectionId,
         state.connectionId,
       );
+      if (!forwarded) {
+        this.sendError(state, 'recipient-connection-mismatch', room.roomId);
+      }
       return;
     }
     this.sendError(state, 'unsupported-frame', room.roomId);
@@ -2177,14 +2194,15 @@ class InMemoryRoomService implements RoomService {
     token: string,
     frame: JoinChallengeFrame | OfferFrame | AnswerFrame,
     allowPendingRecipient = false,
-    recipientConnectionId?: string,
-    sourceConnectionId?: string,
-  ): void {
+    recipientConnectionId: string,
+    sourceConnectionId: string,
+  ): boolean {
     const message = {
       roomId: room.roomId,
       token,
       frame,
-      ...(sourceConnectionId ? { sourceConnectionId } : {}),
+      connectionId: recipientConnectionId,
+      sourceConnectionId,
     };
     if (recipientKeyId === room.creatorKeyId) {
       const creator = room.creatorConnectionId
@@ -2196,12 +2214,12 @@ class InMemoryRoomService implements RoomService {
         creator.role === 'creator' &&
         creator.roomId === room.roomId &&
         creator.keyId === room.creatorKeyId &&
-        (!recipientConnectionId ||
-          recipientConnectionId === creator.connectionId)
+        recipientConnectionId === creator.connectionId
       ) {
         this.send(creator.connection, copyMessage('signal', message));
+        return true;
       }
-      return;
+      return false;
     }
     const claim = room.guestClaims.get(recipientKeyId);
     if (
@@ -2209,7 +2227,7 @@ class InMemoryRoomService implements RoomService {
       !claim.connectionId ||
       (claim.status !== 'active' && !allowPendingRecipient)
     ) {
-      return;
+      return false;
     }
     const target = this.sockets.get(claim.connectionId);
     if (
@@ -2218,11 +2236,12 @@ class InMemoryRoomService implements RoomService {
       target.roomId === room.roomId &&
       target.role === 'guest' &&
       target.keyId === recipientKeyId &&
-      (!recipientConnectionId ||
-        recipientConnectionId === target.connectionId)
+      recipientConnectionId === target.connectionId
     ) {
       this.send(target.connection, copyMessage('signal', message));
+      return true;
     }
+    return false;
   }
 
   private forwardToProspect(
