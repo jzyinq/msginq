@@ -318,7 +318,12 @@ export function createRoomSession(
 
   const composerAvailable = (state: RoomState): boolean => {
     if (state !== 'connected') return false;
-    if (role === 'guest') return true;
+    if (role === 'guest') {
+      const state = creatorKeyId ? liveness.get(creatorKeyId) : undefined;
+      return !!state && state.peer.ready &&
+        participants.get(creatorKeyId!)?.presence === 'online' &&
+        currentTime() - state.lastReceivedAt <= livenessTimeoutMs;
+    }
     return [...participants.values()].some(
       (participant) =>
         participant.role === 'guest' && participant.presence === 'online',
@@ -393,6 +398,14 @@ export function createRoomSession(
       clearTimeout(reconnectTimer);
       reconnectTimer = undefined;
     }
+  };
+
+  const startCreatorReconnect = (): void => {
+    setState('reconnecting');
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      if (view.state === 'reconnecting') terminal();
+    }, reconnectWindowMs);
   };
 
   const clearRoomState = (): void => {
@@ -587,7 +600,7 @@ export function createRoomSession(
     peer: PeerSession,
     ready: boolean,
   ): void => {
-    if (roomTerminal) return;
+    if (roomTerminal || liveness.get(participant.keyId)?.peer !== peer) return;
     if (ready) {
       const state = liveness.get(participant.keyId);
       if (state) state.lastReceivedAt = currentTime();
@@ -615,11 +628,7 @@ export function createRoomSession(
       participant.role === 'creator' &&
       view.state !== 'ended'
     ) {
-      setState('reconnecting');
-      closeReconnectTimer();
-      reconnectTimer = setTimeout(() => {
-        if (view.state === 'reconnecting') terminal();
-      }, reconnectWindowMs);
+      startCreatorReconnect();
     }
   };
 
@@ -628,7 +637,8 @@ export function createRoomSession(
     peer: PeerSession,
     frame: DataFrame,
   ): Promise<void> => {
-    if (roomTerminal || !roomId || frame.roomId !== roomId) return;
+    if (roomTerminal || !roomId || frame.roomId !== roomId ||
+      liveness.get(participant.keyId)?.peer !== peer) return;
     if (frame.type === 'room-end') {
       terminal();
       return;
@@ -789,6 +799,11 @@ export function createRoomSession(
 
   const detachPeer = (participant: Participant): void => {
     const key = peerKey(identity?.keyId ?? '', participant.keyId);
+    if (role === 'guest' && participant.role === 'creator' &&
+      localMember && peers.has(key)) {
+      participant.presence = 'pending';
+      startCreatorReconnect();
+    }
     peers.get(key)?.close();
     peers.delete(key);
     liveness.delete(participant.keyId);
@@ -936,13 +951,7 @@ export function createRoomSession(
           role === 'guest' &&
           state.remoteKeyId === creatorKeyId
         ) {
-          if (view.state !== 'reconnecting' || !reconnectTimer) {
-            setState('reconnecting');
-            closeReconnectTimer();
-            reconnectTimer = setTimeout(() => {
-              if (view.state === 'reconnecting') terminal();
-            }, reconnectWindowMs);
-          }
+          startCreatorReconnect();
         }
         continue;
       }

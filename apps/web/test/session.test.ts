@@ -335,6 +335,15 @@ class FakeSignalingHub implements SignalingAdapter {
     });
   }
 
+  public notifyCreatorReconnected(connectionId: string): void {
+    const guest = [...this.guests.values()][0];
+    if (!guest) throw new Error('missing guest');
+    guest.connection.emit({
+      type: 'guest-connected', roomId: this.roomId, guestKeyId: guest.guestKeyId,
+      admitted: true, reservationId: 'reservation-1', creatorConnectionId: connectionId,
+    });
+  }
+
   public bindIdentity(connectionId: string, identity: Identity): void {
     this.identities.set(connectionId, identity);
   }
@@ -406,6 +415,7 @@ class FakePeer implements PeerSession {
 
 class FakePeerNetwork {
   public suppressLivenessResponses = false;
+  public suppressPairing = false;
   public overrideWelcome?: DataFrame;
 
   public readonly sentFrames: DataFrame[] = [];
@@ -420,6 +430,7 @@ class FakePeerNetwork {
     const peer = new FakePeer(options, this);
     for (const existing of this.peers) {
       if (
+        !this.suppressPairing &&
         existing.options.localKeyId === options.remoteKeyId &&
         existing.options.remoteKeyId === options.localKeyId
       ) {
@@ -435,6 +446,10 @@ class FakePeerNetwork {
 
   public dropPair(): void {
     this.peers.at(0)?.close();
+  }
+
+  public guestPeers(): FakePeer[] {
+    return this.peers.filter((peer) => peer.options.localRole === 'guest');
   }
 
   public deliverToGuest(frame: DataFrame): void {
@@ -695,6 +710,68 @@ describe('creator-controlled room sessions', () => {
       now.value += 3_001;
       await vi.advanceTimersByTimeAsync(3_001);
       expect(guest.view().state).toBe('ended');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires a never-ready replacement creator without extending its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const { guest, hub, peers, now } = await connectedRoom();
+      peers.suppressPairing = true;
+      const old = peers.guestPeers().at(-1)!;
+      hub.notifyCreatorReconnected('creator-new');
+      expect(guest.view().state).toBe('reconnecting');
+      expect(guest.view().composer.available).toBe(false);
+      old.options.onReadyChange?.(true);
+      expect(guest.view().composer.available).toBe(false);
+      now.value += 2_000;
+      await vi.advanceTimersByTimeAsync(2_000);
+      hub.notifyCreatorReconnected('creator-newer');
+      now.value += 1_001;
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(guest.view().state).toBe('ended');
+      expect(guest.view().people).toEqual([]);
+      expect(guest.view().transcript).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers when the replacement creator authenticates before the deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const { guest, hub, peers } = await connectedRoom();
+      peers.suppressPairing = true;
+      hub.notifyCreatorReconnected('creator-new');
+      expect(guest.view().composer.available).toBe(false);
+      const replacement = peers.guestPeers().at(-1)!;
+      replacement.activate();
+      await vi.runAllTicks();
+      expect(guest.view().state).toBe('connected');
+      expect(guest.view().composer.available).toBe(true);
+      await vi.advanceTimersByTimeAsync(3_001);
+      expect(guest.view().state).toBe('connected');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires a never-ready creator peer after guest signaling rebind', async () => {
+    vi.useFakeTimers();
+    try {
+      const { guest, hub, peers, now } = await connectedRoom();
+      peers.suppressPairing = true;
+      hub.drop('guest-socket');
+      await vi.waitFor(() => expect(peers.guestPeers().length).toBeGreaterThan(1));
+      expect(guest.view().state).toBe('reconnecting');
+      expect(guest.view().composer.available).toBe(false);
+      now.value += 3_001;
+      await vi.advanceTimersByTimeAsync(3_001);
+      expect(guest.view().state).toBe('ended');
+      expect(guest.view().people).toEqual([]);
+      expect(guest.view().transcript).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
