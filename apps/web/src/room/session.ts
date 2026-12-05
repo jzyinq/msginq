@@ -277,6 +277,7 @@ export function createRoomSession(
   let unsubscribeSignaling: (() => void) | undefined;
   let unsubscribeSignalingClose: (() => void) | undefined;
   let signalingGeneration = 0;
+  let roomEpoch = 0;
   let signalingRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let signalingReconnectInFlight = false;
   let mesh: Mesh | undefined;
@@ -453,7 +454,10 @@ export function createRoomSession(
   const terminal = (): void => {
     if (roomTerminal) return;
     roomTerminal = true;
+    roomEpoch += 1;
     signalingGeneration += 1;
+    signalingReconnectInFlight = false;
+    resolveEnter();
     if (signalingRetryTimer) {
       clearTimeout(signalingRetryTimer);
       signalingRetryTimer = undefined;
@@ -1493,9 +1497,9 @@ export function createRoomSession(
     void reconnectSignaling();
   };
 
-  const connectSignaling = async (): Promise<SignalingConnection> => {
+  const connectSignaling = async (epoch: number): Promise<SignalingConnection> => {
     const connection = await dependencies.signaling.connect();
-    if (roomTerminal) {
+    if (epoch !== roomEpoch || roomTerminal) {
       connection.close();
       throw new Error('room session is closed');
     }
@@ -1504,15 +1508,16 @@ export function createRoomSession(
     const generation = ++signalingGeneration;
     signaling = connection;
     const unsubscribeMessages = connection.subscribe((message) => {
-      if (generation !== signalingGeneration) return;
+      if (epoch !== roomEpoch || generation !== signalingGeneration) return;
       void handleSignal(message).catch((error: unknown) => {
+        if (epoch !== roomEpoch || generation !== signalingGeneration) return;
         if (view.state === 'creating' || view.state === 'joining') {
           rejectEnter(error);
         }
       });
     });
     const unsubscribeClose = connection.onClose(() => {
-      if (generation !== signalingGeneration) return;
+      if (epoch !== roomEpoch || generation !== signalingGeneration) return;
       unsubscribeMessages();
       unsubscribeClose();
       if (signaling === connection) signaling = undefined;
@@ -1548,35 +1553,43 @@ export function createRoomSession(
       return;
     }
     signalingReconnectInFlight = true;
+    const epoch = roomEpoch;
+    const currentRole = role;
+    const currentRoomId = roomId;
+    const currentIdentity = identity;
+    const currentInvite = invite;
     if (signalingRetryTimer) {
       clearTimeout(signalingRetryTimer);
       signalingRetryTimer = undefined;
     }
     let connected = false;
     try {
-      const connection = await connectSignaling();
-      if (role === 'creator') {
+      const connection = await connectSignaling(epoch);
+      if (epoch !== roomEpoch) return;
+      if (currentRole === 'creator') {
         await connection.send({
           type: 'resume',
-          roomId,
-          publicKey: identity.publicKey,
+          roomId: currentRoomId,
+          publicKey: currentIdentity.publicKey,
         });
-      } else if (invite) {
+      } else if (currentInvite) {
         await connection.send({
           type: 'join',
-          roomId: invite.roomId,
-          inviteId: invite.inviteId,
-          publicKey: identity.publicKey,
+          roomId: currentInvite.roomId,
+          inviteId: currentInvite.inviteId,
+          publicKey: currentIdentity.publicKey,
         });
       }
-      connected = true;
+      if (epoch === roomEpoch) connected = true;
     } catch {
       // The authenticated peer channel remains authoritative while signaling
       // reconnects. Retry without changing the room to a terminal state.
     } finally {
+      if (epoch !== roomEpoch) return;
       signalingReconnectInFlight = false;
       if (!connected && !roomTerminal) {
         signalingRetryTimer = setTimeout(() => {
+          if (epoch !== roomEpoch) return;
           signalingRetryTimer = undefined;
           scheduleSignalingReconnect();
         }, livenessIntervalMs);
@@ -1584,10 +1597,15 @@ export function createRoomSession(
     }
   };
 
-  const enter = async (nextInvite: Invite | null): Promise<void> => {
+  const enter = (nextInvite: Invite | null): Promise<void> => {
     if (view.state !== 'idle' && view.state !== 'ended') {
-      throw new Error('room session is already active');
+      return Promise.reject(new Error('room session is already active'));
     }
+    const epoch = ++roomEpoch;
+    const ready = new Promise<void>((resolve, reject) => {
+      enterResolve = resolve;
+      enterReject = reject;
+    });
     roomTerminal = false;
     view = {
       state: nextInvite ? 'joining' : 'creating',
@@ -1601,55 +1619,57 @@ export function createRoomSession(
     invite = nextInvite ?? undefined;
     roomId = nextInvite?.roomId;
     iceServers = [...initialIceServers];
-    identity =
-      identity ??
-      (dependencies.createIdentity
-        ? await dependencies.createIdentity()
-        : await createIdentity());
-    creatorKeyId = nextInvite ? await keyId(nextInvite.creatorKey) : undefined;
-    const currentIdentity = identity;
-    const ready = new Promise<void>((resolve, reject) => {
-      enterResolve = resolve;
-      enterReject = reject;
+    void (async () => {
+      const currentIdentity = identity ??
+        (dependencies.createIdentity
+          ? await dependencies.createIdentity()
+          : await createIdentity());
+      if (epoch !== roomEpoch) return;
+      identity = currentIdentity;
+      const currentCreatorKeyId = nextInvite ? await keyId(nextInvite.creatorKey) : undefined;
+      if (epoch !== roomEpoch) return;
+      creatorKeyId = currentCreatorKeyId;
+      let connection: SignalingConnection;
+      try {
+        connection = await connectSignaling(epoch);
+      } catch {
+        if (epoch !== roomEpoch) return;
+        setState('offline', 'Signaling is unavailable');
+        resolveEnter();
+        return;
+      }
+      if (epoch !== roomEpoch) return;
+      if (nextInvite) {
+        admission = createAdmission({
+          role: 'guest',
+          identity: currentIdentity,
+          invite: nextInvite,
+          emitProof: async (proof) => {
+            if (epoch === roomEpoch) {
+              const currentConnection = signaling;
+              await currentConnection?.send({ type: 'proof', token: proof });
+            }
+          },
+        });
+        await connection.send({
+          type: 'join',
+          roomId: nextInvite.roomId,
+          inviteId: nextInvite.inviteId,
+          publicKey: currentIdentity.publicKey,
+        });
+        if (epoch !== roomEpoch) return;
+        startLiveness();
+        resolveEnter();
+      } else {
+        await connection.send({
+          type: 'open',
+          publicKey: currentIdentity.publicKey,
+        });
+      }
+    })().catch((error: unknown) => {
+      if (epoch === roomEpoch) rejectEnter(error);
     });
-    try {
-      await connectSignaling();
-    } catch {
-      setState('offline', 'Signaling is unavailable');
-      resolveEnter();
-      await ready;
-      return;
-    }
-    if (!signaling) {
-      setState('offline', 'Signaling is unavailable');
-      resolveEnter();
-      await ready;
-      return;
-    }
-    if (nextInvite) {
-      admission = createAdmission({
-        role: 'guest',
-        identity: currentIdentity,
-        invite: nextInvite,
-        emitProof: async (proof) => {
-          await signaling?.send({ type: 'proof', token: proof });
-        },
-      });
-      await signaling.send({
-        type: 'join',
-        roomId: nextInvite.roomId,
-        inviteId: nextInvite.inviteId,
-        publicKey: currentIdentity.publicKey,
-      });
-      startLiveness();
-      resolveEnter();
-    } else {
-      await signaling.send({
-        type: 'open',
-        publicKey: currentIdentity.publicKey,
-      });
-    }
-    await ready;
+    return ready;
   };
 
   const leave = async (): Promise<void> => {

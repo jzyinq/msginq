@@ -516,6 +516,61 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('settles an abandoned identity entry without affecting the next room', async () => {
+    const oldIdentity = await createIdentity();
+    const newIdentity = await createIdentity();
+    let release!: (identity: Identity) => void;
+    const delayed = new Promise<Identity>((resolve) => { release = resolve; });
+    const hub = new FakeSignalingHub();
+    hub.bindIdentity('creator-socket', newIdentity);
+    const session = createRoomSession({
+      signaling: hub,
+      createIdentity: vi.fn().mockReturnValueOnce(delayed).mockResolvedValue(newIdentity),
+    });
+    const first = session.enter(null);
+    await session.leave();
+    let settled = false;
+    void first.then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    const second = session.enter(null);
+    release(oldIdentity);
+    await second;
+    expect(hub.commands.filter((command) => command.type === 'open')).toEqual([
+      expect.objectContaining({ publicKey: newIdentity.publicKey }),
+    ]);
+    await session.leave();
+  });
+
+  it('closes a delayed old socket without replacing the next room socket', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    let release!: (connection: SignalingConnection) => void;
+    const delayed = new Promise<SignalingConnection>((resolve) => { release = resolve; });
+    const old = await hub.connect();
+    hub.bindIdentity('guest-socket', identity);
+    const close = vi.spyOn(old, 'close');
+    let calls = 0;
+    const session = createRoomSession({
+      identity,
+      createIdentity: async () => identity,
+      signaling: { connect: () => ++calls === 1 ? delayed : hub.connect() },
+    });
+    const first = session.enter(null);
+    await session.leave();
+    let settled = false;
+    void first.then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    const second = session.enter(null);
+    await second;
+    release(old);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledOnce();
+    expect(session.view().state).toBe('waiting');
+    await session.leave();
+  });
   it('wires the verified remote roster reservation separately from the local reservation', async () => {
     const { creator, guest, peers, creatorIdentity } = await connectedRoom();
     const welcome = peers.sentFrames.find((frame) => frame.type === 'welcome');
