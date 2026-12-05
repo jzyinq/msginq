@@ -6,17 +6,24 @@
   import Conversation from './ui/Conversation.svelte';
   import People from './ui/People.svelte';
   import InviteDialog from './ui/InviteDialog.svelte';
+  import { entryFailure } from './ui/entry-state';
 
   let { fragment }: { fragment: string } = $props();
   let draft = $state('');
   let messageDraft = $state('');
-  let entering = false;
+  let entering = $state(false);
   let view = $state<RoomView | null>(null);
   let session = $state<RoomSession | null>(null);
   let invalidInvite = $state(false);
   let decoding = $state(true);
   let theme = $state<'light' | 'dark' | 'system'>('system');
   let unsubscribe: (() => void) | undefined;
+  let mounted = false;
+  let attempt = 0;
+  let pendingInvite = $state<Invite | null>(null);
+  let guestLaunch = $state(false);
+  let admitted = $state(false);
+  let launchError = $state(false);
   let inviteOpen = $state(false);
   let invite = $state({ label: '', url: '' });
   let inviteError = $state('');
@@ -42,17 +49,56 @@
       try { localStorage.setItem('theme', value); } catch { /* storage is optional */ }
     }
   }
-  async function enter(invite: Invite | null) {
-    if (entering) return;
+  async function enter(nextInvite: Invite | null) {
+    if (entering || !mounted) return;
     entering = true;
-    const url = new URL('/signal', window.location.href);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    session = createRoomSession({ signaling: createWebSocketSignaling({ url: url.href }), openingMessage: invite ? '' : draft });
-    draft = '';
-    unsubscribe = session.subscribe((next) => { view = next; });
-    await session.enter(invite);
+    const owner = ++attempt;
+    const previous = session;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    session = null;
+    if (previous) void previous.leave().catch(() => {});
+    launchError = false;
+    admitted = false;
+    try {
+      const url = new URL('/signal', window.location.href);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      const current = createRoomSession({ signaling: createWebSocketSignaling({ url: url.href }), openingMessage: nextInvite ? '' : draft });
+      session = current;
+      unsubscribe = current.subscribe((next) => {
+        if (!mounted || owner !== attempt) return;
+        view = next;
+        if ((next.role === 'creator' && (next.state === 'waiting' || next.state === 'connected')) ||
+            (next.role === 'guest' && next.state === 'connected')) {
+          admitted = true;
+          if (next.role === 'creator') draft = '';
+          else pendingInvite = null;
+        }
+        if (next.state === 'no-conversation' || next.error === 'invite-used' || next.error === 'guest-key-used') {
+          pendingInvite = null;
+        }
+        // Guest enter may already have returned, and a failed creator entry
+        // may remain pending. A new attempt will dispose this session.
+        if (!admitted && (next.state === 'offline' || next.state === 'error' ||
+            next.state === 'full' || next.state === 'no-conversation')) entering = false;
+      });
+      await current.enter(nextInvite);
+    } catch {
+      if (mounted && owner === attempt) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        const failed = session;
+        session = null;
+        view = null;
+        launchError = true;
+        if (failed) void failed.leave().catch(() => {});
+      }
+    } finally {
+      if (mounted && owner === attempt) entering = false;
+    }
   }
   onMount(() => {
+    mounted = true;
     try {
       const saved = localStorage.getItem('theme');
       if (saved === 'light' || saved === 'dark') setTheme(saved);
@@ -60,14 +106,30 @@
     if (fragment) {
       const captured = fragment;
       fragment = '';
+      guestLaunch = true;
       void (async () => {
-        const invite = await decodeInvite(captured);
-        if (!invite) invalidInvite = true;
-        else await enter(invite);
-        decoding = false;
+        try {
+          const parsed = await decodeInvite(captured);
+          if (!mounted) return;
+          if (!parsed) invalidInvite = true;
+          else {
+            pendingInvite = parsed;
+            decoding = false;
+            await enter(parsed);
+          }
+        } catch {
+          if (mounted) launchError = true;
+        } finally {
+          if (mounted) decoding = false;
+        }
       })();
     } else decoding = false;
-    return () => { unsubscribe?.(); void session?.leave(); };
+    return () => {
+      mounted = false;
+      attempt++;
+      unsubscribe?.();
+      if (session) void session.leave().catch(() => {});
+    };
   });
 </script>
 
@@ -82,6 +144,18 @@
     <header><span class="wordmark"><span class="mark">✳</span> msg.inq.pm</span><span class="eyebrow">a temporary conversation</span></header>
     {#if invalidInvite}
       <section class="panel" role="alert"><h1>Invalid invitation</h1><p>This invitation link is malformed.</p></section>
+    {:else if launchError || (view && (view.state === 'offline' || view.state === 'error' || view.state === 'full' || view.state === 'no-conversation'))}
+      {@const failure = entryFailure(view?.state ?? 'error', view?.error)}
+      <section class="panel" role="alert">
+        <h1>{failure.title}</h1><p>{failure.message}</p>
+        {#if failure.retry && !admitted && (!guestLaunch || pendingInvite)}
+          {#if !guestLaunch}
+            <label for="retry-opening">Opening message <span>(optional)</span></label>
+            <textarea id="retry-opening" bind:value={draft} rows="5"></textarea>
+          {/if}
+          <button type="button" disabled={entering} onclick={() => void enter(pendingInvite)}>Try again</button>
+        {/if}
+      </section>
     {:else if !view}
       {#if decoding}
         <section class="panel" aria-live="polite"><h1>Joining…</h1></section>
@@ -94,16 +168,10 @@
           </form>
         </section>
       {/if}
-    {:else if view.state === 'no-conversation'}
-      <section class="panel" role="status"><h1>No conversation</h1><p>This invitation may have been used, or the conversation is no longer available.</p></section>
+    {:else if view.state === 'idle' || view.state === 'creating' || view.state === 'joining' || (view.state === 'reconnecting' && !admitted)}
+      <section class="panel" role="status"><h1>{view.state === 'creating' ? 'Creating…' : view.state === 'joining' || guestLaunch ? 'Joining…' : 'Starting…'}</h1></section>
     {:else if view.state === 'ended'}
       <section class="panel" role="status"><h1>Conversation ended</h1><p>This conversation is no longer available.</p></section>
-    {:else if view.state === 'error' && view.error === 'invite-used'}
-      <section class="panel" role="alert"><h1>Invitation already used</h1><p>Ask for a new invitation to join the conversation.</p></section>
-    {:else if view.state === 'offline'}
-      <section class="panel" role="alert"><h1>Unable to connect</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
-    {:else if view.state === 'error' || view.state === 'full'}
-      <section class="panel" role="alert"><h1>{view.state === 'full' ? 'Conversation is full' : 'Unable to connect'}</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
     {:else}
       <section class="room"><div class="room-heading"><h1>Conversation</h1><p role="status">{view.state === 'waiting' ? 'Waiting for someone to join' : view.state === 'reconnecting' ? 'Reconnecting…' : view.state}</p>
         {#if session && view.role === 'creator'}<button type="button" onclick={openInvite}>New single-use invite</button>{/if}

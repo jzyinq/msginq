@@ -2418,6 +2418,7 @@ export function createRoomSession(
     invite = nextInvite ?? undefined;
     roomId = nextInvite?.roomId;
     iceServers = [...initialIceServers];
+    publish(view.state);
     void (async () => {
       const currentIdentity = identity ??
         (dependencies.createIdentity

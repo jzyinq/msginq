@@ -28,3 +28,17 @@ Verification:
 - `npm test`: 20 files, 156 tests passed.
 - `git diff --check`: exit 0.
 - Self-reviewed the scoped diff; existing People labels and room controls are retained. No browser smoke or room integration test was run; dialog and toolbar interactions remain unverified in a browser.
+
+## Review fix 1a — entry lifecycle and failure states
+
+RoomSession now publishes creating/joining to existing subscribers. App explicitly renders entry states, retains the creator's opening draft until the room is active, retains a parsed guest invite in memory until admission or a non-retryable result, and retries transient pre-admission failures with a fresh session. Attempt ownership and unmount guards prevent stale updates; rejected launches are caught and old sessions are disposed. Entry failures use user-facing messages, including separate no-conversation and used-invite screens and actionable full/TURN states, without displaying raw protocol errors.
+
+TDD: `npm exec -- vitest run apps/web/test/session.test.ts apps/web/test/entry-state.test.ts` initially failed because entry state was not published and the translation helper did not exist; after implementation 2 files / 52 tests passed.
+
+Verification:
+- `npm run check --workspace @msginq/web`: 0 errors, 0 warnings.
+- `npm run build --workspace @msginq/web`: exit 0, static Vite build.
+- `npm test`: 21 files, 160 tests passed.
+- `git diff --check` and `git diff --cached --check`: exit 0.
+- Controlled local headless Chrome: redirected only `/signal` WebSocket to a refused loopback port; creator launch and a fresh retry both displayed the connection failure with the opening draft intact and no room controls. An initial uncontrolled attempt reached Vite's WebSocket and remained creating; the controlled test replaced it.
+- Self-reviewed the scoped diff. Guest admission/retry and consumed-link screens were not exercised in a browser; no live signaling, TURN, credentials, deployment or publishing were used.

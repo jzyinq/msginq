@@ -562,6 +562,20 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('publishes the entry state to existing subscribers before asynchronous work', async () => {
+    const identity = await createIdentity();
+    const invite = createInvite('room-1', identity.publicKey);
+    for (const [credential, expected] of [[null, 'creating'], [invite, 'joining']] as const) {
+      const session = createRoomSession({ createIdentity: () => new Promise(() => {}), signaling: new FakeSignalingHub() });
+      const states: string[] = [];
+      session.subscribe((view) => states.push(view.state));
+      const entering = session.enter(credential);
+      expect(states).toEqual(['idle', expected]);
+      await session.leave();
+      await entering;
+    }
+  });
+
   it('does not end an admitted room on an unsigned signaling notice', async () => {
     const { creator, guest, hub } = await connectedRoom();
     hub.emit('guest-socket', { type: 'room-ended' });
