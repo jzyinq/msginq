@@ -71,6 +71,7 @@ export type SignalCommand =
   | {
       readonly type: 'reserve';
       readonly token: string;
+      readonly connectionId?: string;
     }
   | {
       readonly type: 'authorize';
@@ -79,9 +80,11 @@ export type SignalCommand =
   | {
       readonly type: 'signal';
       readonly token: string;
+      readonly connectionId?: string;
     }
   | {
       readonly type: 'challenge';
+      readonly connectionId: string;
       readonly token: string;
     }
   | {
@@ -806,8 +809,7 @@ class InMemoryRoomService implements RoomService {
     }
     if (
       !room.connectionIds.has(state.connectionId) &&
-      room.connectionIds.size + room.pendingCreatorConnectionIds.size >=
-        this.maxConnections
+      this.countConnections(room) >= this.maxConnections
     ) {
       this.sendError(state, 'connection-limit', room.roomId);
       return;
@@ -891,7 +893,7 @@ class InMemoryRoomService implements RoomService {
     if (!claim) {
       if (
         !room.connectionIds.has(state.connectionId) &&
-        room.connectionIds.size >= this.maxConnections
+        this.countConnections(room) >= this.maxConnections
       ) {
         this.sendError(state, 'connection-limit', roomId);
         return;
@@ -932,23 +934,24 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'guest-key-used', roomId);
       return;
     }
-    state.roomId = roomId;
-    state.keyId = guestKeyId;
-    state.publicKey = cloneKey(input.publicKey as JsonWebKey);
-    state.role = 'guest';
-    state.introduction = undefined;
-    if (!room.connectionIds.has(state.connectionId)) {
+    const alreadyCounted = room.connectionIds.has(state.connectionId);
+    if (!alreadyCounted) {
       const replacing =
         claim.connectionId !== undefined &&
         claim.connectionId !== state.connectionId;
       if (
-        room.connectionIds.size >= this.maxConnections &&
+        this.countConnections(room) >= this.maxConnections &&
         !replacing
       ) {
         this.sendError(state, 'connection-limit', roomId);
         return;
       }
     }
+    state.roomId = roomId;
+    state.keyId = guestKeyId;
+    state.publicKey = cloneKey(input.publicKey as JsonWebKey);
+    state.role = 'guest';
+    state.introduction = undefined;
     this.issueChallenge(
       state,
       room.roomId,
@@ -1007,14 +1010,7 @@ class InMemoryRoomService implements RoomService {
       return;
     }
     if (!this.socketIsCurrent(state) || this.currentTime() >= challenge.expiresAt) {
-      state.challenge = undefined;
-      if (challenge.action === 'open') {
-        this.pendingRoomIds.delete(challenge.roomId);
-      } else if (challenge.action === 'resume') {
-        this.rooms
-          .get(challenge.roomId)
-          ?.pendingCreatorConnectionIds.delete(state.connectionId);
-      }
+      this.consumeChallenge(state, challenge);
       this.sendError(state, 'challenge-expired', challenge.roomId);
       return;
     }
@@ -1027,6 +1023,7 @@ class InMemoryRoomService implements RoomService {
       }
       frame = verified;
     } catch {
+      this.consumeChallenge(state, challenge);
       this.sendError(state, 'invalid-auth', challenge.roomId);
       return;
     }
@@ -1037,14 +1034,7 @@ class InMemoryRoomService implements RoomService {
       this.currentTime() >= challenge.expiresAt
     ) {
       if (this.socketIsCurrent(state) && state.challenge === challenge) {
-        state.challenge = undefined;
-        if (challenge.action === 'open') {
-          this.pendingRoomIds.delete(challenge.roomId);
-        } else if (challenge.action === 'resume') {
-          this.rooms
-            .get(challenge.roomId)
-            ?.pendingCreatorConnectionIds.delete(state.connectionId);
-        }
+        this.consumeChallenge(state, challenge);
         this.sendError(state, 'challenge-expired', challenge.roomId);
       }
       return;
@@ -1056,6 +1046,7 @@ class InMemoryRoomService implements RoomService {
       frame.keyId !== challenge.keyId ||
       frame.role !== challenge.role
     ) {
+      this.consumeChallenge(state, challenge);
       this.sendError(state, 'invalid-auth', challenge.roomId);
       return;
     }
@@ -1091,6 +1082,7 @@ class InMemoryRoomService implements RoomService {
       this.pendingRoomIds.delete(room.roomId);
     } else {
       if (!room || !this.roomLeaseIsLive(room, now, state)) {
+        this.consumeChallenge(state, challenge);
         return;
       }
     }
@@ -1109,23 +1101,22 @@ class InMemoryRoomService implements RoomService {
             !room.pendingCreatorConnectionIds.has(state.connectionId)))
       ) {
         state.authenticated = false;
+        this.consumeChallenge(state, challenge);
         if (challenge.action === 'open' && room) {
           this.rooms.delete(room.roomId);
         }
         this.sendError(state, 'invalid-auth', challenge.roomId);
         return;
       }
-      if (
-        challenge.action === 'resume' &&
-        !room.connectionIds.has(state.connectionId) &&
-        room.connectionIds.size >= this.maxConnections
-      ) {
-        state.authenticated = false;
+      if (challenge.action === 'resume') {
         room.pendingCreatorConnectionIds.delete(state.connectionId);
-        this.sendError(state, 'connection-limit', challenge.roomId);
-        return;
+        if (this.countConnections(room) >= this.maxConnections) {
+          state.authenticated = false;
+          this.sendError(state, 'connection-limit', challenge.roomId);
+          return;
+        }
+        this.revokeSupersededResumes(room, state.connectionId);
       }
-      room.pendingCreatorConnectionIds.delete(state.connectionId);
       room.connectionIds.add(state.connectionId);
       room.creatorConnectionId = state.connectionId;
       room.accepting = true;
@@ -1178,7 +1169,8 @@ class InMemoryRoomService implements RoomService {
         : 0;
     if (
       !room.connectionIds.has(state.connectionId) &&
-      room.connectionIds.size - replacingConnection >= this.maxConnections
+      this.countConnections(room) - replacingConnection >=
+        this.maxConnections
     ) {
       state.authenticated = false;
       this.sendError(state, 'connection-limit', room.roomId);
@@ -1223,7 +1215,6 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'invalid-frame');
       return;
     }
-    requireExactKeys(input, ['type', 'token']);
     if (
       input.type !== 'reserve' &&
       input.type !== 'authorize' &&
@@ -1232,6 +1223,20 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'invalid-frame');
       return;
     }
+    const hasConnectionId = ownKeys(input).includes('connectionId');
+    if (input.type === 'authorize') {
+      requireExactKeys(input, ['type', 'token']);
+    } else if (hasConnectionId) {
+      requireExactKeys(input, ['type', 'token', 'connectionId']);
+    } else {
+      requireExactKeys(input, ['type', 'token']);
+    }
+    const connectionId = hasConnectionId
+      ? requireText(
+          (input as Record<string, unknown>).connectionId,
+          'connection ID',
+        )
+      : undefined;
     if (
       typeof input.token !== 'string' ||
       compactBytes(input.token) > maxSignalBytes
@@ -1248,20 +1253,21 @@ class InMemoryRoomService implements RoomService {
       return;
     }
     if (input.type === 'reserve') {
-      await this.reserve(state, room, input.token);
+      await this.reserve(state, room, input.token, connectionId);
       return;
     }
     if (input.type === 'authorize') {
       await this.authorize(state, room, input.token);
       return;
     }
-    await this.signalToken(state, room, input.token);
+    await this.signalToken(state, room, input.token, connectionId);
   }
 
   private async reserve(
     state: SocketState,
     room: RoomState,
     token: string,
+    connectionId?: string,
   ): Promise<void> {
     if (
       !state.authenticated ||
@@ -1306,6 +1312,18 @@ class InMemoryRoomService implements RoomService {
     this.expireClaims(room, now);
     if (frame.roomId !== room.roomId) {
       this.sendError(state, 'wrong-room', room.roomId);
+      return;
+    }
+    const target = connectionId
+      ? this.findProspect(
+          room,
+          connectionId,
+          frame.guestKeyId,
+          frame.inviteId,
+        )
+      : undefined;
+    if (connectionId && !target) {
+      this.sendError(state, 'guest-not-found', room.roomId);
       return;
     }
 
@@ -1367,24 +1385,15 @@ class InMemoryRoomService implements RoomService {
       reservationId: claim.reservationId,
       expiresAt: claim.expiresAt,
     }));
-    for (const candidate of this.sockets.values()) {
-      if (
-        candidate.connected &&
-        candidate.roomId === room.roomId &&
-        candidate.role === 'guest' &&
-        candidate.keyId === claim.guestKeyId &&
-        candidate.introduction?.inviteId === claim.inviteId &&
-        !candidate.authenticated
-      ) {
-        this.issueChallenge(
-          candidate,
-          room.roomId,
-          'guest',
-          now,
-          'join',
-          candidate.publicKey ?? room.creatorKey,
-        );
-      }
+    if (target && !target.authenticated) {
+      this.issueChallenge(
+        target,
+        room.roomId,
+        'guest',
+        now,
+        'join',
+        target.publicKey ?? room.creatorKey,
+      );
     }
   }
 
@@ -1496,6 +1505,7 @@ class InMemoryRoomService implements RoomService {
     state: SocketState,
     room: RoomState,
     token: string,
+    connectionId?: string,
   ): Promise<void> {
     if (
       !state.authenticated ||
@@ -1572,7 +1582,13 @@ class InMemoryRoomService implements RoomService {
         this.sendError(state, 'sender-not-authorized', room.roomId);
         return;
       }
-      this.forwardToProspect(room, token, frame);
+      if (!connectionId) {
+        this.sendError(state, 'connection-context-required', room.roomId);
+        return;
+      }
+      if (!this.forwardToProspect(room, connectionId, token, frame)) {
+        this.sendError(state, 'guest-not-found', room.roomId);
+      }
       return;
     }
     if (frame.type === 'offer' || frame.type === 'answer') {
@@ -1596,6 +1612,7 @@ class InMemoryRoomService implements RoomService {
         token,
         frame,
         state.role === 'creator',
+        connectionId,
       );
       return;
     }
@@ -1610,9 +1627,10 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'invalid-frame');
       return;
     }
-    requireExactKeys(input, ['type', 'token']);
+    requireExactKeys(input, ['type', 'connectionId', 'token']);
     if (
       input.type !== 'challenge' ||
+      typeof input.connectionId !== 'string' ||
       typeof input.token !== 'string' ||
       compactBytes(input.token) > maxSignalBytes
     ) {
@@ -1629,6 +1647,7 @@ class InMemoryRoomService implements RoomService {
       this.sendError(state, 'creator-auth-required', state.roomId);
       return;
     }
+    const connectionId = requireText(input.connectionId, 'connection ID');
     const room = this.rooms.get(state.roomId);
     if (!room || !this.roomLeaseIsLive(room, this.currentTime(), state)) {
       return;
@@ -1664,6 +1683,7 @@ class InMemoryRoomService implements RoomService {
     }
     const prospect = this.findProspect(
       room,
+      connectionId,
       frame.guestKeyId,
       frame.inviteId,
     );
@@ -1679,6 +1699,7 @@ class InMemoryRoomService implements RoomService {
     introduction.challengeToken = input.token;
     this.send(prospect.connection, copyMessage('join-challenge', {
       roomId: room.roomId,
+      connectionId: prospect.connectionId,
       inviteId: frame.inviteId,
       guestKeyId: frame.guestKeyId,
       token: input.token,
@@ -1719,6 +1740,19 @@ class InMemoryRoomService implements RoomService {
     if (!room || !this.roomLeaseIsLive(room, this.currentTime(), state)) {
       return;
     }
+    const introduction = state.introduction;
+    if (
+      !introduction ||
+      !this.findProspect(
+        room,
+        state.connectionId,
+        state.keyId,
+        introduction.inviteId,
+      )
+    ) {
+      this.sendError(state, 'introduction-required', room.roomId);
+      return;
+    }
     const creator = room.creatorConnectionId
       ? this.sockets.get(room.creatorConnectionId)
       : undefined;
@@ -1728,7 +1762,7 @@ class InMemoryRoomService implements RoomService {
     }
     this.send(creator.connection, copyMessage('join-proof', {
       roomId: room.roomId,
-      inviteId: state.introduction.inviteId,
+      inviteId: introduction.inviteId,
       guestKeyId: state.keyId,
       connectionId: state.connectionId,
       token: input.token,
@@ -1940,22 +1974,72 @@ class InMemoryRoomService implements RoomService {
     return room.guestClaims.size;
   }
 
+  private countConnections(room: RoomState): number {
+    return room.connectionIds.size + room.pendingCreatorConnectionIds.size;
+  }
+
+  private consumeChallenge(
+    state: SocketState,
+    challenge: SocketChallenge,
+  ): void {
+    if (state.challenge === challenge) {
+      state.challenge = undefined;
+    }
+    if (challenge.action === 'open') {
+      this.pendingRoomIds.delete(challenge.roomId);
+      return;
+    }
+    if (challenge.action === 'resume') {
+      this.rooms
+        .get(challenge.roomId)
+        ?.pendingCreatorConnectionIds.delete(state.connectionId);
+      return;
+    }
+    const room = this.rooms.get(challenge.roomId);
+    const claim = room?.guestClaims.get(challenge.keyId);
+    if (claim?.connectionId === state.connectionId && !state.authenticated) {
+      claim.connectionId = undefined;
+    }
+  }
+
+  private revokeSupersededResumes(
+    room: RoomState,
+    winnerConnectionId: string,
+  ): void {
+    for (const connectionId of [...room.pendingCreatorConnectionIds]) {
+      if (connectionId === winnerConnectionId) {
+        continue;
+      }
+      room.pendingCreatorConnectionIds.delete(connectionId);
+      const state = this.sockets.get(connectionId);
+      if (!state) {
+        continue;
+      }
+      state.challenge = undefined;
+      state.authenticated = false;
+      state.connected = false;
+      room.connectionIds.delete(connectionId);
+      this.close(state, 4001, 'connection replaced');
+      this.sockets.delete(connectionId);
+    }
+  }
+
   private findProspect(
     room: RoomState,
+    connectionId: string,
     guestKeyId: string,
     inviteId: string,
   ): SocketState | undefined {
-    for (const state of this.sockets.values()) {
-      if (
-        state.connected &&
-        !state.authenticated &&
-        state.roomId === room.roomId &&
-        state.role === 'guest' &&
-        state.keyId === guestKeyId &&
-        state.introduction?.inviteId === inviteId
-      ) {
-        return state;
-      }
+    const state = this.sockets.get(connectionId);
+    if (
+      state?.connected &&
+      !state.authenticated &&
+      state.roomId === room.roomId &&
+      state.role === 'guest' &&
+      state.keyId === guestKeyId &&
+      state.introduction?.inviteId === inviteId
+    ) {
+      return state;
     }
     return undefined;
   }
@@ -2017,6 +2101,7 @@ class InMemoryRoomService implements RoomService {
     token: string,
     frame: JoinChallengeFrame | OfferFrame | AnswerFrame,
     allowPendingRecipient = false,
+    recipientConnectionId?: string,
   ): void {
     const message = {
       roomId: room.roomId,
@@ -2032,7 +2117,9 @@ class InMemoryRoomService implements RoomService {
         creator.authenticated &&
         creator.role === 'creator' &&
         creator.roomId === room.roomId &&
-        creator.keyId === room.creatorKeyId
+        creator.keyId === room.creatorKeyId &&
+        (!recipientConnectionId ||
+          recipientConnectionId === creator.connectionId)
       ) {
         this.send(creator.connection, copyMessage('signal', message));
       }
@@ -2052,7 +2139,9 @@ class InMemoryRoomService implements RoomService {
       target.authenticated &&
       target.roomId === room.roomId &&
       target.role === 'guest' &&
-      target.keyId === recipientKeyId
+      target.keyId === recipientKeyId &&
+      (!recipientConnectionId ||
+        recipientConnectionId === target.connectionId)
     ) {
       this.send(target.connection, copyMessage('signal', message));
     }
@@ -2060,26 +2149,30 @@ class InMemoryRoomService implements RoomService {
 
   private forwardToProspect(
     room: RoomState,
+    connectionId: string,
     token: string,
     frame: JoinChallengeFrame,
-  ): void {
+  ): boolean {
     const prospect = this.findProspect(
       room,
+      connectionId,
       frame.guestKeyId,
       frame.inviteId,
     );
     if (!prospect) {
-      return;
+      return false;
     }
     if (!prospect.introduction) {
-      return;
+      return false;
     }
     prospect.introduction.challengeToken = token;
     this.send(prospect.connection, copyMessage('signal', {
       roomId: room.roomId,
+      connectionId: prospect.connectionId,
       token,
       frame,
     }));
+    return true;
   }
 
   private enqueueMutation(task: () => Promise<void> | void): Promise<void> {

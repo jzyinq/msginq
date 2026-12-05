@@ -535,6 +535,7 @@ describe('in-memory signaling rooms', () => {
 
     await service.handle(creatorSocket, {
       type: 'reserve',
+      connectionId: guestSocket.id,
       token: await reservationToken(creator, roomId, guest, 0),
     });
     const challenge = lastMessage(guestSocket);

@@ -93,6 +93,7 @@ async function reserve(
   roomId: string,
   guest: Identity,
   index = 0,
+  connectionId?: string,
 ): Promise<string> {
   return signFrame(creator, {
     v: 1,
@@ -102,7 +103,12 @@ async function reserve(
     guestKeyId: guest.keyId,
     reservationId: `round1-reservation-${index}`,
   }).then(async (token) => {
-    await service.handle(creatorSocket, { type: 'reserve', token });
+    await service.handle(
+      creatorSocket,
+      connectionId
+        ? { type: 'reserve', token, connectionId }
+        : { type: 'reserve', token },
+    );
     return token;
   });
 }
@@ -439,7 +445,11 @@ describe('Task 2 round 1 state-machine regressions', () => {
       challengeId: 'intro-challenge',
       guestKeyId: guest.keyId,
     });
-    await service.handle(creatorSocket, { type: 'challenge', token: challenge } as never);
+    await service.handle(creatorSocket, {
+      type: 'challenge',
+      connectionId: guestSocket.id,
+      token: challenge,
+    });
     expect(last(guestSocket, 'join-challenge').token).toBe(challenge);
 
     await service.handle(guestSocket, {
@@ -454,7 +464,15 @@ describe('Task 2 round 1 state-machine regressions', () => {
     });
     expect(JSON.stringify(creatorSocket.sent)).not.toContain('invite-secret');
 
-    await reserve(service, creatorSocket, creator, roomId, guest);
+    await reserve(
+      service,
+      creatorSocket,
+      creator,
+      roomId,
+      guest,
+      0,
+      guestSocket.id,
+    );
     await authenticate(service, guestSocket, guest, 'join', roomId);
     await authorize(service, creatorSocket, creator, roomId, guest);
     expect(count(guestSocket, 'guest-admitted')).toBe(1);

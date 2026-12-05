@@ -165,6 +165,7 @@ async function introduceAndProve(
   });
   await service.handle(creatorSocket, {
     type: 'challenge',
+    connectionId: guestSocket.id,
     token: challenge,
   });
   await service.handle(guestSocket, {
@@ -358,6 +359,7 @@ describe('Task 2 round 2 room state', () => {
     });
     await service.handle(creatorSocket, {
       type: 'challenge',
+      connectionId: second.id,
       token: secondChallenge,
     });
     expect(messagesOf(second, 'join-challenge')).toHaveLength(1);
@@ -373,6 +375,7 @@ describe('Task 2 round 2 room state', () => {
     });
     await service.handle(creatorSocket, {
       type: 'challenge',
+      connectionId: second.id,
       token: wrongChallenge,
     });
     expect(messagesOf(second, 'join-challenge')).toHaveLength(1);
@@ -413,6 +416,7 @@ describe('Task 2 round 2 room state', () => {
     );
     await service.handle(creatorSocket, {
       type: 'reserve',
+      connectionId: guestSocket.id,
       token: reservationOne,
     });
     await authenticateGuest(service, guestSocket, guest);
@@ -437,6 +441,7 @@ describe('Task 2 round 2 room state', () => {
     );
     await service.handle(creatorSocket, {
       type: 'reserve',
+      connectionId: guestTwoSocket.id,
       token: reservationTwo,
     });
     await authenticateGuest(service, guestTwoSocket, guestTwo);
@@ -462,10 +467,19 @@ describe('Task 2 round 2 room state', () => {
     });
     await service.handle(creatorSocket, {
       type: 'signal',
+      connectionId: guestTwoSocket.id,
+      token: creatorOffer,
+    });
+    expect(messagesOf(guestSocket, 'signal')).toHaveLength(0);
+    expect(messagesOf(guestTwoSocket, 'signal')).toHaveLength(0);
+    await service.handle(creatorSocket, {
+      type: 'signal',
+      connectionId: guestSocket.id,
       token: creatorOffer,
     });
     await service.handle(guestSocket, {
       type: 'signal',
+      connectionId: creatorSocket.id,
       token: guestAnswer,
     });
     expect(last(guestSocket, 'signal')).toMatchObject({
