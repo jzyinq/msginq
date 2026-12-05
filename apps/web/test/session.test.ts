@@ -500,6 +500,7 @@ function dependencies(
   peers: FakePeerNetwork,
   now: () => number,
   provisionalPeerTimeoutMs?: number,
+  reconnectWindowMs = 3_000,
 ): SessionDependencies {
   return {
     identity,
@@ -509,12 +510,12 @@ function dependencies(
     openingMessage: 'Opening',
     livenessIntervalMs: 1_000,
     livenessTimeoutMs: 3_000,
-    reconnectWindowMs: 3_000,
+    reconnectWindowMs,
     provisionalPeerTimeoutMs,
   };
 }
 
-async function connectedRoom(): Promise<{
+async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
   creator: RoomSession;
   guest: RoomSession;
   hub: FakeSignalingHub;
@@ -529,14 +530,14 @@ async function connectedRoom(): Promise<{
   const now = { value: 1_000 };
   hub.bindIdentity('creator-socket', creatorIdentity);
   const creator = createRoomSession(
-    dependencies(creatorIdentity, hub, peers, () => now.value),
+    dependencies(creatorIdentity, hub, peers, () => now.value, undefined, reconnectWindowMs),
   );
   await creator.enter(null);
   const inviteLink = creator.invite();
   const invite = await decodeInvite(new URL(inviteLink.url).hash);
   if (!invite) throw new Error('invite did not decode');
   const guest = createRoomSession(
-    dependencies(guestIdentity, hub, peers, () => now.value),
+    dependencies(guestIdentity, hub, peers, () => now.value, undefined, reconnectWindowMs),
   );
   hub.bindIdentity('guest-socket', guestIdentity);
   await guest.enter(invite);
@@ -661,6 +662,30 @@ describe('creator-controlled room sessions', () => {
     }
   });
 
+  it('expires an outgoing retry at recipient reconnect lease expiry', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, peers, now } = await connectedRoom(2_000);
+      peers.suppressReceipts = true;
+      await creator.send('Lease-bound retry');
+      peers.dropPair();
+      now.value += 2_000;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(creator.view().transcript.find((entry) => entry.text === 'Lease-bound retry')
+        ?.receipts?.recipients[0].status).toBe('not-delivered');
+      const atExpiry = peers.sentFrames.filter((frame) =>
+        frame.type === 'chat-message' && frame.text === 'Lease-bound retry').length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(peers.sentFrames.filter((frame) =>
+        frame.type === 'chat-message' && frame.text === 'Lease-bound retry').length).toBe(atExpiry);
+      await expect(creator.send('Queue released')).rejects.toThrow('no-audience');
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('expires only the unresolved message without treating it as delivered', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
@@ -728,8 +753,12 @@ describe('creator-controlled room sessions', () => {
       messageId: chat.messageId, authorMemberId: 'foreign', status: 'viewed' });
     expect(guest.view().transcript.at(-1)?.receipts?.viewed).toBe(0);
     creator.markViewed(chat.messageId, creator.view().transcript.at(-1)!.authorId);
+    const receiptsBeforeDuplicate = peers.sentFrames.filter((frame) =>
+      frame.type === 'receipt' && frame.messageId === chat.messageId).length;
     creatorPeer.receive(chat);
     expect(creator.view().transcript).toHaveLength(count);
+    expect(peers.sentFrames.filter((frame) => frame.type === 'receipt' &&
+      frame.messageId === chat.messageId)).toHaveLength(receiptsBeforeDuplicate + 1);
     expect(peers.sentFrames.filter((frame) => frame.type === 'receipt' &&
       frame.messageId === chat.messageId).at(-1)).toMatchObject({
       authorMemberId: guest.view().people.find((person) => person.role === 'guest')?.memberId,

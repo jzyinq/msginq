@@ -966,6 +966,8 @@ export function createRoomSession(
         pending.reject(new Error(frame.reason));
       } else if (frame.recipients.length === 0) {
         pending.reject(new Error('no-audience'));
+      } else if (receivedMessages.size >= maxReceivedMessages) {
+        pending.reject(new Error('message-capacity'));
       } else {
         startDelivery(frame.messageId, localMember!.memberId, pending.text, frame.recipients);
         setTyping(false);
@@ -1064,8 +1066,6 @@ export function createRoomSession(
   const appendChat = (messageId: string, authorId: string, messageText: string): boolean => {
     const key = `${authorId}\u0000${messageId}`;
     if (receivedMessages.has(key)) {
-      const status = receivedReceiptStatus.get(key);
-      if (status) sendReceivedReceipt(messageId, authorId, status);
       return true;
     }
     if (receivedMessages.size >= maxReceivedMessages) return false;
@@ -1157,6 +1157,12 @@ export function createRoomSession(
     for (const { peerId: memberId, status } of receipts.snapshot(messageId)?.recipients ?? []) {
       if (status !== 'pending' && status !== 'sent') continue;
       const recipient = [...participants.values()].find((item) => item.memberId === memberId);
+      const disconnected = recipient && disconnectedAt.get(recipient.keyId);
+      if (recipient && disconnected !== undefined &&
+          currentTime() - disconnected >= reconnectWindowMs) {
+        markRecipientLeft(memberId);
+        continue;
+      }
       const target = recipient && peers.get(peerKey(identity.keyId, recipient.keyId));
       if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
           target.send({ v: 1, type: 'chat-message', roomId, messageId, toMemberId: memberId, text: entry.text })) {
@@ -1199,6 +1205,7 @@ export function createRoomSession(
       ? identity.keyId
       : localMember?.memberId;
     if (!ownMemberId) throw new Error('inactive-room');
+    if (receivedMessages.size >= maxReceivedMessages) throw new Error('message-capacity');
     if (pendingSends.size + outgoing.size >= 100) throw new Error('send-queue-full');
     const messageId = randomIdentifier();
     if (role === 'creator') {

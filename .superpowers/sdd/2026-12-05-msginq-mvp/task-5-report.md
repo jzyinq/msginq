@@ -138,6 +138,27 @@ Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 test
   — PASS.
 - `git diff --check` — PASS.
 
+# Task 5 round 2 — targeted lease, capacity, and duplicate receipt fixes
+
+## Changes
+
+- Retry passes now check the recipient's recorded disconnect timestamp against the same `reconnectWindowMs` lease used by audience selection. At expiry, unresolved recipient status is finalized as `not-delivered`; resolution removes the outgoing entry and frees queue capacity. The check is made immediately before every attempted handoff, so a reconnect timer tick cannot send past the deadline.
+- `send` rejects with `message-capacity` before assignment/request when the bounded received-message set is full. Guest assignment replies repeat the check before delivery/transcript handoff, covering capacity consumed while awaiting the audience response.
+- Duplicate chat insertion no longer sends an acknowledgment from `appendChat`; the chat handler emits exactly one acknowledgment, whose receipt helper preserves the latest per-message state (`viewed` over `delivered`).
+
+## TDD evidence
+
+- RED attempt for the lease regression first asserted a retry while the peer was disconnected. It failed as expected because no ready peer can accept a send; that expectation was invalid for the scenario, so the test was corrected to advance the injected clock to lease expiry and verify terminal receipt status and no subsequent retry frame.
+- GREEN: `npm exec -- vitest run apps/web/test/session.test.ts` — PASS, 1 file / 47 tests, including the corrected 2-second lease regression and one-replay duplicate assertion.
+- The transcript-cap branches are guarded by existing fixed bound checks, but no capacity-saturation regression was added in this increment.
+
+## Verification
+
+- `npm test` — PASS, 16 files / 147 tests.
+- `npx tsc --noEmit` — PASS.
+- `npx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --skipLibCheck apps/web/src/room/session.ts` — PASS.
+- `git diff --check` — PASS.
+
 # Task 5 review round 1e — typing state consistency and send cleanup
 
 `RoomPerson.typing` now derives from the same authenticated per-participant expiry map as the always-present `typingMembers`. Repeated `setTyping(false)` is a no-op unless a start is active, avoiding redundant stop frames. An accepted creator send or guest audience assignment clears local typing immediately; rejected sends leave typing untouched. The existing all-peer data-channel broadcast supports creator-to-guest and guest-to-guest typing where authenticated mesh peers exist. Offline and terminal cleanup retain the existing indicator/timer clearing behavior.
