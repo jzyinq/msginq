@@ -310,6 +310,18 @@ export function createRoomSession(
   const pendingGuests = new Map<string, PendingGuest>();
   const reservations = new Map<string, ReservationResult>();
   const peers = new Map<string, PeerSession>();
+  const provisionalPeers = new Map<string, {
+    peer: PeerSession;
+    participant: Participant;
+    message: SignalingMessage;
+    reservation: ReservationResult;
+    generation: number;
+  }>();
+  const pendingGuestAuthentications = new Map<string, {
+    peer: PeerSession;
+    message: SignalingMessage;
+    generation: number;
+  }>();
   const liveness = new Map<string, LivenessState>();
   const inviteLinks = new Map<string, string>();
   const welcomeByGuest = new Map<string, Welcome>();
@@ -420,6 +432,15 @@ export function createRoomSession(
       livenessTimer = undefined;
     }
     closeReconnectTimer();
+    for (const pending of provisionalPeers.values()) {
+      try {
+        pending.peer.close();
+      } catch {
+        // Continue terminal cleanup independently of peer teardown.
+      }
+    }
+    provisionalPeers.clear();
+    pendingGuestAuthentications.clear();
     peers.clear();
     liveness.clear();
     participants.clear();
@@ -737,6 +758,8 @@ export function createRoomSession(
       departing.presence = 'offline';
       departing.connectionId = undefined;
       const departingPeerKey = peerKey(identity?.keyId ?? '', departing.keyId);
+      provisionalPeers.get(departing.keyId)?.peer.close();
+      provisionalPeers.delete(departing.keyId);
       peers.get(departingPeerKey)?.close();
       peers.delete(departingPeerKey);
       liveness.delete(departing.keyId);
@@ -835,7 +858,13 @@ export function createRoomSession(
       allowIncomingOffer: true,
       onSignal: sendSignal,
       onFrame: (frame) => handlePeerFrame(participant, session, frame),
-      onReadyChange: (ready) => handleReadyChange(participant, session, ready),
+      onReadyChange: (ready) => {
+        handleReadyChange(participant, session, ready);
+        const pending = pendingGuestAuthentications.get(participant.keyId);
+        if (ready && pending?.peer === session) {
+          void admitAuthenticatedGuest(pending.message, session);
+        }
+      },
     };
     session = mesh.add(options);
     peers.set(key, session);
@@ -865,6 +894,17 @@ export function createRoomSession(
   };
 
   const replacePeer = (participant: Participant): void => {
+    const pending = provisionalPeers.get(participant.keyId);
+    if (pending) {
+      provisionalPeers.delete(participant.keyId);
+      if (peers.get(peerKey(identity?.keyId ?? '', participant.keyId)) !== pending.peer) {
+        try {
+          pending.peer.close();
+        } catch {
+          // A stale peer must not prevent replacement.
+        }
+      }
+    }
     const wasRebinding = rebindingPeers;
     rebindingPeers = true;
     try {
@@ -1150,6 +1190,7 @@ export function createRoomSession(
 
   const admitAuthenticatedGuest = async (
     message: SignalingMessage,
+    readyPeer?: PeerSession,
   ): Promise<void> => {
     if (role !== 'creator' || !admission || !identity) return;
     if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
@@ -1159,8 +1200,11 @@ export function createRoomSession(
     const socket = signaling;
     const admittedBy = admission;
     const admittedIdentity = identity;
-    const generation = (guestAuthenticationGeneration.get(guestKeyId) ?? 0) + 1;
-    guestAuthenticationGeneration.set(guestKeyId, generation);
+    const generation = readyPeer
+      ? provisionalPeers.get(guestKeyId)?.generation ??
+        (guestAuthenticationGeneration.get(guestKeyId) ?? 0)
+      : (guestAuthenticationGeneration.get(guestKeyId) ?? 0) + 1;
+    if (!readyPeer) guestAuthenticationGeneration.set(guestKeyId, generation);
     const isCurrent = (): boolean =>
       epoch === roomEpoch && !roomTerminal && socket === signaling &&
       admittedBy === admission && admittedIdentity === identity &&
@@ -1177,6 +1221,7 @@ export function createRoomSession(
       return;
     }
     const currentParticipant = participants.get(guestKeyId);
+    const connectionChanged = currentParticipant?.connectionId !== connectionId;
     const existingReservation = reservations.get(guestKeyId);
     const pending =
       pendingGuests.get(connectionId) ??
@@ -1192,6 +1237,94 @@ export function createRoomSession(
         : undefined);
     const reservation = pending?.reservation ?? reservations.get(guestKeyId);
     if (!pending || !reservation || reservation.guestKeyId !== guestKeyId) return;
+    let provisional = provisionalPeers.get(guestKeyId);
+    if (currentParticipant?.credential &&
+        currentParticipant.connectionId !== connectionId) {
+      pendingGuestAuthentications.delete(guestKeyId);
+      replacePeer(currentParticipant);
+      currentParticipant.connectionId = connectionId;
+      currentParticipant.presence = 'pending';
+      const peer = addPeer(currentParticipant);
+      if (!peer) return;
+      pendingGuestAuthentications.set(guestKeyId, { peer, message, generation });
+      if (!readyPeer || peer !== readyPeer || !peer.ready ||
+          !peer.relayVerified || !peer.authenticated) return;
+    }
+    if (!currentParticipant?.credential) {
+      if (!provisional || provisional.generation !== generation ||
+          provisional.participant.connectionId !== connectionId) {
+        provisional?.peer.close();
+        const participant: Participant = {
+          memberId: guestKeyId,
+          keyId: guestKeyId,
+          role: 'guest',
+          alias: pending.label ?? 'Guest',
+          publicKey,
+          connectionId,
+          reservationId: reservation.reservationId,
+          presence: 'pending',
+        };
+        let peer!: PeerSession;
+        const options: PeerOptions = {
+          roomId: roomId as string,
+          memberId: guestKeyId,
+          localKeyId: admittedIdentity.keyId,
+          remoteKeyId: guestKeyId,
+          remotePublicKey: publicKey,
+          rosterMember: { memberId: guestKeyId, keyId: guestKeyId, role: 'guest' },
+          localConnectionId: localConnectionId as string,
+          remoteConnectionId: connectionId,
+          iceServers,
+          identity: admittedIdentity,
+          pendingGuestReservation: reservation.token,
+          localRole: 'creator',
+          remoteRole: 'guest',
+          creatorKeyId: admittedIdentity.keyId,
+          creatorPublicKey: admittedIdentity.publicKey,
+          allowIncomingOffer: true,
+          onSignal: sendSignal,
+          onFrame: (frame) => {
+            const active = provisionalPeers.get(guestKeyId);
+            if (active?.peer === peer && peers.get(peerKey(admittedIdentity.keyId, guestKeyId)) === peer) {
+              const actual = participants.get(guestKeyId);
+              if (actual) void handlePeerFrame(actual, peer, frame);
+            }
+          },
+          onReadyChange: (ready) => {
+            const active = provisionalPeers.get(guestKeyId);
+            if (active?.peer !== peer || !isCurrent()) return;
+            const adopted = peers.get(peerKey(admittedIdentity.keyId, guestKeyId));
+            const participant = participants.get(guestKeyId);
+            if (adopted === peer && participant) {
+              handleReadyChange(participant, peer, ready);
+            } else if (ready) {
+              void admitAuthenticatedGuest(active.message, peer);
+            }
+          },
+        };
+        peer = peerFactory(options);
+        provisional = { peer, participant, message, reservation, generation };
+        provisionalPeers.set(guestKeyId, provisional);
+      }
+      if (!readyPeer || provisional.peer !== readyPeer || !readyPeer.ready ||
+          !readyPeer.relayVerified || !readyPeer.authenticated) return;
+    }
+    if (currentParticipant?.credential) {
+      const retry = pendingGuestAuthentications.get(guestKeyId);
+      if (!retry || retry.peer !== readyPeer || !readyPeer?.ready ||
+          !readyPeer.relayVerified || !readyPeer.authenticated ||
+          currentParticipant.connectionId !== connectionId ||
+          !isCurrent()) return;
+      pendingGuestAuthentications.delete(guestKeyId);
+      rosterRevision += 1;
+      await socket?.send({
+        type: 'authorize',
+        token: currentParticipant.credential,
+      });
+      if (!isCurrent()) return;
+      await broadcastRoster();
+      return;
+    }
     try {
       const welcome = await admittedBy.commit(
         reservation.inviteId,
@@ -1203,8 +1336,13 @@ export function createRoomSession(
       if (!isCurrent()) return;
       if (member.type !== 'member') return;
       const latestParticipant = participants.get(guestKeyId);
+      const activeProvisional = provisionalPeers.get(guestKeyId);
+      if (!currentParticipant?.credential &&
+          (!activeProvisional || activeProvisional.peer !== readyPeer ||
+           activeProvisional.generation !== generation || !readyPeer?.ready)) return;
       const rosterChanged =
-        !latestParticipant || latestParticipant.connectionId !== connectionId;
+        !latestParticipant || connectionChanged ||
+        latestParticipant.connectionId !== connectionId;
       if (latestParticipant) {
         replacePeer(latestParticipant);
         welcomeSent.delete(guestKeyId);
@@ -1223,11 +1361,29 @@ export function createRoomSession(
       };
       welcomeByGuest.set(guestKeyId, welcome);
       participants.set(guestKeyId, participant);
+      pendingGuestAuthentications.delete(guestKeyId);
+      if (!currentParticipant?.credential && activeProvisional) {
+        await activeProvisional.peer.promoteGuest?.(welcome.credential);
+        if (!isCurrent() || provisionalPeers.get(guestKeyId) !== activeProvisional ||
+            !activeProvisional.peer.ready) return;
+        peers.set(peerKey(admittedIdentity.keyId, guestKeyId), activeProvisional.peer);
+        provisionalPeers.set(guestKeyId, {
+          ...activeProvisional,
+          participant,
+        });
+        liveness.set(guestKeyId, {
+          peer: activeProvisional.peer,
+          remoteKeyId: guestKeyId,
+          pending: new Set(),
+          lastReceivedAt: currentTime(),
+        });
+        handleReadyChange(participant, activeProvisional.peer, true);
+      }
       if (rosterChanged) rosterRevision += 1;
       updateMeshRoster();
       createMeshForRole();
       updateMeshRoster();
-      addPeer(participant);
+      if (!activeProvisional || currentParticipant?.credential) addPeer(participant);
       await socket?.send({
         type: 'authorize',
         token: welcome.credential,
@@ -1302,8 +1458,23 @@ export function createRoomSession(
           baseUrl: dependencies.baseUrl ?? defaultBaseUrl,
           openingMessage: dependencies.openingMessage ?? '',
           verifyProofContext: () => true,
-          isSeatApproved: () => true,
-          isAuthenticatedRelay: () => true,
+          isSeatApproved: (context) => {
+            const reservation = reservations.get(context.guestKeyId);
+            return !!reservation &&
+              reservation.inviteId === context.inviteId &&
+              reservation.reservationId === context.reservationId &&
+              (reservation.connectionId === context.connectionId ||
+                participants.get(context.guestKeyId)?.credential !== undefined);
+          },
+          isAuthenticatedRelay: (context) => {
+            const currentPeer = provisionalPeers.get(context.guestKeyId);
+            const retryPeer = pendingGuestAuthentications.get(context.guestKeyId)?.peer;
+            const peer = currentPeer?.participant.connectionId === context.connectionId &&
+              currentPeer.reservation.reservationId === context.reservationId
+              ? currentPeer.peer
+              : retryPeer;
+            return !!peer && peer.ready && peer.relayVerified && peer.authenticated;
+          },
         });
       }
       const creatorParticipant = participants.get(identity.keyId);
@@ -1496,7 +1667,8 @@ export function createRoomSession(
           ? frame.toKeyId
           : frame.fromKeyId;
       if (typeof remoteKeyId !== 'string' || !identity) return;
-      const peer = peers.get(peerKey(identity.keyId, remoteKeyId));
+      const peer = peers.get(peerKey(identity.keyId, remoteKeyId)) ??
+        provisionalPeers.get(remoteKeyId)?.peer;
       if (!peer) return;
       await peer.acceptSignal({
         token: message.token,
@@ -1521,6 +1693,8 @@ export function createRoomSession(
       participant.presence = 'offline';
       participant.connectionId = undefined;
       const departingPeerKey = peerKey(identity?.keyId ?? '', guestKeyId);
+      provisionalPeers.get(guestKeyId)?.peer.close();
+      provisionalPeers.delete(guestKeyId);
       peers.get(departingPeerKey)?.close();
       peers.delete(departingPeerKey);
       liveness.delete(guestKeyId);

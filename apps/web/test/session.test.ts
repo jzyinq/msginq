@@ -447,6 +447,10 @@ class FakePeerNetwork {
     return this.peers.find((peer) => peer.options.remoteKeyId === remoteKeyId)?.options;
   }
 
+  public provisionalPeers(): FakePeer[] {
+    return this.peers.filter((peer) => peer.options.pendingGuestReservation !== undefined);
+  }
+
   public create = (options: PeerOptions): PeerSession => {
     const peer = new FakePeer(options, this);
     for (const existing of this.peers) {
@@ -541,6 +545,37 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('authorizes a new guest only after its provisional relay peer is ready', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    peers.suppressPairing = true;
+    const now = { value: 1_000 };
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession(dependencies(
+      creatorIdentity, hub, peers, () => now.value,
+    ));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(
+      guestIdentity, hub, peers, () => now.value,
+    ));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => {
+      expect(peers.provisionalPeers()).toHaveLength(1);
+    });
+    expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
+    peers.provisionalPeers()[0]!.activate();
+    await vi.waitFor(() => {
+      expect(hub.commands.some((command) => command.type === 'authorize')).toBe(true);
+    });
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('clears room state and permits re-entry when terminal cleanup throws', async () => {
     const { creator, hub, peers } = await connectedRoom();
     const connection = hub.connection('creator-socket');
