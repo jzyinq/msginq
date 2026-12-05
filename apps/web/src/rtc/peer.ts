@@ -62,6 +62,7 @@ export interface PeerOptions {
   readonly attemptId?: string;
   readonly reservationId?: string;
   readonly remoteReservationId?: string;
+  readonly pendingGuestReservation?: string;
   readonly channelLabel?: string;
   readonly autoStart?: boolean;
   readonly allowIncomingOffer?: boolean;
@@ -95,6 +96,7 @@ export interface PeerSession {
   readonly relayVerified: boolean;
   readonly authenticated: boolean;
   acceptSignal(frame: SignalFrame | RoutedSignal): Promise<void>;
+  promoteGuest?(credential: string): Promise<void>;
   send(frame: DataFrame): boolean;
   close(): void;
 }
@@ -377,6 +379,19 @@ export function createPeer(options: PeerOptions): PeerSession {
   if (options.rosterMember.memberId !== options.memberId) {
     invalid('roster member does not match peer member');
   }
+  const provisionalGuest = options.pendingGuestReservation !== undefined;
+  if (provisionalGuest) {
+    if (
+      options.localRole !== 'creator' ||
+      options.remoteRole !== 'guest' ||
+      options.memberId !== options.remoteKeyId ||
+      options.rosterMember.memberId !== options.remoteKeyId ||
+      options.rosterMember.keyId !== options.remoteKeyId ||
+      options.rosterMember.credential !== undefined
+    ) {
+      invalid('invalid provisional guest identity');
+    }
+  }
   if (options.rosterMember.keyId !== options.remoteKeyId) {
     invalid('roster member does not match peer key');
   }
@@ -439,6 +454,8 @@ export function createPeer(options: PeerOptions): PeerSession {
   const gatheringCancellations = new Set<() => void>();
   let terminal = false;
   let authorityVerified = false;
+  let promotedMemberId: string | undefined;
+  let promotedCredential: string | undefined;
   let authorityVerification: Promise<void> | undefined;
   let terminate: () => void = () => undefined;
 
@@ -484,22 +501,35 @@ export function createPeer(options: PeerOptions): PeerSession {
           throw new Error('creator public key does not match peer role');
         }
         if (options.rosterMember.role === 'guest') {
-          if (!options.rosterMember.credential) {
+          if (provisionalGuest) {
+            const reservation = await verifyFrame(
+              options.pendingGuestReservation as string,
+              creatorPublicKey,
+            );
+            if (
+              reservation.type !== 'seat-reservation' ||
+              reservation.roomId !== options.roomId ||
+              reservation.guestKeyId !== options.remoteKeyId
+            ) {
+              throw new Error('creator-signed guest reservation mismatch');
+            }
+          } else if (!options.rosterMember.credential) {
             throw new Error('creator-signed roster credential is required');
-          }
-          const member = await verifyFrame(
-            options.rosterMember.credential,
-            creatorPublicKey,
-          );
-          if (
-            member.type !== 'member' ||
-            member.roomId !== options.roomId ||
-            member.guestKeyId !== options.rosterMember.keyId ||
-            member.memberId !== options.rosterMember.memberId ||
-            (options.remoteReservationId !== undefined &&
-              member.reservationId !== options.remoteReservationId)
-          ) {
-            throw new Error('creator-signed roster credential mismatch');
+          } else {
+            const member = await verifyFrame(
+              options.rosterMember.credential,
+              creatorPublicKey,
+            );
+            if (
+              member.type !== 'member' ||
+              member.roomId !== options.roomId ||
+              member.guestKeyId !== options.rosterMember.keyId ||
+              member.memberId !== options.rosterMember.memberId ||
+              (options.remoteReservationId !== undefined &&
+                member.reservationId !== options.remoteReservationId)
+            ) {
+              throw new Error('creator-signed roster credential mismatch');
+            }
           }
         }
         authorityVerified = true;
@@ -636,6 +666,7 @@ export function createPeer(options: PeerOptions): PeerSession {
 
   const dataFrameAllowed = (frame: DataFrame): boolean => {
     if (!authorityVerified) return false;
+    if (provisionalGuest && promotedMemberId === undefined) return false;
     if (frame.type === 'room-end') {
       return (
         remoteIsCreator &&
@@ -661,7 +692,7 @@ export function createPeer(options: PeerOptions): PeerSession {
         !remoteIsCreator &&
         options.localRole === 'creator' &&
         frame.guestKeyId === options.remoteKeyId &&
-        frame.memberId === options.rosterMember.memberId
+        frame.memberId === (promotedMemberId ?? options.rosterMember.memberId)
       );
     }
     if (
@@ -1073,6 +1104,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       return false;
     }
     if (parsed.roomId !== options.roomId) return false;
+    if (provisionalGuest && promotedMemberId === undefined) return false;
     if (parsed.type === 'room-end' && !('credential' in parsed)) {
       return false;
     }
@@ -1082,7 +1114,13 @@ export function createPeer(options: PeerOptions): PeerSession {
       if (
         !localIsCreator ||
         options.remoteRole === 'creator' ||
-        options.reservationId === undefined
+        (options.reservationId === undefined && !provisionalGuest)
+      ) {
+        return false;
+      }
+      if (
+        provisionalGuest &&
+        parsed.credential !== promotedCredential
       ) {
         return false;
       }
@@ -1145,7 +1183,9 @@ export function createPeer(options: PeerOptions): PeerSession {
   }
 
   return {
-    memberId: options.memberId,
+    get memberId() {
+      return promotedMemberId ?? options.memberId;
+    },
     get attemptId() {
       return activeAttemptId;
     },
@@ -1159,6 +1199,42 @@ export function createPeer(options: PeerOptions): PeerSession {
       return authenticated;
     },
     acceptSignal,
+    async promoteGuest(credential: string) {
+      if (!provisionalGuest) throw new Error('peer is not provisional');
+      if (closed || !ready || !relayVerified || !authenticated) {
+        throw new Error('provisional peer is not ready');
+      }
+      const signed = await verifyFrame(credential, creatorPublicKey);
+      if (
+        signed.type !== 'member' ||
+        signed.roomId !== options.roomId ||
+        signed.guestKeyId !== options.remoteKeyId
+      ) {
+        throw new Error('creator-signed member credential mismatch');
+      }
+      const reservation = await verifyFrame(
+        options.pendingGuestReservation as string,
+        creatorPublicKey,
+      );
+      if (
+        reservation.type !== 'seat-reservation' ||
+        signed.reservationId !== reservation.reservationId ||
+        signed.inviteId !== reservation.inviteId
+      ) {
+        throw new Error('member credential does not match reservation');
+      }
+      if (closed || !ready || !relayVerified || !authenticated) {
+        throw new Error('provisional peer is no longer ready');
+      }
+      if (
+        promotedCredential !== undefined &&
+        promotedCredential !== credential
+      ) {
+        throw new Error('provisional peer already promoted');
+      }
+      promotedCredential = credential;
+      promotedMemberId = signed.memberId;
+    },
     send,
     close,
   };

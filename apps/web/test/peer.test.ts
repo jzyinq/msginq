@@ -780,6 +780,75 @@ describe('authenticated relay-only peers', () => {
     expect(currentSource.connection.remoteDescriptions).toHaveLength(1);
   });
 
+  it('requires promotion of a provisional guest before creator data is allowed', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const reservation = await signFrame(creator, {
+      v: 1,
+      type: 'seat-reservation',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      reservationId: 'reservation-1',
+    });
+    const peer = createPeer(peerOptions(creator.keyId, guest.keyId, guest.publicKey, connection, {
+      memberId: guest.keyId,
+      localRole: 'creator',
+      remoteRole: 'guest',
+      creatorKeyId: creator.keyId,
+      creatorPublicKey: creator.publicKey,
+      identity: creator,
+      rosterMember: { memberId: guest.keyId, keyId: guest.keyId, role: 'guest' },
+      pendingGuestReservation: reservation,
+    }));
+    const offer: OfferFrame = {
+      v: 1, type: 'offer', roomId: 'room-1', attemptId: 'attempt-1',
+      fromKeyId: guest.keyId, toKeyId: creator.keyId,
+      fromConnectionId: 'remote-socket', toConnectionId: 'local-socket',
+      sdp: relaySdp,
+    };
+    await peer.acceptSignal(await routedOffer(guest, offer));
+    if (!connection.channel.onopen) {
+      connection.ondatachannel?.({
+        channel: connection.channel,
+      } as unknown as RTCDataChannelEvent);
+    }
+    connection.channel.open();
+    connection.relaySelected = true;
+    connection.emitConnectionState();
+    await vi.waitFor(() => expect(peer.relayVerified).toBe(true));
+    connection.emitConnectionState();
+    await vi.waitFor(() => expect(peer.ready).toBe(true));
+
+    expect(peer.send({
+      v: 1, type: 'roster', roomId: 'room-1', revision: 1,
+      creatorKeyId: creator.keyId, credential: 'not-sent',
+    })).toBe(false);
+    const memberToken = await signFrame(creator, {
+      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
+      guestKeyId: guest.keyId, memberId: 'member-1', alias: 'guest',
+      reservationId: 'reservation-1',
+    });
+    const wrongMember = await signFrame(creator, {
+      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
+      guestKeyId: guest.keyId, memberId: 'member-1', alias: 'guest',
+      reservationId: 'other-reservation',
+    });
+    await expect(peer.promoteGuest?.(wrongMember)).rejects.toThrow();
+    await expect(peer.promoteGuest?.(memberToken)).resolves.toBeUndefined();
+    expect(peer.memberId).toBe('member-1');
+    const welcome = {
+      v: 1 as const, type: 'welcome' as const, roomId: 'room-1',
+      credential: memberToken, openingMessage: '',
+    };
+    expect(peer.send({ ...welcome, credential: 'other-token' })).toBe(false);
+    expect(peer.send(welcome)).toBe(true);
+  });
+
   it('does not install an answer after close during signal verification', async () => {
     let local = await createIdentity();
     let remote = await createIdentity();
