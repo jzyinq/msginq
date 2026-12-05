@@ -716,6 +716,37 @@ describe('creator-controlled room sessions', () => {
     await guest.leave();
   });
 
+  it('rejects invalid chat controls before sending or transcript insertion', async () => {
+    const { guest, peers } = await connectedRoom();
+    const sent = peers.sentFrames.length;
+    const transcript = guest.view().transcript.length;
+    await expect(guest.send('bad\u0001text')).rejects.toThrow('invalid-text');
+    expect(peers.sentFrames).toHaveLength(sent);
+    expect(guest.view().transcript).toHaveLength(transcript);
+    await guest.leave();
+  });
+
+  it('does not acknowledge distinct messages after the bounded dedup set fills', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
+    const ownMemberId = creator.view().people.find((person) => person.role === 'creator')!.memberId;
+    for (let i = 0; i < 4095; i += 1) {
+      creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
+        messageId: `bounded-${i}`, toMemberId: ownMemberId, text: 'x' });
+    }
+    const receiptCount = peers.sentFrames.filter((frame) => frame.type === 'receipt').length;
+    creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
+      messageId: 'bounded-overflow', toMemberId: ownMemberId, text: 'overflow' });
+    expect(creator.view().transcript.some((entry) => entry.id === 'bounded-overflow')).toBe(false);
+    expect(peers.sentFrames.filter((frame) => frame.type === 'receipt')).toHaveLength(receiptCount);
+    creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
+      messageId: 'bounded-0', toMemberId: ownMemberId, text: 'x' });
+    expect(peers.sentFrames.filter((frame) => frame.type === 'receipt').length)
+      .toBeGreaterThan(receiptCount);
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('sends an assigned guest message to its creator once and rejects creator-only replies', async () => {
     const { creator, guest, peers } = await connectedRoom();
     await expect(guest.send('Hello')).resolves.toBeUndefined();

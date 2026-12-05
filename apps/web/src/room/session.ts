@@ -3,6 +3,7 @@ import {
   decodeInvite,
   keyId,
   signFrame,
+  validateChatText,
   verifyFrame,
   type DataFrame,
   type Identity,
@@ -42,6 +43,7 @@ const defaultLivenessIntervalMs = 5_000;
 const defaultLivenessTimeoutMs = 15_000;
 const defaultReconnectWindowMs = 30_000;
 const defaultBaseUrl = 'https://msg.inq.pm/';
+const maxReceivedMessages = 4096;
 
 export type RoomState =
   | 'idle'
@@ -470,6 +472,7 @@ export function createRoomSession(
     if (openingTranscriptAdded || openingMessage.length === 0) return;
     openingTranscriptAdded = true;
     const openingId = `opening:${memberId}`;
+    receivedMessages.add(`${memberId}\u0000${openingId}`);
     if (role === 'creator') receipts.recordOpening(openingId);
     view = {
       ...view,
@@ -972,13 +975,14 @@ export function createRoomSession(
     if (frame.type === 'chat-message') {
       const ownMemberId = role === 'creator' ? identity?.keyId : localMember?.memberId;
       if (frame.toMemberId !== ownMemberId) return;
-      appendChat(frame.messageId, participant.memberId, frame.text);
+      if (!appendChat(frame.messageId, participant.memberId, frame.text)) return;
       sendReceivedReceipt(frame.messageId, participant.memberId, 'delivered');
       return;
     }
     if (frame.type === 'receipt') {
       const ownMemberId = role === 'creator' ? identity?.keyId : localMember?.memberId;
-      const known = view.transcript.find((entry) => entry.id === frame.messageId);
+      const known = view.transcript.find((entry) =>
+        entry.id === frame.messageId && entry.authorId === frame.authorMemberId);
       if (frame.authorMemberId !== ownMemberId || !known || known.authorId !== ownMemberId ||
           participants.get(participant.keyId) !== participant ||
           !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
@@ -1056,18 +1060,20 @@ export function createRoomSession(
     }
   };
 
-  const appendChat = (messageId: string, authorId: string, messageText: string): void => {
+  const appendChat = (messageId: string, authorId: string, messageText: string): boolean => {
     const key = `${authorId}\u0000${messageId}`;
     if (receivedMessages.has(key)) {
       const status = receivedReceiptStatus.get(key);
       if (status) sendReceivedReceipt(messageId, authorId, status);
-      return;
+      return true;
     }
+    if (receivedMessages.size >= maxReceivedMessages) return false;
     receivedMessages.add(key);
     view = { ...view, transcript: [...view.transcript, {
       id: messageId, authorId, text: messageText, kind: 'chat',
     }] };
     publish(view.state);
+    return true;
   };
 
   const sendReceivedReceipt = (
@@ -1090,7 +1096,7 @@ export function createRoomSession(
   };
 
   const markViewed = (messageId: string, authorId: string): void => {
-    const entry = view.transcript.find((item) => item.id === messageId);
+    const entry = view.transcript.find((item) => item.id === messageId && item.authorId === authorId);
     if (!entry || (entry.kind !== 'chat' && entry.kind !== 'opening') || entry.authorId !== authorId ||
         authorId === (role === 'creator' ? identity?.keyId : localMember?.memberId)) return;
     const key = `${authorId}\u0000${messageId}`;
@@ -1146,8 +1152,12 @@ export function createRoomSession(
   };
 
   const send = async (messageText: string): Promise<void> => {
-    if (typeof messageText !== 'string' || !messageText.trim() ||
-        new TextEncoder().encode(messageText).byteLength > 8192) {
+    try {
+      validateChatText(messageText);
+    } catch {
+      throw new Error('invalid-text');
+    }
+    if (!messageText.trim()) {
       throw new Error('invalid-text');
     }
     if (roomTerminal || view.state !== 'connected' || !identity || !roomId || !role) {

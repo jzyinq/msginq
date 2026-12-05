@@ -103,3 +103,37 @@ Guest audience requests remain pending for their original 30-second deadline and
 Focused RED: before implementation, `npm exec -- vitest run apps/web/test/session.test.ts -t 'retries a dropped audience assignment'` timed out because the lost response was never retried. GREEN: retry test verifies stable request ID after a dropped assignment; lease test verifies an offline guest is excluded after expiry while another guest remains connected.
 
 Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 tests passed; `npm test` — 16 files, 141 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0; `git diff --check` — exit 0.
+# Task 5 review round 1d
+
+## Changes
+
+- Transcript receipt and viewed lookups now match both author member ID and
+  message ID. Incoming chat duplicate state continues to use that composite
+  identity, and duplicate delivery re-acknowledges through the original sender
+  participant.
+- Room received-message dedup state is capped at 4096 composite identities.
+  At capacity a new identity is discarded without acknowledgement; an existing
+  duplicate remains acknowledged. Opening transcript identities are counted in
+  the same per-room set, which is cleared with the room's dedup state.
+- Local chat submission uses the protocol chat-frame validator before message
+  assignment, queueing, sending, or transcript insertion.
+
+## TDD evidence
+
+- RED: `npm exec -- vitest run apps/web/test/session.test.ts -t 'rejects invalid chat controls before sending'`
+  — failed as expected: invalid `U+0001` text resolved instead of rejecting.
+- GREEN: `npm exec -- vitest run apps/web/test/session.test.ts -t 'rejects invalid chat controls|bounded dedup set|rejects foreign receipts'`
+  — PASS, 3 focused tests.
+- RED: with the dedup cap temporarily disabled,
+  `npm exec -- vitest run apps/web/test/session.test.ts -t 'bounded dedup set'`
+  — failed as expected: overflow identity was inserted.
+- GREEN: restored 4096 cap; same command — PASS.
+
+## Verification
+
+- `npm exec -- vitest run apps/web/test/session.test.ts` — PASS, 1 file /
+  43 tests.
+- `npm test` — PASS, 16 files / 143 tests.
+- `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json`
+  — PASS.
+- `git diff --check` — PASS.

@@ -12,6 +12,7 @@ export {
   parseSignal,
   proveInvite,
   signFrame,
+  validateChatText,
   verifyFrame,
   verifyInviteProof,
 } from './wire';

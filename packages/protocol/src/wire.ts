@@ -80,6 +80,12 @@ export interface ChatMessageFrame {
   readonly toMemberId: string;
   readonly text: string;
 }
+
+export function validateChatText(value: unknown): string {
+  const text = requireText(value, 'chat text', 8192);
+  if (encodeUtf8(text).byteLength === 0) invalid('empty chat text');
+  return text;
+}
 export interface ReceiptFrame {
   readonly v: 1;
   readonly type: 'receipt';
@@ -783,8 +789,7 @@ export function parseData(input: unknown): DataFrame {
         return { v: 1, type, roomId, messageId, recipients };
       }
       if (type === 'chat-message') {
-        const text = requireText(input.text, 'chat text', 8192);
-        if (encodeUtf8(text).byteLength === 0) invalid('empty chat text');
+        const text = validateChatText(input.text);
         return { v: 1, type, roomId, messageId, toMemberId: requireIdentifier(input.toMemberId, 'recipient member ID'), text };
       }
       if (type === 'receipt') {
