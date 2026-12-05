@@ -335,6 +335,19 @@ class FakeSignalingHub implements SignalingAdapter {
     });
   }
 
+  public notifyGuestAuthenticated(connectionId: string): void {
+    const guest = [...this.guests.values()][0];
+    if (!guest || !this.creator) throw new Error('missing guest');
+    this.creator.emit({
+      type: 'guest-authenticated',
+      roomId: this.roomId,
+      guestKeyId: guest.guestKeyId,
+      connectionId,
+      reservationId: 'reservation-1',
+      publicKey: guest.publicKey,
+    });
+  }
+
   public notifyCreatorReconnected(connectionId: string): void {
     const guest = [...this.guests.values()][0];
     if (!guest) throw new Error('missing guest');
@@ -450,6 +463,10 @@ class FakePeerNetwork {
 
   public guestPeers(): FakePeer[] {
     return this.peers.filter((peer) => peer.options.localRole === 'guest');
+  }
+
+  public creatorPeers(): FakePeer[] {
+    return this.peers.filter((peer) => peer.options.localRole === 'creator');
   }
 
   public deliverToGuest(frame: DataFrame): void {
@@ -892,6 +909,21 @@ describe('creator-controlled room sessions', () => {
           ?.revision,
       ).toBe(2);
     });
+  });
+
+  it('lets the latest overlapping guest authentication own participant and peer', async () => {
+    const { creator, hub, peers, guest } = await connectedRoom();
+    const guestKeyId = guest.view().people.find((person) => person.role === 'guest')?.keyId;
+    if (!guestKeyId) throw new Error('missing guest participant');
+
+    hub.notifyGuestAuthenticated('older-connection');
+    hub.notifyGuestAuthenticated('latest-connection');
+
+    await vi.waitFor(() => {
+      expect(peers.creatorPeers().at(-1)?.options.remoteConnectionId).toBe('latest-connection');
+    });
+    expect(creator.view().people.some((person) => person.keyId === guestKeyId)).toBe(true);
+    expect(peers.guestPeers().length).toBeGreaterThan(0);
   });
 
   it('resets roster revisions when a terminal session is reused', async () => {

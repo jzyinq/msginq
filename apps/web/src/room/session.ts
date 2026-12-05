@@ -314,6 +314,7 @@ export function createRoomSession(
   const inviteLinks = new Map<string, string>();
   const welcomeByGuest = new Map<string, Welcome>();
   const welcomeSent = new Set<string>();
+  const guestAuthenticationGeneration = new Map<string, number>();
 
   const currentTime = (): number => numberValue(now(), 'session clock');
 
@@ -1076,44 +1077,58 @@ export function createRoomSession(
     if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
     const guestKeyId = text(message.guestKeyId, 'guest key ID');
     const connectionId = text(message.connectionId, 'connection ID');
+    const epoch = roomEpoch;
+    const socket = signaling;
+    const admittedBy = admission;
+    const admittedIdentity = identity;
+    const generation = (guestAuthenticationGeneration.get(guestKeyId) ?? 0) + 1;
+    guestAuthenticationGeneration.set(guestKeyId, generation);
+    const isCurrent = (): boolean =>
+      epoch === roomEpoch && !roomTerminal && socket === signaling &&
+      admittedBy === admission && admittedIdentity === identity &&
+      guestAuthenticationGeneration.get(guestKeyId) === generation;
     const existing = participants.get(guestKeyId);
-    const existingReservation = reservations.get(guestKeyId);
     const publicKey = isRecord(message.publicKey)
       ? (message.publicKey as JsonWebKey)
       : existing?.publicKey ?? pendingGuests.get(connectionId)?.publicKey;
     if (!publicKey) return;
     try {
-      if (await keyId(publicKey) !== guestKeyId) return;
+      const actualKeyId = await keyId(publicKey);
+      if (!isCurrent() || actualKeyId !== guestKeyId) return;
     } catch {
       return;
     }
+    const currentParticipant = participants.get(guestKeyId);
+    const existingReservation = reservations.get(guestKeyId);
     const pending =
       pendingGuests.get(connectionId) ??
-      (existing && existingReservation
+      (currentParticipant && existingReservation
         ? {
             inviteId: existingReservation.inviteId,
             guestKeyId,
             connectionId,
             publicKey,
-            label: existing.inviteLabel,
+            label: currentParticipant.inviteLabel,
             reservation: existingReservation,
           }
         : undefined);
     const reservation = pending?.reservation ?? reservations.get(guestKeyId);
     if (!pending || !reservation || reservation.guestKeyId !== guestKeyId) return;
     try {
-      const welcome = await admission.commit(
+      const welcome = await admittedBy.commit(
         reservation.inviteId,
         guestKeyId,
         connectionId,
       );
-      welcomeByGuest.set(guestKeyId, welcome);
-      const member = await verifyFrame(welcome.credential, identity.publicKey);
+      if (!isCurrent()) return;
+      const member = await verifyFrame(welcome.credential, admittedIdentity.publicKey);
+      if (!isCurrent()) return;
       if (member.type !== 'member') return;
+      const latestParticipant = participants.get(guestKeyId);
       const rosterChanged =
-        !existing || existing.connectionId !== connectionId;
-      if (existing) {
-        replacePeer(existing);
+        !latestParticipant || latestParticipant.connectionId !== connectionId;
+      if (latestParticipant) {
+        replacePeer(latestParticipant);
         welcomeSent.delete(guestKeyId);
       }
       const participant: Participant = {
@@ -1128,16 +1143,18 @@ export function createRoomSession(
         reservationId: reservation.reservationId,
         presence: 'pending',
       };
+      welcomeByGuest.set(guestKeyId, welcome);
       participants.set(guestKeyId, participant);
       if (rosterChanged) rosterRevision += 1;
       updateMeshRoster();
       createMeshForRole();
       updateMeshRoster();
       addPeer(participant);
-      await signaling?.send({
+      await socket?.send({
         type: 'authorize',
         token: welcome.credential,
       });
+      if (!isCurrent()) return;
       await broadcastRoster();
     } catch {
       return;
