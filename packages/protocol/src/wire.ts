@@ -72,20 +72,32 @@ export interface RoomEndFrame {
   readonly creatorKeyId: string;
 }
 
+export interface SocketAuthFrame {
+  readonly v: 1;
+  readonly type: 'socket-auth';
+  readonly roomId: string;
+  readonly connectionId: string;
+  readonly challengeId: string;
+  readonly keyId: string;
+  readonly role: 'creator' | 'guest';
+}
+
 export type SignedFrame =
   | JoinChallengeFrame
   | SeatReservationFrame
   | MemberFrame
   | OfferFrame
   | AnswerFrame
-  | RoomEndFrame;
+  | RoomEndFrame
+  | SocketAuthFrame;
 
 export type SignalFrame =
   | JoinChallengeFrame
   | SeatReservationFrame
   | OfferFrame
   | AnswerFrame
-  | RoomEndFrame;
+  | RoomEndFrame
+  | SocketAuthFrame;
 
 export type DataFrame = MemberFrame | RoomEndFrame;
 
@@ -293,6 +305,26 @@ function parseSignedFrame(input: unknown): SignedFrame {
         type: 'room-end',
         roomId,
         creatorKeyId: requireKeyId(input.creatorKeyId, 'creator key ID'),
+      };
+    }
+    case 'socket-auth': {
+      const { roomId } = commonFrame(input, 'socket-auth', [
+        'connectionId',
+        'challengeId',
+        'keyId',
+        'role',
+      ]);
+      if (input.role !== 'creator' && input.role !== 'guest') {
+        invalid('invalid socket role');
+      }
+      return {
+        v: 1,
+        type: 'socket-auth',
+        roomId,
+        connectionId: requireIdentifier(input.connectionId, 'connection ID'),
+        challengeId: requireIdentifier(input.challengeId, 'challenge ID'),
+        keyId: requireKeyId(input.keyId, 'socket key ID'),
+        role: input.role,
       };
     }
     default:

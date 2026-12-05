@@ -24,5 +24,6 @@ export type {
   RoomEndFrame,
   SeatReservationFrame,
   SignalFrame,
+  SocketAuthFrame,
   SignedFrame,
 } from './wire';

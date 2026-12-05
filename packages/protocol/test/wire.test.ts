@@ -200,4 +200,23 @@ describe('wire protocol', () => {
     expect(() => parseSignal({ ...roomEnd, secret: 'invite-secret' })).toThrow();
     expect(() => parseData({ ...roomEnd, secret: 'invite-secret' })).toThrow();
   });
+
+  it('binds authenticated socket proofs to the room, socket, challenge, key and role', async () => {
+    const identity = await createIdentity();
+    const frame = {
+      v: 1 as const,
+      type: 'socket-auth' as const,
+      roomId: 'room-1',
+      connectionId: 'socket-1',
+      challengeId: 'challenge-1',
+      keyId: identity.keyId,
+      role: 'creator' as const,
+    };
+
+    expect(parseSignal(frame)).toEqual(frame);
+    expect(() => parseSignal({ ...frame, role: 'guest' })).not.toThrow();
+    expect(() => parseSignal({ ...frame, extra: true })).toThrow();
+    expect(() => parseSignal({ ...frame, keyId: 'not-a-key-id' })).toThrow();
+    expect(() => parseSignal({ ...frame, connectionId: '' })).toThrow();
+  });
 });
