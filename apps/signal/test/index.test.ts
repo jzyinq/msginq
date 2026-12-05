@@ -1,4 +1,5 @@
 import { request } from 'node:http';
+import { WebSocket } from 'ws';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -58,5 +59,41 @@ describe('signaling HTTP entry point', () => {
       origin: 'https://evil.example.test',
     });
     expect(signalResponse.statusCode).toBe(403);
+  });
+
+  it('guards malformed request targets and performs real origin-checked upgrades', async () => {
+    const signal = createSignalServer({
+      origin: 'http://chat.example.test',
+    });
+    servers.push(signal);
+    const address = await signal.listen(0, '127.0.0.1');
+
+    const malformed = await get(address.port, '/%');
+    expect(malformed.statusCode).toBe(400);
+
+    const allowed = await get(address.port, '/signal', {
+      origin: 'http://chat.example.test',
+    });
+    expect(allowed.statusCode).toBe(426);
+
+    const accepted = new WebSocket(
+      `ws://127.0.0.1:${address.port}/signal`,
+      { origin: 'http://chat.example.test' },
+    );
+    await new Promise<void>((resolve, reject) => {
+      accepted.once('open', () => resolve());
+      accepted.once('error', reject);
+    });
+    accepted.close();
+    await new Promise<void>((resolve) => accepted.once('close', () => resolve()));
+
+    const rejected = new WebSocket(
+      `ws://127.0.0.1:${address.port}/signal`,
+      { origin: 'http://evil.example.test' },
+    );
+    await new Promise<void>((resolve) => {
+      rejected.once('error', () => resolve());
+      rejected.once('close', () => resolve());
+    });
   });
 });

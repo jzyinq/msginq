@@ -477,13 +477,16 @@ describe('in-memory signaling rooms', () => {
     });
 
     await service.handle(creatorSocket, {
-      v: 1,
-      type: 'offer',
-      roomId,
-      attemptId: 'attempt-1',
-      fromKeyId: creator.keyId,
-      toKeyId: guest.keyId,
-      sdp: 'v=0\r\n',
+      type: 'signal',
+      token: await signFrame(creator, {
+        v: 1,
+        type: 'offer',
+        roomId,
+        attemptId: 'attempt-1',
+        fromKeyId: creator.keyId,
+        toKeyId: guest.keyId,
+        sdp: 'v=0\r\n',
+      }),
     });
     expect(messagesOf(guestSocket, 'signal')).toHaveLength(1);
 
