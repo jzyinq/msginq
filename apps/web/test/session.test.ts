@@ -406,7 +406,9 @@ class FakePeer implements PeerSession {
 
   public send(frame: Parameters<NonNullable<PeerOptions['onFrame']>>[0]): boolean {
     if (!this.ready) return false;
+    if (frame.type === 'chat-message' && this.network.blockChat) return false;
     this.network.sentFrames.push(frame);
+    if (frame.type === 'receipt' && this.network.suppressReceipts) return true;
     if (
       this.network.suppressLivenessResponses &&
       frame.type === 'liveness-challenge'
@@ -437,6 +439,8 @@ class FakePeer implements PeerSession {
 }
 
 class FakePeerNetwork {
+  public suppressReceipts = false;
+  public blockChat = false;
   public suppressLivenessResponses = false;
   public suppressPairing = false;
   public overrideWelcome?: DataFrame;
@@ -549,6 +553,63 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('retries an unacknowledged message without duplicate transcript entries', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.suppressReceipts = true;
+      await guest.send('Retry me');
+      expect(creator.view().transcript.filter((entry) => entry.text === 'Retry me')).toHaveLength(1);
+      peers.suppressReceipts = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(creator.view().transcript.filter((entry) => entry.text === 'Retry me')).toHaveLength(1);
+      expect(guest.view().transcript.at(-1)?.receipts?.delivered).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
+
+  it('expires only the unresolved message without treating it as delivered', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.suppressReceipts = true;
+      await guest.send('Expires');
+      peers.suppressReceipts = false;
+      await guest.send('Delivered');
+      peers.suppressReceipts = true;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(guest.view().transcript.find((entry) => entry.text === 'Expires')?.receipts?.recipients[0].status).toBe('not-delivered');
+      expect(guest.view().transcript.find((entry) => entry.text === 'Delivered')?.receipts?.delivered).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
+
+  it('respects backpressure and caps unresolved sends before transcript insertion', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.blockChat = true;
+      for (let i = 0; i < 100; i++) await guest.send(`Message ${i}`);
+      const count = guest.view().transcript.length;
+      await expect(guest.send('Overflow')).rejects.toThrow('send-queue-full');
+      expect(guest.view().transcript).toHaveLength(count);
+      expect(creator.view().transcript.some((entry) => entry.text === 'Message 0')).toBe(false);
+      peers.blockChat = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(creator.view().transcript.filter((entry) => entry.text === 'Message 0')).toHaveLength(1);
+      expect(guest.view().transcript.find((entry) => entry.text === 'Message 0')?.receipts?.delivered).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
   it('tracks delivered separately from viewed and acknowledges a viewed message', async () => {
     const { creator, guest } = await connectedRoom();
     await guest.send('Receipt check');

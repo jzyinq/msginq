@@ -319,7 +319,12 @@ export function createRoomSession(
   const listeners = new Set<(state: RoomView) => void>();
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
-  const receipts = createReceipts();
+  let receipts = createReceipts();
+  const outgoing = new Map<string, {
+    text: string;
+    timer: ReturnType<typeof setTimeout>;
+    retry: ReturnType<typeof setInterval>;
+  }>();
   const pendingSends = new Map<string, {
     resolve: () => void;
     reject: (error: Error) => void;
@@ -503,6 +508,12 @@ export function createRoomSession(
   };
 
   const clearRoomState = (): void => {
+    for (const entry of outgoing.values()) {
+      clearTimeout(entry.timer);
+      clearInterval(entry.retry);
+    }
+    outgoing.clear();
+    receipts = createReceipts();
     for (const pending of pendingSends.values()) {
       clearTimeout(pending.timer);
       pending.reject(new Error('room-ended'));
@@ -872,17 +883,7 @@ export function createRoomSession(
       } else if (frame.recipients.length === 0) {
         pending.reject(new Error('no-audience'));
       } else {
-        appendChat(frame.messageId, localMember!.memberId, pending.text);
-        receipts.recordSend(frame.messageId, frame.recipients);
-        for (const memberId of frame.recipients) {
-          const recipient = [...participants.values()].find((item) => item.memberId === memberId);
-          const target = recipient && peers.get(peerKey(identity!.keyId, recipient.keyId));
-          if (target?.ready && target.authenticated && ownsPeer(target)) {
-            if (target.send({ v: 1, type: 'chat-message', roomId: roomId!, messageId: frame.messageId, toMemberId: memberId, text: pending.text })) {
-              receipts.recordHandoff(frame.messageId, memberId);
-            }
-          }
-        }
+        startDelivery(frame.messageId, localMember!.memberId, pending.text, frame.recipients);
         pending.resolve();
       }
       return;
@@ -901,6 +902,7 @@ export function createRoomSession(
           participants.get(participant.keyId) !== participant ||
           !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
       receipts.recordReceipt(frame.messageId, participant.memberId, frame.status);
+      finishDeliveryIfResolved(frame.messageId);
       publish(view.state);
       return;
     }
@@ -1014,6 +1016,47 @@ export function createRoomSession(
     sendReceivedReceipt(messageId, authorId, 'viewed');
   };
 
+  const finishDeliveryIfResolved = (messageId: string): void => {
+    const entry = outgoing.get(messageId);
+    const snapshot = receipts.snapshot(messageId);
+    if (!entry || !snapshot || snapshot.recipients.some(({ status }) => status === 'pending' || status === 'sent')) return;
+    clearTimeout(entry.timer);
+    clearInterval(entry.retry);
+    outgoing.delete(messageId);
+  };
+
+  const retryDelivery = (messageId: string): void => {
+    const entry = outgoing.get(messageId);
+    if (!entry || !identity || !roomId || roomTerminal) return;
+    for (const { peerId: memberId, status } of receipts.snapshot(messageId)?.recipients ?? []) {
+      if (status !== 'pending' && status !== 'sent') continue;
+      const recipient = [...participants.values()].find((item) => item.memberId === memberId);
+      const target = recipient && peers.get(peerKey(identity.keyId, recipient.keyId));
+      if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
+          target.send({ v: 1, type: 'chat-message', roomId, messageId, toMemberId: memberId, text: entry.text })) {
+        receipts.recordHandoff(messageId, memberId);
+      }
+    }
+    publish(view.state);
+  };
+
+  const startDelivery = (messageId: string, authorId: string, text: string, recipients: readonly string[]): void => {
+    const epoch = roomEpoch;
+    receipts.recordSend(messageId, recipients);
+    const timer = setTimeout(() => {
+      if (epoch !== roomEpoch || !outgoing.has(messageId)) return;
+      receipts.expire(messageId);
+      finishDeliveryIfResolved(messageId);
+      publish(view.state);
+    }, 30_000);
+    const retry = setInterval(() => {
+      if (epoch === roomEpoch) retryDelivery(messageId);
+    }, 1_000);
+    outgoing.set(messageId, { text, timer, retry });
+    appendChat(messageId, authorId, text);
+    retryDelivery(messageId);
+  };
+
   const send = async (messageText: string): Promise<void> => {
     if (typeof messageText !== 'string' || !messageText.trim() ||
         new TextEncoder().encode(messageText).byteLength > 8192) {
@@ -1026,6 +1069,7 @@ export function createRoomSession(
       ? identity.keyId
       : localMember?.memberId;
     if (!ownMemberId) throw new Error('inactive-room');
+    if (pendingSends.size + outgoing.size >= 100) throw new Error('send-queue-full');
     const messageId = randomIdentifier();
     if (role === 'creator') {
       const recipients = [...participants.values()]
@@ -1035,24 +1079,12 @@ export function createRoomSession(
         .map((member) => member.memberId);
       const assigned = audienceAssignments.assign(identity.keyId, messageId, recipients);
       if (assigned.length === 0) throw new Error('no-audience');
-      appendChat(messageId, ownMemberId, messageText);
-      receipts.recordSend(messageId, assigned);
-      for (const memberId of assigned) {
-        const recipient = [...participants.values()].find((item) => item.memberId === memberId);
-        const target = recipient && peers.get(peerKey(identity.keyId, recipient.keyId));
-        if (target?.ready && target.authenticated && ownsPeer(target)) {
-          if (target.send({ v: 1, type: 'chat-message', roomId, messageId, toMemberId: memberId, text: messageText })) {
-            receipts.recordHandoff(messageId, memberId);
-          }
-        }
-      }
-      publish(view.state);
+      startDelivery(messageId, ownMemberId, messageText, assigned);
       return;
     }
     const creator = creatorKeyId ? peers.get(peerKey(identity.keyId, creatorKeyId)) : undefined;
-    if (!creator?.ready || !creator.authenticated || !ownsPeer(creator) ||
-        pendingSends.size >= 100) {
-      throw new Error(pendingSends.size >= 100 ? 'send-queue-full' : 'inactive-room');
+    if (!creator?.ready || !creator.authenticated || !ownsPeer(creator)) {
+      throw new Error('inactive-room');
     }
     const sendRoomId = roomId;
     return new Promise<void>((resolve, reject) => {

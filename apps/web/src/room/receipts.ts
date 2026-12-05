@@ -15,6 +15,7 @@ export interface ReceiptTracker {
   recordHandoff(messageId: string, peerId: string): void;
   recordReceipt(messageId: string, peerId: string, status: 'delivered' | 'viewed'): void;
   recipientLeft(peerId: string): void;
+  expire(messageId: string): void;
   snapshot(messageId: string): MessageReceipts | null;
 }
 
@@ -38,6 +39,13 @@ export function createReceipts(_options: ReceiptOptions = {}): ReceiptTracker {
     recipientLeft(peerId) {
       for (const recipients of messages.values()) {
         const status = recipients.get(peerId);
+        if (status === 'pending' || status === 'sent') recipients.set(peerId, 'not-delivered');
+      }
+    },
+    expire(messageId) {
+      const recipients = messages.get(messageId);
+      if (!recipients) return;
+      for (const [peerId, status] of recipients) {
         if (status === 'pending' || status === 'sent') recipients.set(peerId, 'not-delivered');
       }
     },
