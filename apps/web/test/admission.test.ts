@@ -14,6 +14,35 @@ import {
 } from '../src/room/admission';
 
 describe('single-use invite admission', () => {
+  it('keeps the reservation retryable when preparation rejects', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const admission = createAdmission(await creatorOptions(creator));
+    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
+    const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
+    await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket',
+      async () => { throw new Error('promotion rejected'); })).rejects.toThrow('promotion rejected');
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket'))
+      .resolves.toHaveProperty('credential');
+  });
+
+  it('does not commit when preparation loses its owner', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const admission = createAdmission(await creatorOptions(creator));
+    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
+    const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
+    await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket',
+      async () => () => false)).rejects.toThrow();
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket'))
+      .resolves.toHaveProperty('credential');
+  });
   async function creatorOptions(
     creator: Awaited<ReturnType<typeof createIdentity>>,
     overrides: Partial<AdmissionOptions> = {},

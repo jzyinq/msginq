@@ -75,6 +75,7 @@ export interface Admission {
     inviteId: string,
     guestKeyId: string,
     connectionId?: string,
+    prepare?: (welcome: Welcome) => Promise<() => boolean>,
   ): Promise<Welcome>;
   /**
    * Guest-side only: verify the ES256 challenge against the creator key before
@@ -397,6 +398,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
     inviteId: string,
     guestKeyId: string,
     connectionId?: string,
+    prepare?: (welcome: Welcome) => Promise<() => boolean>,
   ): Promise<Welcome> =>
     serialize(serial, async () => {
       ensureCreator(options.role);
@@ -429,6 +431,12 @@ export function createAdmission(options: AdmissionOptions): Admission {
           throw new Error('authenticated relay and approved seat are required');
         }
         if (!options.isSeatApproved || !options.isAuthenticatedRelay) {
+          throw new Error('authenticated relay and approved seat are required');
+        }
+        const prepared = await prepare?.(state.welcome);
+        if (!(await options.isSeatApproved(currentContext)) ||
+            !(await options.isAuthenticatedRelay(currentContext)) ||
+            (prepared && !prepared())) {
           throw new Error('authenticated relay and approved seat are required');
         }
         pending.reservation = currentContext;
@@ -473,14 +481,16 @@ export function createAdmission(options: AdmissionOptions): Admission {
         reservationId: context.reservationId,
       };
       const credential = await signFrame(options.identity, member);
-      if (!(await options.isSeatApproved(context)) ||
-          !(await options.isAuthenticatedRelay(context))) {
-        throw new Error('authenticated relay and approved seat are required');
-      }
       const welcome: Welcome = {
         credential,
         openingMessage: options.openingMessage ?? '',
       };
+      const prepared = await prepare?.(welcome);
+      if (!(await options.isSeatApproved(context)) ||
+          !(await options.isAuthenticatedRelay(context)) ||
+          (prepared && !prepared())) {
+        throw new Error('authenticated relay and approved seat are required');
+      }
       state.committedGuestKeyId = guestKeyId;
       state.welcome = welcome;
       return welcome;

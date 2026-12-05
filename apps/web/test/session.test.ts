@@ -402,6 +402,8 @@ class FakePeer implements PeerSession {
 
   public async acceptSignal(): Promise<void> {}
 
+  public async promoteGuest(_credential: string): Promise<void> {}
+
   public send(frame: Parameters<NonNullable<PeerOptions['onFrame']>>[0]): boolean {
     if (!this.ready) return false;
     this.network.sentFrames.push(frame);
@@ -568,10 +570,79 @@ describe('creator-controlled room sessions', () => {
       expect(peers.provisionalPeers()).toHaveLength(1);
     });
     expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
+    const promotion = vi.spyOn(peers.provisionalPeers()[0]!, 'promoteGuest');
     peers.provisionalPeers()[0]!.activate();
     await vi.waitFor(() => {
       expect(hub.commands.some((command) => command.type === 'authorize')).toBe(true);
     });
+    expect(promotion).toHaveBeenCalledOnce();
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('does not authorize or publish a guest when provisional promotion rejects', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    peers.suppressPairing = true;
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, () => 1000));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(1));
+    const peer = peers.provisionalPeers()[0]!;
+    const promotion = vi.spyOn(peer, 'promoteGuest').mockRejectedValue(new Error('promotion rejected'));
+    peer.activate();
+    await vi.waitFor(() => expect(promotion).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(peer.ready).toBe(false));
+    expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
+    expect(creator.view().people.filter((person) => person.role === 'guest')).toHaveLength(0);
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('does not promote or authorize a peer replaced during credential signing', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    peers.suppressPairing = true;
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, () => 1000));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(1));
+    const peer = peers.provisionalPeers()[0]!;
+    const promotion = vi.spyOn(peer, 'promoteGuest');
+    const originalSign = crypto.subtle.sign.bind(crypto.subtle);
+    let release!: () => void;
+    let started!: () => void;
+    const signing = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...args) => {
+      started();
+      await gate;
+      return originalSign(...args);
+    });
+    peer.activate();
+    await signing;
+    peer.close();
+    hub.notifyGuestAuthenticated('guest-socket');
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(2));
+    peers.provisionalPeers()[1]!.activate();
+    release();
+    spy.mockRestore();
+    await vi.waitFor(() => expect(promotion).not.toHaveBeenCalled());
+    await vi.waitFor(() => expect(hub.commands.some((command) => command.type === 'authorize')).toBe(true));
     await creator.leave();
     await guest.leave();
   });

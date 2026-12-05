@@ -1310,6 +1310,13 @@ export function createRoomSession(
           !readyPeer.relayVerified || !readyPeer.authenticated) return;
     }
     if (currentParticipant?.credential) {
+      if (!readyPeer) {
+        const peer = peers.get(peerKey(admittedIdentity.keyId, guestKeyId));
+        if (peer && currentParticipant.connectionId === connectionId) {
+          readyPeer = peer;
+          pendingGuestAuthentications.set(guestKeyId, { peer, message, generation });
+        }
+      }
       const retry = pendingGuestAuthentications.get(guestKeyId);
       if (!retry || retry.peer !== readyPeer || !readyPeer?.ready ||
           !readyPeer.relayVerified || !readyPeer.authenticated ||
@@ -1325,21 +1332,39 @@ export function createRoomSession(
       await broadcastRoster();
       return;
     }
+    const activeProvisional = provisional;
+    const ownsProvisional = (): boolean =>
+      isCurrent() && !!activeProvisional && !!readyPeer &&
+      provisionalPeers.get(guestKeyId) === activeProvisional &&
+      activeProvisional.peer === readyPeer &&
+      activeProvisional.generation === generation &&
+      activeProvisional.participant.connectionId === connectionId &&
+      activeProvisional.reservation === reservation &&
+      readyPeer.ready && readyPeer.relayVerified && readyPeer.authenticated;
+    let preparedMember: Awaited<ReturnType<typeof verifyFrame>> | undefined;
+    let committed = false;
     try {
       const welcome = await admittedBy.commit(
         reservation.inviteId,
         guestKeyId,
         connectionId,
+        async (candidate) => {
+          if (!ownsProvisional()) throw new Error('provisional peer is stale');
+          const member = await verifyFrame(candidate.credential, admittedIdentity.publicKey);
+          if (!ownsProvisional() || member.type !== 'member') {
+            throw new Error('provisional peer is stale');
+          }
+          if (!readyPeer?.promoteGuest) throw new Error('peer cannot be promoted');
+          await readyPeer.promoteGuest(candidate.credential);
+          if (!ownsProvisional()) throw new Error('provisional peer is stale');
+          preparedMember = member;
+          return ownsProvisional;
+        },
       );
-      if (!isCurrent()) return;
-      const member = await verifyFrame(welcome.credential, admittedIdentity.publicKey);
-      if (!isCurrent()) return;
-      if (member.type !== 'member') return;
+      committed = true;
+      const member = preparedMember;
+      if (!ownsProvisional() || !member || member.type !== 'member') return;
       const latestParticipant = participants.get(guestKeyId);
-      const activeProvisional = provisionalPeers.get(guestKeyId);
-      if (!currentParticipant?.credential &&
-          (!activeProvisional || activeProvisional.peer !== readyPeer ||
-           activeProvisional.generation !== generation || !readyPeer?.ready)) return;
       const rosterChanged =
         !latestParticipant || connectionChanged ||
         latestParticipant.connectionId !== connectionId;
@@ -1363,9 +1388,6 @@ export function createRoomSession(
       participants.set(guestKeyId, participant);
       pendingGuestAuthentications.delete(guestKeyId);
       if (!currentParticipant?.credential && activeProvisional) {
-        await activeProvisional.peer.promoteGuest?.(welcome.credential);
-        if (!isCurrent() || provisionalPeers.get(guestKeyId) !== activeProvisional ||
-            !activeProvisional.peer.ready) return;
         peers.set(peerKey(admittedIdentity.keyId, guestKeyId), activeProvisional.peer);
         provisionalPeers.set(guestKeyId, {
           ...activeProvisional,
@@ -1391,6 +1413,10 @@ export function createRoomSession(
       if (!isCurrent()) return;
       await broadcastRoster();
     } catch {
+      if (!committed && activeProvisional && provisionalPeers.get(guestKeyId) === activeProvisional) {
+        provisionalPeers.delete(guestKeyId);
+        activeProvisional.peer.close();
+      }
       return;
     }
   };
