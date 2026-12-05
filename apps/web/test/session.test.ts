@@ -608,6 +608,45 @@ describe('creator-controlled room sessions', () => {
     await guest.leave();
   });
 
+  it('does not let a throwing close escape failed provisional promotion', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    peers.suppressPairing = true;
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, () => 1000));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(1));
+    const peer = peers.provisionalPeers()[0]!;
+    vi.spyOn(peer, 'promoteGuest').mockRejectedValue(new Error('promotion rejected'));
+    vi.spyOn(peer, 'close').mockImplementation(() => { throw new Error('close failed'); });
+    peer.activate();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('clears pending liveness nonce timers when the room terminates', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, now } = await connectedRoom();
+      const clearTimer = vi.spyOn(globalThis, 'clearTimeout');
+      now.value += 1_000;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await creator.leave();
+      expect(clearTimer).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('expires an unadmitted provisional peer and permits retry', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();

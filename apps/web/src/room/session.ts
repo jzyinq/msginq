@@ -343,12 +343,39 @@ export function createRoomSession(
     pendingGuestAuthentications.delete(keyIdValue);
     if (pendingGuestAuthentications.size >= 5) {
       const oldest = pendingGuestAuthentications.keys().next().value;
-      if (oldest !== undefined) pendingGuestAuthentications.delete(oldest);
+      if (oldest !== undefined) {
+        const evicted = pendingGuestAuthentications.get(oldest);
+        pendingGuestAuthentications.delete(oldest);
+        if (evicted) {
+          const currentAdoptedPeer =
+            peers.get(peerKey(identity?.keyId ?? '', oldest)) === evicted.peer;
+          if (!currentAdoptedPeer) {
+            if (liveness.get(oldest)?.peer === evicted.peer) disposeLiveness(oldest, evicted.peer);
+            const provisional = provisionalPeers.get(oldest);
+            if (provisional?.peer === evicted.peer) {
+              provisionalPeers.delete(oldest);
+              clearTimeout(provisional.timeout);
+              if (guestAuthenticationGeneration.get(oldest) === evicted.generation) {
+                guestAuthenticationGeneration.set(oldest, evicted.generation + 1);
+              }
+            }
+            try { evicted.peer.close(); } catch { /* eviction cleanup is best effort */ }
+          }
+        }
+      }
     }
     pendingGuestAuthentications.set(keyIdValue, pending);
   };
 
   const currentTime = (): number => numberValue(now(), 'session clock');
+  const disposeLiveness = (keyIdValue: string, expectedPeer?: PeerSession): void => {
+    const state = liveness.get(keyIdValue);
+    if (!state || (expectedPeer && state.peer !== expectedPeer)) return;
+    liveness.delete(keyIdValue);
+    for (const timer of state.pendingTimers.values()) clearTimeout(timer);
+    state.pendingTimers.clear();
+    state.pending.clear();
+  };
 
   const composerAvailable = (state: RoomState): boolean => {
     if (state !== 'connected') return false;
@@ -458,10 +485,10 @@ export function createRoomSession(
         // Continue terminal cleanup independently of peer teardown.
       }
     }
+    for (const keyIdValue of liveness.keys()) disposeLiveness(keyIdValue);
     provisionalPeers.clear();
     pendingGuestAuthentications.clear();
     peers.clear();
-    liveness.clear();
     participants.clear();
     pendingGuests.clear();
     reservations.clear();
@@ -783,7 +810,7 @@ export function createRoomSession(
       if (departingProvisional) clearTimeout(departingProvisional.timeout);
       peers.get(departingPeerKey)?.close();
       peers.delete(departingPeerKey);
-      liveness.delete(departing.keyId);
+      disposeLiveness(departing.keyId);
       rosterRevision += 1;
       updateMeshRoster();
       publish(view.state === 'connected' ? 'connected' : 'waiting');
@@ -910,7 +937,7 @@ export function createRoomSession(
     }
     peers.get(key)?.close();
     peers.delete(key);
-    liveness.delete(participant.keyId);
+    disposeLiveness(participant.keyId);
     mesh?.updateRoster(
       rosterForMesh().filter((member) => member.memberId !== participant.memberId),
     );
@@ -1482,7 +1509,7 @@ export function createRoomSession(
       if (!committed && activeProvisional && provisionalPeers.get(guestKeyId) === activeProvisional) {
         provisionalPeers.delete(guestKeyId);
         clearTimeout(activeProvisional.timeout);
-        activeProvisional.peer.close();
+        try { activeProvisional.peer.close(); } catch { /* failed peer cleanup is best effort */ }
       }
       return;
     }
@@ -1792,7 +1819,7 @@ export function createRoomSession(
       if (departingProvisional) clearTimeout(departingProvisional.timeout);
       peers.get(departingPeerKey)?.close();
       peers.delete(departingPeerKey);
-      liveness.delete(guestKeyId);
+      disposeLiveness(guestKeyId);
       rosterRevision += 1;
       updateMeshRoster();
       setState(
