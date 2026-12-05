@@ -12,3 +12,14 @@ it('unsafe_content_never_creates_html_or_remote_images', () => {
     { type: 'text', text: '![image](https://example.com/a.png)' },
   ]);
 });
+
+it('formats basic inline emphasis as data while retaining unsafe links as text', () => {
+  expect(formatMessage('**bold** *em* `code` [bad](javascript:alert)')).toEqual([
+    { type: 'strong', text: 'bold' },
+    { type: 'text', text: ' ' },
+    { type: 'em', text: 'em' },
+    { type: 'text', text: ' ' },
+    { type: 'code', text: 'code' },
+    { type: 'text', text: ' [bad](javascript:alert)' },
+  ]);
+});

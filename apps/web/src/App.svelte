@@ -3,9 +3,13 @@
   import { decodeInvite, type Invite } from '@msginq/protocol';
   import { createRoomSession, type RoomSession, type RoomView } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
+  import Conversation from './ui/Conversation.svelte';
+  import People from './ui/People.svelte';
 
   let { fragment }: { fragment: string } = $props();
   let draft = $state('');
+  let messageDraft = $state('');
+  let entering = false;
   let view = $state<RoomView | null>(null);
   let session = $state<RoomSession | null>(null);
   let invalidInvite = $state(false);
@@ -24,6 +28,8 @@
     }
   }
   async function enter(invite: Invite | null) {
+    if (entering) return;
+    entering = true;
     const url = new URL('/signal', window.location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     session = createRoomSession({ signaling: createWebSocketSignaling({ url: url.href }), openingMessage: invite ? '' : draft });
@@ -84,10 +90,18 @@
     {:else if view.state === 'error' || view.state === 'full'}
       <section class="panel" role="alert"><h1>{view.state === 'full' ? 'Conversation is full' : 'Unable to connect'}</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
     {:else}
-      <section class="panel" aria-live="polite"><p class="eyebrow">{view.role ?? 'conversation'}</p><h1>Conversation</h1><p>Status: {view.state}</p>
-        <p>The conversation interface is not available yet.</p>
-        {#if session}<button onclick={() => { void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+      <section class="room"><div class="room-heading"><h1>Conversation</h1><p role="status">{view.state === 'waiting' ? 'Waiting for someone to join' : view.state === 'reconnecting' ? 'Reconnecting…' : view.state}</p>
+        {#if session}<button onclick={() => { if (window.confirm(messageDraft.trim() ? 'Discard your draft and leave this conversation?' : 'Leave this conversation?')) void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+        </div>
+        {#if session}<div class="room-grid"><Conversation {view} {session} bind:draft={messageDraft} /><People {view} /></div>{/if}
       </section>
     {/if}
   </main>
 </div>
+
+<style>
+  .room-heading { padding:24px; }
+  .room-heading h1 { font-size:1.55rem; }
+  .room-grid { display:grid; grid-template-columns:minmax(0,1fr) 248px; border-top:2px solid var(--line); }
+  @media(max-width:700px) { .room-grid { grid-template-columns:1fr; } }
+</style>
