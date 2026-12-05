@@ -347,20 +347,29 @@ export function createRoomSession(
         const evicted = pendingGuestAuthentications.get(oldest);
         pendingGuestAuthentications.delete(oldest);
         if (evicted) {
-          const currentAdoptedPeer =
-            peers.get(peerKey(identity?.keyId ?? '', oldest)) === evicted.peer;
-          if (!currentAdoptedPeer) {
-            if (liveness.get(oldest)?.peer === evicted.peer) disposeLiveness(oldest, evicted.peer);
-            const provisional = provisionalPeers.get(oldest);
-            if (provisional?.peer === evicted.peer) {
-              provisionalPeers.delete(oldest);
-              clearTimeout(provisional.timeout);
-              if (guestAuthenticationGeneration.get(oldest) === evicted.generation) {
-                guestAuthenticationGeneration.set(oldest, evicted.generation + 1);
-              }
-            }
-            try { evicted.peer.close(); } catch { /* eviction cleanup is best effort */ }
+          if (guestAuthenticationGeneration.get(oldest) === evicted.generation) {
+            guestAuthenticationGeneration.set(oldest, evicted.generation + 1);
           }
+          const currentPeerKey = peerKey(identity?.keyId ?? '', oldest);
+          if (peers.get(currentPeerKey) === evicted.peer) {
+            peers.delete(currentPeerKey);
+            const participant = participants.get(oldest);
+            if (participant && mesh) {
+              try {
+                mesh.updateRoster(rosterForMesh().filter(
+                  (member) => member.memberId !== participant.memberId,
+                ));
+                mesh.updateRoster(rosterForMesh());
+              } catch { /* eviction cleanup is best effort */ }
+            }
+          }
+          if (liveness.get(oldest)?.peer === evicted.peer) disposeLiveness(oldest, evicted.peer);
+          const provisional = provisionalPeers.get(oldest);
+          if (provisional?.peer === evicted.peer) {
+            provisionalPeers.delete(oldest);
+            clearTimeout(provisional.timeout);
+          }
+          try { evicted.peer.close(); } catch { /* eviction cleanup is best effort */ }
         }
       }
     }
