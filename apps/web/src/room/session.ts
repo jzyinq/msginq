@@ -914,6 +914,7 @@ export function createRoomSession(
       if (role !== 'creator') return;
       const departing = participants.get(frame.guestKeyId);
       if (!departing || departing.memberId !== frame.memberId) return;
+      receipts.recipientLeft(departing.memberId);
       if (departing.presence === 'offline' && departing.connectionId === undefined) {
         return;
       }
@@ -1324,6 +1325,7 @@ export function createRoomSession(
         keyIdValue !== identity.keyId &&
         !seen.has(keyIdValue)
       ) {
+        receipts.recipientLeft(participant.memberId);
         participant.presence = 'offline';
         replacePeer(participant);
         participant.presence = 'offline';
@@ -2051,6 +2053,7 @@ export function createRoomSession(
       const guestKeyId = text(message.guestKeyId, 'guest key ID');
       const participant = participants.get(guestKeyId);
       if (!participant) return;
+      receipts.recipientLeft(participant.memberId);
       if (participant.presence === 'offline' && participant.connectionId === undefined) {
         return;
       }
@@ -2080,9 +2083,7 @@ export function createRoomSession(
       if (view.state === 'joining') {
         setState('no-conversation', 'No conversation');
         resolveEnter();
-        return;
       }
-      terminal();
       return;
     }
     if (isMessageType(message, 'heartbeat')) {
@@ -2090,8 +2091,7 @@ export function createRoomSession(
       return;
     }
     if (
-      isMessageType(message, 'room-not-found') ||
-      isMessageType(message, 'room-ended')
+      isMessageType(message, 'room-not-found')
     ) {
       setState('no-conversation', 'No conversation');
       resolveEnter();

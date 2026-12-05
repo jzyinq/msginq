@@ -553,6 +553,31 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('does not end an admitted room on an unsigned signaling notice', async () => {
+    const { creator, guest, hub } = await connectedRoom();
+    hub.emit('guest-socket', { type: 'room-ended' });
+    expect(guest.view().state).toBe('connected');
+    expect(creator.view().state).toBe('connected');
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('marks a definitively departed recipient not-delivered', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.suppressReceipts = true;
+      await creator.send('Recipient leaves');
+      await guest.leave();
+      expect(creator.view().transcript.find((entry) => entry.text === 'Recipient leaves')
+        ?.receipts?.recipients[0].status).toBe('not-delivered');
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
+
   it('retries an unacknowledged message without duplicate transcript entries', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
