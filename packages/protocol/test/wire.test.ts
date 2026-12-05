@@ -84,15 +84,31 @@ describe('wire protocol', () => {
       attemptId: 'attempt-1',
       fromKeyId: creator.keyId,
       toKeyId: guest.keyId,
-      sdp: 'x'.repeat(196_340),
+      sdp: `v=0\r\n${'\r\n'.repeat(49_083)}`,
     };
 
     const token = await signFrame(creator, frame);
-    expect(new TextEncoder().encode(token).byteLength).toBeLessThanOrEqual(256 * 1024);
+    expect(new TextEncoder().encode(token).byteLength).toBe(256 * 1024 - 1);
     expect(await verifyFrame(token, creator.publicKey)).toEqual(frame);
     await expect(
-      signFrame(creator, { ...frame, sdp: 'x'.repeat(196_341) }),
+      signFrame(creator, { ...frame, sdp: `${frame.sdp}\r\n` }),
     ).rejects.toThrow();
+  });
+
+  it('rejects SDP over the independent 128 KiB UTF-8 limit', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    expect(() =>
+      parseSignal({
+        v: 1,
+        type: 'offer',
+        roomId: 'room-1',
+        attemptId: 'attempt-1',
+        fromKeyId: creator.keyId,
+        toKeyId: guest.keyId,
+        sdp: 'x'.repeat(128 * 1024 + 1),
+      }),
+    ).toThrow();
   });
 
   it('frame_and_proof_bind_context', async () => {

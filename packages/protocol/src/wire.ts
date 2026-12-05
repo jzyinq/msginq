@@ -98,7 +98,7 @@ interface CompactJws {
 const es256Header = encodeBase64Url(encodeUtf8('{"alg":"ES256"}'));
 const hs256Header = encodeBase64Url(encodeUtf8('{"alg":"HS256"}'));
 const maxCompactTokenBytes = 256 * 1024;
-const maxSdpBytes = maxCompactTokenBytes;
+const maxSdpBytes = 128 * 1024;
 
 function invalid(message: string): never {
   throw new TypeError(message);
