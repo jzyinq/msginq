@@ -409,6 +409,7 @@ class FakePeer implements PeerSession {
     if (frame.type === 'chat-message' && this.network.blockChat) return false;
     this.network.sentFrames.push(frame);
     if (frame.type === 'receipt' && this.network.suppressReceipts) return true;
+    if (frame.type === 'audience-assignment' && this.network.suppressAudienceAssignments) return true;
     if (
       this.network.suppressLivenessResponses &&
       frame.type === 'liveness-challenge'
@@ -440,6 +441,7 @@ class FakePeer implements PeerSession {
 
 class FakePeerNetwork {
   public suppressReceipts = false;
+  public suppressAudienceAssignments = false;
   public blockChat = false;
   public suppressLivenessResponses = false;
   public suppressPairing = false;
@@ -731,6 +733,50 @@ describe('creator-controlled room sessions', () => {
     await guest.leave();
     await expect(creator.send('No audience')).rejects.toThrow('no-audience');
     await creator.leave();
+  });
+
+  it('retries a dropped audience assignment with the same message ID', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    vi.useFakeTimers();
+    try {
+      peers.suppressAudienceAssignments = true;
+      const sending = guest.send('Retry audience');
+      await Promise.resolve();
+      const first = peers.sentFrames.find((frame) => frame.type === 'audience-request');
+      expect(first?.type).toBe('audience-request');
+      peers.suppressAudienceAssignments = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(sending).resolves.toBeUndefined();
+      const requests = peers.sentFrames.filter((frame) => frame.type === 'audience-request');
+      expect(requests.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(requests.map((frame) => frame.messageId))).toEqual(new Set([first!.messageId]));
+    } finally {
+      vi.useRealTimers();
+      await creator.leave();
+      await guest.leave();
+    }
+  });
+
+  it('excludes an offline member after its reconnect lease despite another live guest', async () => {
+    const { creator, guest, hub, peers, now } = await connectedRoom();
+    const thirdIdentity = await createIdentity();
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const thirdGuest = createRoomSession(dependencies(
+      thirdIdentity, hub, peers, () => now.value,
+    ));
+    hub.bindIdentity('socket-3', thirdIdentity);
+    await thirdGuest.enter(invite);
+    await vi.waitFor(() => expect(thirdGuest.view().state).toBe('connected'));
+    const oldGuest = creator.view().people.find((person) => person.role === 'guest')!;
+    peers.creatorPeers().find((peer) => peer.options.remoteKeyId === oldGuest.keyId)!.close();
+    now.value += 3_001;
+    await creator.send('Only the live guest');
+    const receipt = creator.view().transcript.find((entry) => entry.text === 'Only the live guest')?.receipts;
+    expect(receipt?.total).toBe(1);
+    await creator.leave();
+    await guest.leave();
+    await thirdGuest.leave();
   });
 
   it('answers an authenticated guest audience request with fixed member IDs', async () => {

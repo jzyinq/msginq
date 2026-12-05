@@ -93,3 +93,13 @@ Openers now use explicit `recordOpening` and opener-scoped `addOpeningRecipient`
 RED: `npm exec -- vitest run apps/web/test/receipts.test.ts apps/web/test/session.test.ts` — 3 expected failures: late receipt upgraded `not-delivered` (`expected 1, received 2`), `recordOpening` unavailable, and post-departure send remained `send-queue-full`.
 
 GREEN: `npm exec -- vitest run apps/web/test/receipts.test.ts apps/web/test/session.test.ts` — 2 files passed, 44 tests passed. Full verification: `npm test` — 16 files passed, 139 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0; `git diff --check` — exit 0.
+
+# Task 5 review round 1c — audience expiry and pending request retry
+
+Local creator sends and creator-handled guest audience requests now share one audience selector. It excludes the sender, requires an online authenticated active peer or a disconnection timestamp still within the monotonic reconnect lease, and includes the local creator correctly in guest assignments. Expired disconnections are no longer treated as recipients merely because a timestamp remains present. Existing assignment snapshots remain immutable.
+
+Guest audience requests remain pending for their original 30-second deadline and retry at one-second cadence using the same message ID. Retries target only the current authenticated, relay-verified creator peer; ready creator reconnection triggers a retry. Temporary false/backpressure results leave the request pending. Resolve, reject, timeout, and terminal cleanup cancel timers. Creator assignment deduplication replays the original assignment for a repeated request. No signaling frames were added.
+
+Focused RED: before implementation, `npm exec -- vitest run apps/web/test/session.test.ts -t 'retries a dropped audience assignment'` timed out because the lost response was never retried. GREEN: retry test verifies stable request ID after a dropped assignment; lease test verifies an offline guest is excluded after expiry while another guest remains connected.
+
+Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 tests passed; `npm test` — 16 files, 141 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0; `git diff --check` — exit 0.

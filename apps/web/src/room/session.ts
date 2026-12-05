@@ -335,6 +335,7 @@ export function createRoomSession(
     resolve: () => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
+    retry: ReturnType<typeof setInterval>;
     text: string;
   }>();
   const receivedMessages = new Set<string>();
@@ -509,6 +510,33 @@ export function createRoomSession(
     publish(nextState);
   };
 
+  const selectAudience = (senderKeyId: string): (member: Participant) => boolean =>
+    (member) => {
+      if (member.keyId === senderKeyId) return false;
+      if (member.keyId === identity?.keyId) {
+        return role === 'creator' && !!localConnectionId && view.state === 'connected';
+      }
+      if (member.connectionId === undefined) return false;
+      const disconnected = disconnectedAt.get(member.keyId);
+      if (disconnected !== undefined) {
+        return currentTime() - disconnected < reconnectWindowMs;
+      }
+      const peer = identity ? peers.get(peerKey(identity.keyId, member.keyId)) : undefined;
+      return member.presence === 'online' &&
+        !!peer?.ready && peer.authenticated && peer.relayVerified && ownsPeer(peer);
+    };
+
+  const retryPendingAudienceRequests = (): void => {
+    if (!identity || !roomId || role !== 'guest') return;
+    const creator = creatorKeyId
+      ? peers.get(peerKey(identity.keyId, creatorKeyId))
+      : undefined;
+    if (!creator?.ready || !creator.authenticated || !creator.relayVerified || !ownsPeer(creator)) return;
+    for (const [messageId] of pendingSends) {
+      creator.send({ v: 1, type: 'audience-request', roomId, messageId });
+    }
+  };
+
   const closeReconnectTimer = (): void => {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -538,6 +566,7 @@ export function createRoomSession(
     receipts = createReceipts();
     for (const pending of pendingSends.values()) {
       clearTimeout(pending.timer);
+      clearInterval(pending.retry);
       pending.reject(new Error('room-ended'));
     }
     pendingSends.clear();
@@ -800,6 +829,7 @@ export function createRoomSession(
       const state = liveness.get(participant.keyId);
       if (state) state.lastReceivedAt = currentTime();
       setPresence(participant.keyId, 'online');
+      if (role === 'guest' && participant.role === 'creator') retryPendingAudienceRequests();
       if (participant.memberId) {
         for (const [key, status] of receivedReceiptStatus) {
           if (key.startsWith(`${participant.memberId}\u0000`)) {
@@ -912,11 +942,7 @@ export function createRoomSession(
           participants.get(participant.keyId) !== participant || !peer.ready ||
           !peer.authenticated || !peer.relayVerified) return;
       const recipients = [...participants.values()]
-        .filter((member) => member.keyId !== participant.keyId &&
-          (member.role === 'creator' ||
-            (member.credential !== undefined && member.connectionId !== undefined &&
-              (disconnectedAt.get(member.keyId) === undefined ||
-                currentTime() - (disconnectedAt.get(member.keyId) as number) < reconnectWindowMs))))
+        .filter(selectAudience(participant.keyId))
         .map((member) => member.memberId);
       try {
         const assigned = audienceAssignments.assign(participant.keyId, frame.messageId, recipients);
@@ -932,6 +958,7 @@ export function createRoomSession(
       if (!pending) return;
       pendingSends.delete(frame.messageId);
       clearTimeout(pending.timer);
+      clearInterval(pending.retry);
       if (frame.type === 'audience-rejected') {
         pending.reject(new Error(frame.reason));
       } else if (frame.recipients.length === 0) {
@@ -1134,9 +1161,7 @@ export function createRoomSession(
     const messageId = randomIdentifier();
     if (role === 'creator') {
       const recipients = [...participants.values()]
-        .filter((member) => member.keyId !== identity!.keyId &&
-          member.connectionId !== undefined &&
-          (member.presence === 'online' || disconnectedAt.has(member.keyId)))
+        .filter(selectAudience(identity.keyId))
         .map((member) => member.memberId);
       const assigned = audienceAssignments.assign(identity.keyId, messageId, recipients);
       if (assigned.length === 0) throw new Error('no-audience');
@@ -1150,15 +1175,23 @@ export function createRoomSession(
     const sendRoomId = roomId;
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const pending = pendingSends.get(messageId);
+        if (pending) clearInterval(pending.retry);
         pendingSends.delete(messageId);
         reject(new Error('audience-timeout'));
       }, 30_000);
-      pendingSends.set(messageId, { resolve, reject, timer, text: messageText });
-      if (!creator.send({ v: 1, type: 'audience-request', roomId: sendRoomId, messageId })) {
-        pendingSends.delete(messageId);
-        clearTimeout(timer);
-        reject(new Error('inactive-room'));
-      }
+      const request = (): void => {
+        const currentCreator = creatorKeyId
+          ? peers.get(peerKey(identity!.keyId, creatorKeyId))
+          : undefined;
+        if (currentCreator?.ready && currentCreator.authenticated &&
+            currentCreator.relayVerified && ownsPeer(currentCreator)) {
+          currentCreator.send({ v: 1, type: 'audience-request', roomId: sendRoomId, messageId });
+        }
+      };
+      const retry = setInterval(request, 1_000);
+      pendingSends.set(messageId, { resolve, reject, timer, retry, text: messageText });
+      request();
     });
   };
 
