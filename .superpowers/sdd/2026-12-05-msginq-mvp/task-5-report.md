@@ -136,7 +136,7 @@ Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 test
 - `npm test` — PASS, 16 files / 143 tests.
 - `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json`
   — PASS.
-- `git diff --check` — PASS. 
+- `git diff --check` — PASS.
 
 # Task 5 review round 1e — typing state consistency and send cleanup
 
@@ -148,5 +148,15 @@ Focused TDD:
 
 Verification:
 - `npm test` — PASS, 16 files / 144 tests.
+- `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — PASS.
+- `git diff --check` — PASS.
+
+# Task 5 review round 1f — regression coverage
+
+Added session fake-peer regressions for a stable-member signaling reconnect with an unacknowledged message retry (one transcript entry and eventual author receipt), re-acknowledging a duplicate with the latest `viewed` receipt to its author, a later guest receiving neither an old fixed-audience message nor an audience receipt, and clearing transcript/message state when a terminal creator session is reused. Existing focused retry and roster reset tests were extended rather than duplicating coverage. No production defect was exposed; reconnect retry uses existing bounded retry behavior. Real coturn/browser reconnect remains Task 7 scope.
+
+Verification:
+- `npm exec -- vitest run apps/web/test/session.test.ts` — PASS, 1 file / 46 tests.
+- `npm test` — PASS, 16 files / 146 tests.
 - `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — PASS.
 - `git diff --check` — PASS.
