@@ -12,6 +12,7 @@ export type ReceiptOptions = Record<string, never>;
 
 export interface ReceiptTracker {
   recordSend(messageId: string, fixedRecipients: readonly string[]): void;
+  addRecipient(messageId: string, peerId: string): void;
   recordHandoff(messageId: string, peerId: string): void;
   recordReceipt(messageId: string, peerId: string, status: 'delivered' | 'viewed'): void;
   recipientLeft(peerId: string): void;
@@ -30,6 +31,10 @@ export function createReceipts(_options: ReceiptOptions = {}): ReceiptTracker {
     recordHandoff(messageId, peerId) {
       const recipients = messages.get(messageId);
       if (recipients?.get(peerId) === 'pending') recipients.set(peerId, 'sent');
+    },
+    addRecipient(messageId, peerId) {
+      const recipients = messages.get(messageId);
+      if (recipients && !recipients.has(peerId)) recipients.set(peerId, 'pending');
     },
     recordReceipt(messageId, peerId, status) {
       const recipients = messages.get(messageId);

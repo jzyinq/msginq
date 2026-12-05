@@ -67,3 +67,9 @@ Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 37 test
 Added the approved Svelte-facing API: `RoomView.typingMembers` is always present and contains `{ memberId, alias }` records from the current participant roster, and `RoomSession.setTyping(typing)` broadcasts transient state over authenticated, relay-verified peer data channels only. Repeated `true` calls are throttled to one broadcast per second; active composing refreshes at that cadence. Incoming state is validated against room, peer, role and current participant, excludes own identity, and expires after three seconds. Typing timers/state are cleared on offline/terminal cleanup. Typing frames are never sent through signaling.
 
 Focused RED: `npm exec -- vitest run apps/web/test/session.test.ts` failed because `typingMembers` was undefined before implementation. GREEN: same command — 1 file passed, 38 tests passed. Full verification: `npm test` — 16 files, 137 tests passed; strict session TypeScript check passed; `git diff --check` passed.
+
+# Task 5 slice h — opener receipts
+
+Opening text now uses the stable `opening:${creatorMemberId}` receipt ID on both room views, with the creator initializing an empty recipient set and growing only that opener audience as each Welcome is handed off. Guests acknowledge delivery after accepting the Welcome into their transcript; opener views are eligible for `markViewed`, and the ordinary authenticated receipt path and receipt replay handle acknowledgements. Empty opening text creates no receipt.
+
+RED: unavailable (the implementation was applied before adding the focused assertion). GREEN: `npm exec -- vitest run apps/web/test/session.test.ts` — 1 file, 38 tests passed, including opener delivered/viewed state.

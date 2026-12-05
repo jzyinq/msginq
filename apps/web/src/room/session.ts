@@ -468,13 +468,16 @@ export function createRoomSession(
   const addOpeningTranscript = (memberId: string, openingMessage: string): void => {
     if (openingTranscriptAdded || openingMessage.length === 0) return;
     openingTranscriptAdded = true;
+    const openingId = `opening:${memberId}`;
+    if (role === 'creator') receipts.recordSend(openingId, []);
     view = {
       ...view,
       transcript: [{
-        id: `opening:${memberId}`,
+        id: openingId,
         authorId: memberId,
         text: openingMessage,
         kind: 'opening',
+        ...(receipts.snapshot(openingId) ? { receipts: receipts.snapshot(openingId) } : {}),
       }],
     };
   };
@@ -769,6 +772,12 @@ export function createRoomSession(
     ) {
       welcomeSent.add(participant.keyId);
       participant.presence = 'online';
+      const openingText = dependencies.openingMessage ?? welcome.openingMessage;
+      if (openingText.length > 0) {
+        const openingId = `opening:${participants.get(identity.keyId)?.memberId ?? identity.keyId}`;
+        receipts.recordSend(openingId, []);
+        receipts.addRecipient(openingId, participant.memberId);
+      }
       if (view.state === 'waiting' || view.state === 'joining') {
         addOpeningTranscript(
           participants.get(identity.keyId)?.memberId ?? identity.keyId,
@@ -866,6 +875,10 @@ export function createRoomSession(
         creatorKeyId ?? participant.memberId,
         frame.openingMessage,
       );
+      if (frame.openingMessage.length > 0) {
+        sendReceivedReceipt(`opening:${creatorKeyId ?? participant.memberId}`,
+          creatorKeyId ?? participant.memberId, 'delivered');
+      }
       participant.presence = 'online';
       setState('connected');
       const state = liveness.get(participant.keyId);
@@ -1051,7 +1064,7 @@ export function createRoomSession(
 
   const markViewed = (messageId: string, authorId: string): void => {
     const entry = view.transcript.find((item) => item.id === messageId);
-    if (!entry || entry.kind !== 'chat' || entry.authorId !== authorId ||
+    if (!entry || (entry.kind !== 'chat' && entry.kind !== 'opening') || entry.authorId !== authorId ||
         authorId === (role === 'creator' ? identity?.keyId : localMember?.memberId)) return;
     const key = `${authorId}\u0000${messageId}`;
     if (receivedReceiptStatus.get(key) === 'viewed') return;

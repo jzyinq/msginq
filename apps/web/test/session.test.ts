@@ -549,6 +549,12 @@ async function connectedRoom(): Promise<{
     authorId: creatorMember?.memberId,
     text: 'Opening',
   }]);
+  const openingId = `opening:${creatorMember?.memberId}`;
+  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts)
+    .toMatchObject({ total: 1, delivered: 1, waiting: false });
+  guest.markViewed(openingId, creatorMember!.memberId);
+  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts)
+    .toMatchObject({ total: 1, delivered: 1, viewed: 1 });
   return { creator, guest, hub, peers, now, creatorIdentity };
 }
 
