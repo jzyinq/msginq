@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { decodeInvite, type Invite } from '@msginq/protocol';
+  import { createRoomSession, type RoomSession, type RoomView } from './room/session';
+  import { createWebSocketSignaling } from './rtc/signaling';
+
+  let { fragment }: { fragment: string } = $props();
+  let draft = $state('');
+  let view = $state<RoomView | null>(null);
+  let session = $state<RoomSession | null>(null);
+  let invalidInvite = $state(false);
+  let decoding = $state(true);
+  let theme = $state<'light' | 'dark' | 'system'>('system');
+  let unsubscribe: (() => void) | undefined;
+
+  function setTheme(value: 'light' | 'dark' | 'system') {
+    theme = value;
+    if (value === 'system') {
+      document.documentElement.removeAttribute('data-theme');
+      try { localStorage.removeItem('theme'); } catch { /* storage is optional */ }
+    } else {
+      document.documentElement.dataset.theme = value;
+      try { localStorage.setItem('theme', value); } catch { /* storage is optional */ }
+    }
+  }
+  async function enter(invite: Invite | null) {
+    const url = new URL('/signal', window.location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    session = createRoomSession({ signaling: createWebSocketSignaling({ url: url.href }), openingMessage: invite ? '' : draft });
+    draft = '';
+    unsubscribe = session.subscribe((next) => { view = next; });
+    await session.enter(invite);
+  }
+  onMount(() => {
+    try {
+      const saved = localStorage.getItem('theme');
+      if (saved === 'light' || saved === 'dark') setTheme(saved);
+    } catch { /* storage is optional */ }
+    if (fragment) {
+      const captured = fragment;
+      fragment = '';
+      void (async () => {
+        const invite = await decodeInvite(captured);
+        if (!invite) invalidInvite = true;
+        else await enter(invite);
+        decoding = false;
+      })();
+    } else decoding = false;
+    return () => { unsubscribe?.(); void session?.leave(); };
+  });
+</script>
+
+<svelte:head><meta name="description" content="A private, temporary conversation." /></svelte:head>
+<div class="frame">
+  <div class="theme-controls" role="group" aria-label="Color theme">
+    {#each ['system', 'light', 'dark'] as choice}
+      <button aria-pressed={theme === choice} onclick={() => setTheme(choice as 'system' | 'light' | 'dark')}>{choice}</button>
+    {/each}
+  </div>
+  <main class="app">
+    <header><span class="wordmark"><span class="mark">✳</span> msg.inq.pm</span><span class="eyebrow">a temporary conversation</span></header>
+    {#if invalidInvite}
+      <section class="panel" role="alert"><h1>Invalid invitation</h1><p>This invitation link is malformed.</p></section>
+    {:else if !view}
+      {#if decoding}
+        <section class="panel" aria-live="polite"><h1>Joining…</h1></section>
+      {:else}
+        <section class="welcome"><div><p class="eyebrow">Private by design</p><h1>A little space to talk.</h1><p>Start a temporary conversation. Your messages stay in this room.</p></div>
+          <form class="create-form" onsubmit={(event) => { event.preventDefault(); void enter(null); }}>
+            <label for="opening">Opening message <span>(optional)</span></label>
+            <textarea id="opening" bind:value={draft} rows="5" placeholder="What would you like to say?"></textarea>
+            <button class="primary" type="submit">Create conversation</button>
+          </form>
+        </section>
+      {/if}
+    {:else if view.state === 'no-conversation'}
+      <section class="panel" role="status"><h1>No conversation</h1><p>This invitation may have been used, or the conversation is no longer available.</p></section>
+    {:else if view.state === 'ended'}
+      <section class="panel" role="status"><h1>Conversation ended</h1><p>This conversation is no longer available.</p></section>
+    {:else if view.state === 'error' && view.error === 'invite-used'}
+      <section class="panel" role="alert"><h1>Invitation already used</h1><p>Ask for a new invitation to join the conversation.</p></section>
+    {:else if view.state === 'offline'}
+      <section class="panel" role="alert"><h1>Unable to connect</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
+    {:else if view.state === 'error' || view.state === 'full'}
+      <section class="panel" role="alert"><h1>{view.state === 'full' ? 'Conversation is full' : 'Unable to connect'}</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
+    {:else}
+      <section class="panel" aria-live="polite"><p class="eyebrow">{view.role ?? 'conversation'}</p><h1>Conversation</h1><p>Status: {view.state}</p>
+        <p>The conversation interface is not available yet.</p>
+        {#if session}<button onclick={() => { void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+      </section>
+    {/if}
+  </main>
+</div>
