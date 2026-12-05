@@ -541,6 +541,29 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('clears room state and permits re-entry when terminal cleanup throws', async () => {
+    const { creator, hub, peers } = await connectedRoom();
+    const connection = hub.connection('creator-socket');
+    vi.spyOn(connection, 'close').mockImplementation(() => {
+      throw new Error('socket close failed');
+    });
+    vi.spyOn(peers.creatorPeers()[0]!, 'close').mockImplementation(() => {
+      throw new Error('peer close failed');
+    });
+
+    await expect(creator.leave()).resolves.toBeUndefined();
+    expect(creator.view()).toMatchObject({
+      state: 'ended',
+      role: null,
+      people: [],
+      transcript: [],
+      composerAvailable: false,
+    });
+    const reentry = creator.enter(null);
+    expect(creator.view().state).toBe('creating');
+    await reentry.catch(() => undefined);
+  });
+
   it('does not send a signed liveness reply after its room is left', async () => {
     const { guest, peers } = await connectedRoom();
     const creatorPeer = peers.guestPeers()[0]!;

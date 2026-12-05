@@ -413,13 +413,13 @@ export function createRoomSession(
   };
 
   const clearRoomState = (): void => {
+    const closingMesh = mesh;
+    mesh = undefined;
     if (livenessTimer) {
       clearInterval(livenessTimer);
       livenessTimer = undefined;
     }
     closeReconnectTimer();
-    mesh?.close();
-    mesh = undefined;
     peers.clear();
     liveness.clear();
     participants.clear();
@@ -428,6 +428,7 @@ export function createRoomSession(
     inviteLinks.clear();
     welcomeByGuest.clear();
     welcomeSent.clear();
+    guestAuthenticationGeneration.clear();
     admission = undefined;
     invite = undefined;
     roomId = undefined;
@@ -451,7 +452,21 @@ export function createRoomSession(
       composer: { available: false },
       composerAvailable: false,
     };
-    for (const listener of [...listeners]) listener(view);
+    try {
+      for (const listener of [...listeners]) {
+        try {
+          listener(view);
+        } catch {
+          // A notification failure must not interrupt terminal cleanup.
+        }
+      }
+    } finally {
+      try {
+        closingMesh?.close();
+      } catch {
+        // All room state is already detached and cleared.
+      }
+    }
   };
 
   const terminal = (): void => {
@@ -465,12 +480,27 @@ export function createRoomSession(
       clearTimeout(signalingRetryTimer);
       signalingRetryTimer = undefined;
     }
-    unsubscribeSignaling?.();
+    const unsubscribe = unsubscribeSignaling;
     unsubscribeSignaling = undefined;
-    unsubscribeSignalingClose?.();
+    const unsubscribeClose = unsubscribeSignalingClose;
     unsubscribeSignalingClose = undefined;
-    signaling?.close();
+    const closingSignaling = signaling;
     signaling = undefined;
+    try {
+      unsubscribe?.();
+    } catch {
+      // Continue attempting independent teardown operations.
+    }
+    try {
+      unsubscribeClose?.();
+    } catch {
+      // Continue attempting independent teardown operations.
+    }
+    try {
+      closingSignaling?.close();
+    } catch {
+      // Room state must be cleared even when the transport refuses to close.
+    }
     clearRoomState();
   };
 
@@ -1749,55 +1779,57 @@ export function createRoomSession(
 
   const leave = async (): Promise<void> => {
     if (roomTerminal) return;
-    if (!identity || !roomId || !role) {
-      terminal();
-      return;
-    }
-    if (role === 'creator') {
-      const frame = {
-        v: 1 as const,
-        type: 'room-end' as const,
-        roomId,
-        creatorKeyId: identity.keyId,
-      };
-      const credential = await signFrame(identity, frame);
-      for (const peer of peers.values()) {
-        peer.send({ ...frame, credential });
+    const epoch = roomEpoch;
+    try {
+      if (!identity || !roomId || !role) {
+        return;
+      }
+      if (role === 'creator') {
+        const frame = {
+          v: 1 as const,
+          type: 'room-end' as const,
+          roomId,
+          creatorKeyId: identity.keyId,
+        };
+        const credential = await signFrame(identity, frame);
+        for (const peer of peers.values()) {
+          peer.send({ ...frame, credential });
+        }
+        try {
+          await signaling?.send({
+            type: 'signal',
+            token: credential,
+          });
+        } catch {
+          // The authenticated data-channel closure remains authoritative.
+        }
+        return;
+      }
+      const creator = creatorKeyId
+        ? peers.get(peerKey(identity.keyId, creatorKeyId))
+        : undefined;
+      const memberId = localMember?.memberId;
+      if (creator && memberId) {
+        const frame = {
+          v: 1 as const,
+          type: 'guest-leave' as const,
+          roomId,
+          guestKeyId: identity.keyId,
+          memberId,
+        };
+        creator.send({
+          ...frame,
+          credential: await signFrame(identity, frame),
+        });
       }
       try {
-        await signaling?.send({
-          type: 'signal',
-          token: credential,
-        });
+        await signaling?.send({ type: 'leave' });
       } catch {
-        // The authenticated data-channel closure remains authoritative.
+        // Local terminal cleanup is independent of signaling availability.
       }
-      terminal();
-      return;
+    } finally {
+      if (epoch === roomEpoch && !roomTerminal) terminal();
     }
-    const creator = creatorKeyId
-      ? peers.get(peerKey(identity.keyId, creatorKeyId))
-      : undefined;
-    const memberId = localMember?.memberId;
-    if (creator && memberId) {
-      const frame = {
-        v: 1 as const,
-        type: 'guest-leave' as const,
-        roomId,
-        guestKeyId: identity.keyId,
-        memberId,
-      };
-      creator.send({
-        ...frame,
-        credential: await signFrame(identity, frame),
-      });
-    }
-    try {
-      await signaling?.send({ type: 'leave' });
-    } catch {
-      // Local terminal cleanup is independent of signaling availability.
-    }
-    terminal();
   };
 
   return {

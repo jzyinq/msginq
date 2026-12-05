@@ -51,6 +51,18 @@ class FakeWebSocket implements WebSocketLike {
 }
 
 describe('browser signaling adapter', () => {
+  it('closes the socket when it fails before opening', async () => {
+    const adapter = createWebSocketSignaling({
+      url: 'ws://signal.example.test/signal',
+      WebSocket: FakeWebSocket,
+    });
+    const connecting = adapter.connect();
+    const socket = FakeWebSocket.instances.at(-1)!;
+    socket.onerror?.();
+    await expect(connecting).rejects.toThrow('signaling socket failed to open');
+    expect(socket.readyState).toBe(3);
+  });
+
   it('keeps WebSocket transport as a bounded command and message boundary', async () => {
     const adapter = createWebSocketSignaling({
       url: 'ws://signal.example.test/signal',

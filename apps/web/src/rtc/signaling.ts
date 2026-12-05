@@ -139,6 +139,11 @@ export function createWebSocketSignaling(
         socket.onerror = () => {
           if (!settled) {
             settled = true;
+            try {
+              socket.close();
+            } catch {
+              // Preserve the connection failure even if closing also fails.
+            }
             reject(new Error('signaling socket failed to open'));
           }
         };
