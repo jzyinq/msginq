@@ -31,6 +31,39 @@ describe('single-use invite admission', () => {
     };
   }
 
+  it('does not consume a reservation when relay readiness is lost during credential signing', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    let ready = true;
+    const admission = createAdmission(await creatorOptions(creator, {
+      isAuthenticatedRelay: () => ready,
+    }));
+    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
+    const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
+    await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
+
+    const originalSign = crypto.subtle.sign.bind(crypto.subtle);
+    let release!: () => void;
+    let started!: () => void;
+    const signing = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...args) => {
+      started();
+      await gate;
+      return originalSign(...args);
+    });
+    const commit = admission.commit(invite.inviteId, guest.keyId, 'socket');
+    await signing;
+    ready = false;
+    release();
+    await expect(commit).rejects.toThrow();
+    spy.mockRestore();
+    ready = true;
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty('credential');
+  });
+
   it('verifies a join challenge against the pinned creator before emitting proof', async () => {
     const creator = await createIdentity();
     const otherCreator = await createIdentity();

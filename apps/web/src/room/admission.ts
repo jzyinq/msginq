@@ -473,6 +473,10 @@ export function createAdmission(options: AdmissionOptions): Admission {
         reservationId: context.reservationId,
       };
       const credential = await signFrame(options.identity, member);
+      if (!(await options.isSeatApproved(context)) ||
+          !(await options.isAuthenticatedRelay(context))) {
+        throw new Error('authenticated relay and approved seat are required');
+      }
       const welcome: Welcome = {
         credential,
         openingMessage: options.openingMessage ?? '',
