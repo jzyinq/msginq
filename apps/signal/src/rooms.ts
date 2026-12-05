@@ -1138,8 +1138,9 @@ class InMemoryRoomService implements RoomService {
         return;
       }
       if (challenge.action === 'resume') {
+        const countedConnections = this.countConnections(room);
         room.pendingCreatorConnectionIds.delete(state.connectionId);
-        if (this.countConnections(room) >= this.maxConnections) {
+        if (countedConnections > this.maxConnections) {
           state.authenticated = false;
           this.sendError(state, 'connection-limit', challenge.roomId);
           return;
