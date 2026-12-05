@@ -73,3 +73,13 @@ Focused RED: `npm exec -- vitest run apps/web/test/session.test.ts` failed becau
 Opening text now uses the stable `opening:${creatorMemberId}` receipt ID on both room views, with the creator initializing an empty recipient set and growing only that opener audience as each Welcome is handed off. Guests acknowledge delivery after accepting the Welcome into their transcript; opener views are eligible for `markViewed`, and the ordinary authenticated receipt path and receipt replay handle acknowledgements. Empty opening text creates no receipt.
 
 RED: unavailable (the implementation was applied before adding the focused assertion). GREEN: `npm exec -- vitest run apps/web/test/session.test.ts` — 1 file, 38 tests passed, including opener delivered/viewed state.
+
+# Task 5 review round 1a — application frame admission
+
+Peer-local admission starts from an explicit local member ID or, for the initial guest connection, the pinned creator's verified Welcome member credential. Both send and receive gate chat, typing, receipts and audience controls on that state; creator provisional guests remain blocked until promotion. Chat, typing and receipts are bidirectional, while audience controls retain directional restrictions. Session typing accepts authenticated current guest peers.
+
+Focused reproduction before changes: `npx vitest run apps/web/test/peer.test.ts` — 26 passed; prior reported Welcome/room-end/roster failures did not reproduce, so no cause is established. Tests already wait on observable signed-frame delivery for positive cases; some negative assertions use a single microtask, which does not establish completion of cryptographic verification. No assertion was loosened.
+
+RED: `npx vitest run apps/web/test/peer.test.ts -t 'accepts a pinned Welcome for a provisional'` — failed because send remained false after verified Welcome. GREEN and direction checks: `npx vitest run apps/web/test/peer.test.ts apps/web/test/session.test.ts` — 2 files, 64 tests passed. Real PeerSession tests use controlled RTC for creator/guest and guest/guest application frames and provisional admission.
+
+Verification: `npm test` — 16 files, 137 tests passed; `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — exit 0 (config extends repository tsconfig and includes all apps and packages TS); `git diff --check` — exit 0. Targeted diff self-reviewed. Existing task-4 report and untracked paths left untouched.

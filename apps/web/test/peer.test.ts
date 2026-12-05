@@ -219,6 +219,12 @@ function peerOptions(
   };
 }
 
+const applicationFrames: DataFrame[] = [
+  { v: 1, type: 'typing', roomId: 'room-1', typing: true },
+  { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm', toMemberId: 'member-1', text: 'hello' },
+  { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm', authorMemberId: 'member-1', status: 'delivered' },
+];
+
 async function hashToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     'SHA-256',
@@ -795,6 +801,7 @@ describe('authenticated relay-only peers', () => {
       guestKeyId: guest.keyId,
       reservationId: 'reservation-1',
     });
+    const received: DataFrame[] = [];
     const peer = createPeer(peerOptions(creator.keyId, guest.keyId, guest.publicKey, connection, {
       memberId: guest.keyId,
       localRole: 'creator',
@@ -804,6 +811,7 @@ describe('authenticated relay-only peers', () => {
       identity: creator,
       rosterMember: { memberId: guest.keyId, keyId: guest.keyId, role: 'guest' },
       pendingGuestReservation: reservation,
+      onFrame: (frame) => { received.push(frame); },
     }));
     const offer: OfferFrame = {
       v: 1, type: 'offer', roomId: 'room-1', attemptId: 'attempt-1',
@@ -824,6 +832,8 @@ describe('authenticated relay-only peers', () => {
     connection.emitConnectionState();
     await vi.waitFor(() => expect(peer.ready).toBe(true));
 
+    for (const frame of applicationFrames) expect(peer.send(frame)).toBe(false);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(false);
     expect(peer.send({
       v: 1, type: 'roster', roomId: 'room-1', revision: 1,
       creatorKeyId: creator.keyId, credential: 'not-sent',
@@ -847,6 +857,13 @@ describe('authenticated relay-only peers', () => {
     };
     expect(peer.send({ ...welcome, credential: 'other-token' })).toBe(false);
     expect(peer.send(welcome)).toBe(true);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(true);
+    expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(false);
+    for (const frame of applicationFrames) {
+      expect(peer.send(frame)).toBe(true);
+      connection.channel.receive(JSON.stringify(frame));
+    }
+    await vi.waitFor(() => expect(received).toEqual(applicationFrames));
   });
 
   it('does not install an answer after close during signal verification', async () => {
@@ -1399,6 +1416,10 @@ describe('authenticated relay-only peers', () => {
     connection.emitConnectionState();
     await vi.waitFor(() => expect(peer.ready).toBe(true));
 
+    for (const frame of applicationFrames) expect(peer.send(frame)).toBe(false);
+    expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(false);
+    connection.channel.receive(JSON.stringify(applicationFrames[0]));
+
     const member = {
       v: 1 as const,
       type: 'member' as const,
@@ -1430,6 +1451,13 @@ describe('authenticated relay-only peers', () => {
     };
     connection.channel.receive(JSON.stringify(welcome));
     await vi.waitFor(() => expect(received).toEqual([welcome]));
+    expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(true);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(false);
+    for (const frame of applicationFrames) {
+      expect(peer.send(frame)).toBe(true);
+      connection.channel.receive(JSON.stringify(frame));
+    }
+    await vi.waitFor(() => expect(received).toEqual([welcome, ...applicationFrames]));
 
     const unsignedEnd: DataFrame = {
       v: 1,
@@ -1447,7 +1475,7 @@ describe('authenticated relay-only peers', () => {
     };
     connection.channel.receive(JSON.stringify(end));
     await vi.waitFor(() => expect(peer.ready).toBe(false));
-    expect(received).toEqual([welcome, end]);
+    expect(received).toEqual([welcome, ...applicationFrames, end]);
     expect(peer.send(welcome)).toBe(false);
   });
 
@@ -1577,6 +1605,7 @@ describe('authenticated relay-only peers', () => {
       fromConnectionId: 'remote-socket', toConnectionId: 'local-socket',
       sdp: relaySdp,
     };
+    const received: DataFrame[] = [];
     const make = (remoteReservationId: string) => {
       const connection = new FakePeerConnection({
         iceTransportPolicy: 'relay', iceServers: [{ urls: 'turn:relay.example' }],
@@ -1585,14 +1614,29 @@ describe('authenticated relay-only peers', () => {
         identity: local, localRole: 'guest', remoteRole: 'guest',
         creatorKeyId: creator.keyId, creatorPublicKey: creator.publicKey,
         reservationId: 'local-reservation',
+        localMemberId: 'local-member',
         remoteReservationId,
         rosterMember: { memberId: 'member-1', keyId: remote.keyId, role: 'guest', credential },
+        onFrame: (frame) => { received.push(frame); },
       }));
       return { peer, connection };
     };
     const valid = make('remote-reservation');
     await valid.peer.acceptSignal(await routedOffer(remote, offer));
     expect(valid.connection.remoteDescriptions).toHaveLength(1);
+    if (!valid.connection.channel.onopen) {
+      valid.connection.ondatachannel?.({ channel: valid.connection.channel } as unknown as RTCDataChannelEvent);
+    }
+    valid.connection.channel.open();
+    valid.connection.relaySelected = true;
+    valid.connection.emitConnectionState();
+    await vi.waitFor(() => expect(valid.peer.ready).toBe(true));
+    for (const frame of applicationFrames) {
+      expect(valid.peer.send(frame)).toBe(true);
+      valid.connection.channel.receive(JSON.stringify(frame));
+    }
+    await vi.waitFor(() => expect(received).toEqual(applicationFrames));
+    expect(valid.peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(false);
     const invalid = make('wrong-reservation');
     await expect(invalid.peer.acceptSignal(await routedOffer(remote, offer))).rejects.toThrow();
     expect(invalid.connection.remoteDescriptions).toHaveLength(0);

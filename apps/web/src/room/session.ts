@@ -889,8 +889,7 @@ export function createRoomSession(
     if (frame.type === 'typing') {
       if (!roomId || frame.roomId !== roomId ||
           participants.get(participant.keyId) !== participant ||
-          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer) ||
-          (role === 'creator' ? participant.role !== 'guest' : participant.role !== 'creator')) return;
+          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
       const oldTimer = typingExpiry.get(participant.keyId);
       if (oldTimer) clearTimeout(oldTimer);
       if (frame.typing) {

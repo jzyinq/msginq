@@ -454,6 +454,7 @@ export function createPeer(options: PeerOptions): PeerSession {
   const gatheringCancellations = new Set<() => void>();
   let terminal = false;
   let authorityVerified = false;
+  let localAdmitted = localIsCreator || options.localMemberId !== undefined;
   let promotedMemberId: string | undefined;
   let promotedCredential: string | undefined;
   let authorityVerification: Promise<void> | undefined;
@@ -668,11 +669,17 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (!authorityVerified) return false;
     if (!authenticated) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
-    if (frame.type === 'audience-request' || frame.type === 'chat-message' || frame.type === 'typing') {
+    if ((frame.type === 'audience-request' || frame.type === 'audience-assignment' ||
+      frame.type === 'audience-rejected' || frame.type === 'chat-message' ||
+      frame.type === 'typing' || frame.type === 'receipt') && !localAdmitted) return false;
+    if (frame.type === 'audience-request') {
       return options.localRole === 'creator' && options.remoteRole === 'guest';
     }
-    if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected' || frame.type === 'receipt') {
+    if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected') {
       return options.localRole === 'guest' && options.remoteRole === 'creator';
+    }
+    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'receipt') {
+      return true;
     }
     if (frame.type === 'room-end') {
       return (
@@ -829,6 +836,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       ) {
         return;
       }
+      localAdmitted = true;
     }
     if (frame.type === 'room-end') {
       terminal = true;
@@ -1113,12 +1121,14 @@ export function createPeer(options: PeerOptions): PeerSession {
     }
     if (parsed.roomId !== options.roomId) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
+    if ((parsed.type === 'audience-request' || parsed.type === 'audience-assignment' ||
+      parsed.type === 'audience-rejected' || parsed.type === 'chat-message' ||
+      parsed.type === 'typing' || parsed.type === 'receipt') &&
+      !localAdmitted) return false;
+    if (parsed.type === 'audience-request' &&
+      !(options.localRole === 'guest' && options.remoteRole === 'creator')) return false;
     if (
-      (parsed.type === 'audience-request' || parsed.type === 'chat-message' || parsed.type === 'typing') &&
-      !(options.localRole === 'guest' && options.remoteRole === 'creator')
-    ) return false;
-    if (
-      (parsed.type === 'audience-assignment' || parsed.type === 'audience-rejected' || parsed.type === 'receipt') &&
+      (parsed.type === 'audience-assignment' || parsed.type === 'audience-rejected') &&
       !(options.localRole === 'creator' && options.remoteRole === 'guest')
     ) return false;
     if (parsed.type === 'room-end' && !('credential' in parsed)) {
