@@ -410,6 +410,7 @@ describe('wire protocol', () => {
     const frames = [
       { v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm1' },
       { v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm1', recipients: ['a', 'b'] },
+      { v: 1, type: 'audience-rejected', roomId: 'room-1', messageId: 'm1', reason: 'audience-capacity' },
       { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm1', toMemberId: 'b', text: 'hello' },
       { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm1', authorMemberId: 'a', status: 'viewed' },
       { v: 1, type: 'typing', roomId: 'room-1', typing: true },
@@ -420,8 +421,10 @@ describe('wire protocol', () => {
     }
     expect(() => parseData({ ...frames[1], recipients: ['a', 'a'] })).toThrow();
     expect(() => parseData({ ...frames[1], recipients: ['a', 'b', 'c', 'd', 'e', 'f'] })).toThrow();
-    expect(() => parseData({ ...frames[2], authorMemberId: 'spoofed' })).toThrow();
-    expect(() => parseData({ ...frames[2], text: 'é'.repeat(4097) })).toThrow();
-    expect(() => parseData({ ...frames[4], authorMemberId: 'spoofed' })).toThrow();
+    expect(() => parseData({ ...frames[2], reason: 'other' })).toThrow();
+    expect(() => parseData({ ...frames[2], extra: true })).toThrow();
+    expect(() => parseData({ ...frames[3], authorMemberId: 'spoofed' })).toThrow();
+    expect(() => parseData({ ...frames[3], text: 'é'.repeat(4097) })).toThrow();
+    expect(() => parseData({ ...frames[5], authorMemberId: 'spoofed' })).toThrow();
   });
 });

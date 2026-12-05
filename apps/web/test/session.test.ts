@@ -549,6 +549,37 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('answers an authenticated guest audience request with fixed member IDs', async () => {
+    const { creator, guest, peers, creatorIdentity } = await connectedRoom();
+    const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
+    guestPeer.send({ v: 1, type: 'audience-request', roomId: guestPeer.options.roomId, messageId: 'message-1' });
+    expect(peers.sentFrames).toContainEqual({
+      v: 1, type: 'audience-assignment', roomId: guestPeer.options.roomId,
+      messageId: 'message-1', recipients: [creatorIdentity.keyId],
+    });
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('rejects new guest requests at capacity but replays an earlier assignment', async () => {
+    const { creator, guest, peers, creatorIdentity } = await connectedRoom();
+    const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
+    const roomId = guestPeer.options.roomId;
+    for (let i = 0; i < 4096; i++) {
+      guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: `m-${i}` });
+    }
+    guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: 'overflow' });
+    expect(peers.sentFrames.at(-1)).toEqual({
+      v: 1, type: 'audience-rejected', roomId, messageId: 'overflow', reason: 'audience-capacity',
+    });
+    guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: 'm-0' });
+    expect(peers.sentFrames.at(-1)).toEqual({
+      v: 1, type: 'audience-assignment', roomId, messageId: 'm-0', recipients: [creatorIdentity.keyId],
+    });
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('authorizes a new guest only after its provisional relay peer is ready', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();

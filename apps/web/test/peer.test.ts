@@ -1230,6 +1230,14 @@ describe('authenticated relay-only peers', () => {
     expect(connection.channel.sent).toHaveLength(1);
     connection.channel.receive(JSON.stringify(frame));
     expect(received).toHaveLength(0);
+    const rejection: DataFrame = {
+      v: 1, type: 'audience-rejected', roomId: 'room-1',
+      messageId: 'm1', reason: 'audience-capacity',
+    };
+    expect(peer.send(rejection)).toBe(true);
+    connection.channel.receive(JSON.stringify(rejection));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(received).toHaveLength(0);
   });
 
   it('verifies Welcome against the pinned creator and makes room-end terminal', async () => {

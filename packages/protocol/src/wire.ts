@@ -65,6 +65,13 @@ export interface AudienceAssignmentFrame {
   readonly messageId: string;
   readonly recipients: readonly string[];
 }
+export interface AudienceRejectedFrame {
+  readonly v: 1;
+  readonly type: 'audience-rejected';
+  readonly roomId: string;
+  readonly messageId: string;
+  readonly reason: 'audience-capacity';
+}
 export interface ChatMessageFrame {
   readonly v: 1;
   readonly type: 'chat-message';
@@ -229,6 +236,7 @@ export type SignalFrame =
 export type DataFrame =
   | AudienceRequestFrame
   | AudienceAssignmentFrame
+  | AudienceRejectedFrame
   | ChatMessageFrame
   | ReceiptFrame
   | TypingFrame
@@ -631,7 +639,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
 
 export function parseSignal(input: unknown): SignalFrame {
   if (isRecord(input) && (
-    input.type === 'audience-request' || input.type === 'audience-assignment' ||
+    input.type === 'audience-request' || input.type === 'audience-assignment' || input.type === 'audience-rejected' ||
     input.type === 'chat-message' || input.type === 'receipt' || input.type === 'typing'
   )) return invalid('data-channel frame in signaling input');
   const frame = parseSignedFrame(input);
@@ -751,10 +759,11 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
 export function parseData(input: unknown): DataFrame {
   if (isRecord(input) && typeof input.type === 'string') {
     const type = input.type;
-    if (['audience-request', 'audience-assignment', 'chat-message', 'receipt', 'typing'].includes(type)) {
+    if (['audience-request', 'audience-assignment', 'audience-rejected', 'chat-message', 'receipt', 'typing'].includes(type)) {
       const { roomId } = commonFrame(input, type, type === 'typing'
         ? ['typing'] : type === 'audience-assignment'
-          ? ['messageId', 'recipients'] : type === 'chat-message'
+          ? ['messageId', 'recipients'] : type === 'audience-rejected'
+            ? ['messageId', 'reason'] : type === 'chat-message'
             ? ['messageId', 'toMemberId', 'text'] : type === 'receipt'
               ? ['messageId', 'authorMemberId', 'status'] : ['messageId']);
       if (type === 'typing') {
@@ -763,6 +772,10 @@ export function parseData(input: unknown): DataFrame {
       }
       const messageId = requireIdentifier(input.messageId, 'message ID');
       if (type === 'audience-request') return { v: 1, type, roomId, messageId };
+      if (type === 'audience-rejected') {
+        if (input.reason !== 'audience-capacity') invalid('invalid audience rejection reason');
+        return { v: 1, type, roomId, messageId, reason: 'audience-capacity' };
+      }
       if (type === 'audience-assignment') {
         if (!Array.isArray(input.recipients) || input.recipients.length > maxRosterMembers) invalid('invalid audience recipients');
         const recipients = input.recipients.map((id) => requireIdentifier(id, 'recipient member ID'));

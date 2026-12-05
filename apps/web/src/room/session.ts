@@ -20,6 +20,7 @@ import {
   type ReservationResult,
   type Welcome,
 } from './admission';
+import { createAudienceAssignments } from './audience';
 import {
   createMesh,
   type Mesh,
@@ -313,6 +314,8 @@ export function createRoomSession(
   };
   const listeners = new Set<(state: RoomView) => void>();
   const participants = new Map<string, Participant>();
+  const audienceAssignments = createAudienceAssignments();
+  const disconnectedAt = new Map<string, number>();
   const pendingGuests = new Map<string, PendingGuest>();
   const reservations = new Map<string, ReservationResult>();
   const peers = new Map<string, PeerSession>();
@@ -453,6 +456,11 @@ export function createRoomSession(
     const participant = participants.get(keyIdValue);
     if (!participant || participant.presence === presence) return;
     participant.presence = presence;
+    if (presence === 'offline' && !disconnectedAt.has(keyIdValue)) {
+      disconnectedAt.set(keyIdValue, currentTime());
+    } else if (presence === 'online') {
+      disconnectedAt.delete(keyIdValue);
+    }
     const nextState =
       role === 'guest' &&
       keyIdValue === creatorKeyId &&
@@ -499,6 +507,8 @@ export function createRoomSession(
     pendingGuestAuthentications.clear();
     peers.clear();
     participants.clear();
+    audienceAssignments.clear();
+    disconnectedAt.clear();
     pendingGuests.clear();
     reservations.clear();
     inviteLinks.clear();
@@ -722,6 +732,7 @@ export function createRoomSession(
   ): void => {
     if (roomTerminal || liveness.get(participant.keyId)?.peer !== peer) return;
     if (ready) {
+      disconnectedAt.delete(participant.keyId);
       const state = liveness.get(participant.keyId);
       if (state) state.lastReceivedAt = currentTime();
       setPresence(participant.keyId, 'online');
@@ -742,6 +753,7 @@ export function createRoomSession(
       return;
     }
     if (rebindingPeers) return;
+    if (!disconnectedAt.has(participant.keyId)) disconnectedAt.set(participant.keyId, currentTime());
     setPresence(participant.keyId, 'offline');
     if (
       role === 'guest' &&
@@ -799,6 +811,25 @@ export function createRoomSession(
       return;
     }
     if (role === 'guest' && !localMember) return;
+    if (frame.type === 'audience-request') {
+      if (role !== 'creator' || participant.role !== 'guest' || !participant.credential ||
+          participants.get(participant.keyId) !== participant || !peer.ready ||
+          !peer.authenticated || !peer.relayVerified) return;
+      const recipients = [...participants.values()]
+        .filter((member) => member.keyId !== participant.keyId &&
+          (member.role === 'creator' ||
+            (member.credential !== undefined && member.connectionId !== undefined &&
+              (disconnectedAt.get(member.keyId) === undefined ||
+                currentTime() - (disconnectedAt.get(member.keyId) as number) < reconnectWindowMs))))
+        .map((member) => member.memberId);
+      try {
+        const assigned = audienceAssignments.assign(participant.keyId, frame.messageId, recipients);
+        peer.send({ v: 1, type: 'audience-assignment', roomId, messageId: frame.messageId, recipients: assigned });
+      } catch {
+        peer.send({ v: 1, type: 'audience-rejected', roomId, messageId: frame.messageId, reason: 'audience-capacity' });
+      }
+      return;
+    }
     if (frame.type === 'roster') {
       await applyRoster(frame, participant, peer, epoch);
       return;
@@ -938,6 +969,7 @@ export function createRoomSession(
   };
 
   const detachPeer = (participant: Participant): void => {
+    if (!disconnectedAt.has(participant.keyId)) disconnectedAt.set(participant.keyId, currentTime());
     const key = peerKey(identity?.keyId ?? '', participant.keyId);
     if (role === 'guest' && participant.role === 'creator' &&
       localMember && peers.has(key)) {

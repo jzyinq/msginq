@@ -18,6 +18,7 @@ export {
 export type {
   AudienceRequestFrame,
   AudienceAssignmentFrame,
+  AudienceRejectedFrame,
   ChatMessageFrame,
   ReceiptFrame,
   TypingFrame,
