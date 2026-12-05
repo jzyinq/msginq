@@ -7,9 +7,12 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "npm exec -- vitest run"
+    "test": "npm exec -- vitest run --exclude 'tests/e2e/**'",
+    "test:e2e": "tsx tests/e2e/run.ts"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"
   }
