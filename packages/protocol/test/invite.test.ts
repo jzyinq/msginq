@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  createInvite,
   createIdentity,
   decodeInvite,
   encodeInvite,
@@ -38,6 +39,17 @@ function fragmentForJson(json: string): string {
 }
 
 describe('invite format', () => {
+  it('generates invite material without encoding or issuing a link', async () => {
+    const identity = await createIdentity();
+    const invite = createInvite('room-1', identity.publicKey);
+
+    expect(invite.roomId).toBe('room-1');
+    expect(invite.creatorKey).toEqual(identity.publicKey);
+    expect(decodeBase64UrlForTest(invite.inviteId)).toHaveLength(16);
+    expect(invite.secret).toBeInstanceOf(Uint8Array);
+    expect(invite.secret).toHaveLength(32);
+  });
+
   it('invite_round_trip_and_strict_parsing', async () => {
     const identity = await createIdentity();
     const invite: Invite = {
@@ -50,24 +62,35 @@ describe('invite format', () => {
     const fragment = encodeInvite(invite);
 
     expect(fragment.startsWith('#v1.')).toBe(true);
-    expect(decodeInvite(fragment)).toEqual(invite);
+    expect(await decodeInvite(fragment)).toEqual(invite);
 
     const wire = wireFrom(fragment);
-    expect(decodeInvite(fragmentFor({ ...wire, extra: true }))).toBeNull();
+    expect(await decodeInvite(fragmentFor({ ...wire, extra: true }))).toBeNull();
     expect(
-      decodeInvite(
+      await decodeInvite(
         fragmentFor({
           ...wire,
           creatorKey: { ...identity.publicKey, d: 'private-material' },
         }),
       ),
     ).toBeNull();
-    expect(decodeInvite(`#v1.${'a'.repeat(8192)}`)).toBeNull();
+    expect(await decodeInvite(`#v1.${'a'.repeat(8192)}`)).toBeNull();
     expect(
-      decodeInvite(fragmentFor({ ...wire, secret: base64Url(new Uint8Array(31)) })),
+      await decodeInvite(fragmentFor({ ...wire, secret: base64Url(new Uint8Array(31)) })),
     ).toBeNull();
     expect(
-      decodeInvite(
+      await decodeInvite(
+        fragmentFor({
+          ...wire,
+          creatorKey: {
+            ...identity.publicKey,
+            x: base64Url(new Uint8Array(32)),
+          },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      await decodeInvite(
         fragmentForJson(
           `{"roomId":"room-1","roomId":"room-1","creatorKey":${JSON.stringify(
             identity.publicKey,
@@ -77,3 +100,9 @@ describe('invite format', () => {
     ).toBeNull();
   });
 });
+
+function decodeBase64UrlForTest(value: string): Uint8Array {
+  const padded = value + '='.repeat((4 - (value.length % 4)) % 4);
+  const binary = atob(padded.replaceAll('-', '+').replaceAll('_', '/'));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}

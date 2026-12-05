@@ -44,6 +44,57 @@ function replacePayload(token: string, update: (payload: Record<string, unknown>
 }
 
 describe('wire protocol', () => {
+  it('authenticates the challenge before proving and checks the stored challenge token', async () => {
+    const creator = await createIdentity();
+    const other = await createIdentity();
+    const guestKeyId = (await createIdentity()).keyId;
+    const challenge: JoinChallengeFrame = {
+      v: 1,
+      type: 'join-challenge',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      challengeId: 'challenge-1',
+      guestKeyId,
+    };
+    const challengeToken = await signFrame(creator, challenge);
+
+    await expect(verifyFrame(challengeToken, other.publicKey)).rejects.toThrow();
+    expect(await verifyFrame(challengeToken, creator.publicKey)).toEqual(challenge);
+
+    const secret = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+    const proof = await proveInvite(secret, challengeToken, guestKeyId);
+    expect(await verifyInviteProof(secret, proof, challengeToken, guestKeyId)).toBe(true);
+
+    const freshChallengeToken = await signFrame(creator, {
+      ...challenge,
+      challengeId: 'challenge-2',
+    });
+    expect(
+      await verifyInviteProof(secret, proof, freshChallengeToken, guestKeyId),
+    ).toBe(false);
+  });
+
+  it('round trips at the compact-token boundary before rejecting oversized output', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const frame = {
+      v: 1 as const,
+      type: 'offer' as const,
+      roomId: 'room-1',
+      attemptId: 'attempt-1',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      sdp: 'x'.repeat(196_340),
+    };
+
+    const token = await signFrame(creator, frame);
+    expect(new TextEncoder().encode(token).byteLength).toBeLessThanOrEqual(256 * 1024);
+    expect(await verifyFrame(token, creator.publicKey)).toEqual(frame);
+    await expect(
+      signFrame(creator, { ...frame, sdp: 'x'.repeat(196_341) }),
+    ).rejects.toThrow();
+  });
+
   it('frame_and_proof_bind_context', async () => {
     const creator = await createIdentity();
     const other = await createIdentity();
@@ -98,6 +149,7 @@ describe('wire protocol', () => {
 
     expect(parseSignal(roomEnd)).toEqual(roomEnd);
     expect(parseData(roomEnd)).toEqual(roomEnd);
+    expect(() => parseSignal({ ...roomEnd, creatorKeyId: 'creator-key' })).toThrow();
     const member = {
       v: 1 as const,
       type: 'member' as const,
@@ -110,6 +162,7 @@ describe('wire protocol', () => {
     };
     expect(parseData(member)).toEqual(member);
     expect(() => parseSignal(member)).toThrow();
+    expect(() => parseData({ ...member, guestKeyId: 'guest-key' })).toThrow();
 
     expect(() =>
       parseSignal({

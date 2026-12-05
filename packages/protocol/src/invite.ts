@@ -264,6 +264,21 @@ export function requireIdentifier(value: unknown, field: string): string {
   return value;
 }
 
+/** Validates the canonical base64url form of a 32-byte RFC 7638 thumbprint. */
+export function requireKeyId(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw new TypeError(`invalid ${field}`);
+  }
+  try {
+    if (decodeBase64Url(value).byteLength !== 32) {
+      throw new TypeError(`invalid ${field}`);
+    }
+  } catch {
+    throw new TypeError(`invalid ${field}`);
+  }
+  return value;
+}
+
 export function requireText(
   value: unknown,
   field: string,
@@ -347,6 +362,21 @@ export async function keyId(key: JsonWebKey): Promise<string> {
   return encodeBase64Url(new Uint8Array(digest));
 }
 
+export async function validatePublicJwkPoint(key: JsonWebKey): Promise<void> {
+  const publicKey = validatePublicJwk(key);
+  try {
+    await getCrypto().subtle.importKey(
+      'jwk',
+      publicKey,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    );
+  } catch {
+    throw new TypeError('invalid P-256 public key point');
+  }
+}
+
 export async function createIdentity(): Promise<Identity> {
   const generated = await getCrypto().subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' },
@@ -407,7 +437,25 @@ export function encodeInvite(invite: Invite): string {
   return fragment;
 }
 
-export function decodeInvite(fragment: string): Invite | null {
+/**
+ * Creates unencoded invite material for a creator-owned room.
+ *
+ * This helper allocates only opaque invite material. The room owner remains
+ * responsible for deciding when to issue it and for calling `encodeInvite`.
+ */
+export function createInvite(roomId: string, creatorKey: JsonWebKey): Invite {
+  return validateInvite({
+    roomId,
+    creatorKey,
+    inviteId: encodeBase64Url(randomBytes(16)),
+    secret: randomBytes(32),
+  });
+}
+
+/**
+ * Decodes an invite fragment and validates its P-256 point through Web Crypto.
+ */
+export async function decodeInvite(fragment: string): Promise<Invite | null> {
   try {
     if (
       typeof fragment !== 'string' ||
@@ -432,12 +480,14 @@ export function decodeInvite(fragment: string): Invite | null {
     if (secret.byteLength !== 32) {
       return null;
     }
-    return validateInvite({
+    const invite = validateInvite({
       roomId: payload.roomId,
       creatorKey: payload.creatorKey,
       inviteId: payload.inviteId,
       secret,
     });
+    await validatePublicJwkPoint(invite.creatorKey);
+    return invite;
   } catch {
     return null;
   }

@@ -9,6 +9,7 @@ import {
   parseJsonUtf8,
   requireExactKeys,
   requireIdentifier,
+  requireKeyId,
   requireText,
   validatePublicJwk,
 } from './invite';
@@ -96,11 +97,26 @@ interface CompactJws {
 
 const es256Header = encodeBase64Url(encodeUtf8('{"alg":"ES256"}'));
 const hs256Header = encodeBase64Url(encodeUtf8('{"alg":"HS256"}'));
-const maxTokenBytes = 256 * 1024;
-const maxSdpBytes = 128 * 1024;
+const maxCompactTokenBytes = 256 * 1024;
+const maxSdpBytes = maxCompactTokenBytes;
 
 function invalid(message: string): never {
   throw new TypeError(message);
+}
+
+function requireCompactTokenSize(
+  headerSegment: string,
+  payloadSegment: string,
+  signatureBytes: number,
+): void {
+  const signatureSegmentBytes = Math.ceil((signatureBytes * 4) / 3);
+  const tokenBytes =
+    encodeUtf8(`${headerSegment}.${payloadSegment}`).byteLength +
+    1 +
+    signatureSegmentBytes;
+  if (tokenBytes > maxCompactTokenBytes) {
+    invalid('compact JWS exceeds size limit');
+  }
 }
 
 function parseJson(value: Uint8Array, field: string): unknown {
@@ -119,7 +135,7 @@ function parseCompactJws(
   if (
     typeof token !== 'string' ||
     token.length === 0 ||
-    encodeUtf8(token).byteLength > maxTokenBytes
+    encodeUtf8(token).byteLength > maxCompactTokenBytes
   ) {
     return invalid('invalid compact JWS');
   }
@@ -187,7 +203,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
         roomId,
         inviteId: requireIdentifier(input.inviteId, 'invite ID'),
         challengeId: requireIdentifier(input.challengeId, 'challenge ID'),
-        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+        guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
       };
     }
     case 'seat-reservation': {
@@ -201,7 +217,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
         type: 'seat-reservation',
         roomId,
         inviteId: requireIdentifier(input.inviteId, 'invite ID'),
-        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+        guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
         reservationId: requireIdentifier(input.reservationId, 'reservation ID'),
       };
     }
@@ -218,7 +234,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
         type: 'member',
         roomId,
         inviteId: requireIdentifier(input.inviteId, 'invite ID'),
-        guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+        guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
         memberId: requireIdentifier(input.memberId, 'member ID'),
         alias: requireText(input.alias, 'alias', 128),
         reservationId: requireIdentifier(input.reservationId, 'reservation ID'),
@@ -236,8 +252,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         type: 'offer',
         roomId,
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
-        fromKeyId: requireIdentifier(input.fromKeyId, 'sender key ID'),
-        toKeyId: requireIdentifier(input.toKeyId, 'recipient key ID'),
+        fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
+        toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };
     }
@@ -264,8 +280,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         type: 'answer',
         roomId,
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
-        fromKeyId: requireIdentifier(input.fromKeyId, 'sender key ID'),
-        toKeyId: requireIdentifier(input.toKeyId, 'recipient key ID'),
+        fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
+        toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
         offerHash,
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };
@@ -276,7 +292,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
         v: 1,
         type: 'room-end',
         roomId,
-        creatorKeyId: requireIdentifier(input.creatorKeyId, 'creator key ID'),
+        creatorKeyId: requireKeyId(input.creatorKeyId, 'creator key ID'),
       };
     }
     default:
@@ -327,6 +343,7 @@ export async function signFrame(
   const payloadSegment = encodeBase64Url(
     encodeUtf8(JSON.stringify(normalized)),
   );
+  requireCompactTokenSize(es256Header, payloadSegment, 64);
   const signingInput = encodeUtf8(`${es256Header}.${payloadSegment}`);
   const signature = new Uint8Array(
     await getCrypto().subtle.sign(
@@ -411,11 +428,11 @@ function parseJoinProof(
       type: 'join-proof',
       roomId: requireIdentifier(input.roomId, 'room ID'),
       inviteId: requireIdentifier(input.inviteId, 'invite ID'),
-      guestKeyId: requireIdentifier(input.guestKeyId, 'guest key ID'),
+      guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
       challengeToken: requireText(
         input.challengeToken,
         'challenge token',
-        maxTokenBytes,
+        maxCompactTokenBytes,
       ),
     },
   };
@@ -438,6 +455,14 @@ async function hmac(
   );
 }
 
+/**
+ * Creates the guest's HS256 proof for a creator-issued challenge.
+ *
+ * This helper deliberately does not authenticate the ES256 challenge
+ * signature: the guest must first call `verifyFrame(challengeToken,
+ * pinnedCreatorKey)`. The creator must later call `verifyInviteProof` with
+ * the exact pending challenge token it issued.
+ */
 export async function proveInvite(
   secret: Uint8Array,
   challengeToken: string,
@@ -447,7 +472,7 @@ export async function proveInvite(
     invalid('invite secret must be 32 bytes');
   }
   const challenge = parseChallengeToken(challengeToken);
-  const guestId = requireIdentifier(guestKeyId, 'guest key ID');
+  const guestId = requireKeyId(guestKeyId, 'guest key ID');
   if (challenge.guestKeyId !== guestId) {
     invalid('guest key ID does not match challenge');
   }
@@ -463,6 +488,7 @@ export async function proveInvite(
   const payloadSegment = encodeBase64Url(
     encodeUtf8(JSON.stringify(payload)),
   );
+  requireCompactTokenSize(hs256Header, payloadSegment, 32);
   const signingInput = encodeUtf8(`${hs256Header}.${payloadSegment}`);
   const key = await hmac(secret, signingInput, 'sign');
   const signature = new Uint8Array(
@@ -471,6 +497,12 @@ export async function proveInvite(
   return `${hs256Header}.${payloadSegment}.${encodeBase64Url(signature)}`;
 }
 
+/**
+ * Verifies a proof against the creator's stored pending challenge token.
+ *
+ * The caller remains responsible for validating that `challengeToken` was
+ * signed by the pinned creator with `verifyFrame` before using this result.
+ */
 export async function verifyInviteProof(
   secret: Uint8Array,
   proof: string,
@@ -482,7 +514,7 @@ export async function verifyInviteProof(
       return false;
     }
     const challenge = parseChallengeToken(challengeToken);
-    const guestId = requireIdentifier(guestKeyId, 'guest key ID');
+    const guestId = requireKeyId(guestKeyId, 'guest key ID');
     const parsed = parseJoinProof(proof);
     if (
       parsed.payload.challengeToken !== challengeToken ||
