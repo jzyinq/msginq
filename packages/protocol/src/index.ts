@@ -16,6 +16,11 @@ export {
   verifyInviteProof,
 } from './wire';
 export type {
+  AudienceRequestFrame,
+  AudienceAssignmentFrame,
+  ChatMessageFrame,
+  ReceiptFrame,
+  TypingFrame,
   AnswerFrame,
   DataFrame,
   GuestLeaveDataFrame,

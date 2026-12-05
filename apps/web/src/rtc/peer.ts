@@ -666,7 +666,14 @@ export function createPeer(options: PeerOptions): PeerSession {
 
   const dataFrameAllowed = (frame: DataFrame): boolean => {
     if (!authorityVerified) return false;
+    if (!authenticated) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
+    if (frame.type === 'audience-request' || frame.type === 'chat-message' || frame.type === 'typing') {
+      return options.localRole === 'creator' && options.remoteRole === 'guest';
+    }
+    if (frame.type === 'audience-assignment' || frame.type === 'receipt') {
+      return options.localRole === 'guest' && options.remoteRole === 'creator';
+    }
     if (frame.type === 'room-end') {
       return (
         remoteIsCreator &&
@@ -711,6 +718,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (
       terminal ||
       !ready ||
+      !authenticated ||
       typeof event.data !== 'string'
     ) {
       return;
@@ -1105,6 +1113,14 @@ export function createPeer(options: PeerOptions): PeerSession {
     }
     if (parsed.roomId !== options.roomId) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
+    if (
+      (parsed.type === 'audience-request' || parsed.type === 'chat-message' || parsed.type === 'typing') &&
+      !(options.localRole === 'guest' && options.remoteRole === 'creator')
+    ) return false;
+    if (
+      (parsed.type === 'audience-assignment' || parsed.type === 'receipt') &&
+      !(options.localRole === 'creator' && options.remoteRole === 'guest')
+    ) return false;
     if (parsed.type === 'room-end' && !('credential' in parsed)) {
       return false;
     }

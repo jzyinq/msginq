@@ -405,4 +405,23 @@ describe('wire protocol', () => {
     expect(() => parseSignal({ ...frame, keyId: 'not-a-key-id' })).toThrow();
     expect(() => parseSignal({ ...frame, connectionId: '' })).toThrow();
   });
+
+  it('parses bounded data-channel conversation frames and rejects them as signaling', () => {
+    const frames = [
+      { v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm1' },
+      { v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm1', recipients: ['a', 'b'] },
+      { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm1', toMemberId: 'b', text: 'hello' },
+      { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm1', authorMemberId: 'a', status: 'viewed' },
+      { v: 1, type: 'typing', roomId: 'room-1', typing: true },
+    ];
+    for (const frame of frames) {
+      expect(parseData(frame)).toEqual(frame);
+      expect(() => parseSignal(frame)).toThrow();
+    }
+    expect(() => parseData({ ...frames[1], recipients: ['a', 'a'] })).toThrow();
+    expect(() => parseData({ ...frames[1], recipients: ['a', 'b', 'c', 'd', 'e', 'f'] })).toThrow();
+    expect(() => parseData({ ...frames[2], authorMemberId: 'spoofed' })).toThrow();
+    expect(() => parseData({ ...frames[2], text: 'é'.repeat(4097) })).toThrow();
+    expect(() => parseData({ ...frames[4], authorMemberId: 'spoofed' })).toThrow();
+  });
 });
