@@ -64,6 +64,13 @@ class FakeConnection implements SignalingConnection {
 
 class FakeSignalingHub implements SignalingAdapter {
   public readonly commands: SignalingCommand[] = [];
+  public delayAdmission = false;
+  private delayedAdmission?: () => void;
+
+  public releaseAdmission(): void {
+    this.delayedAdmission?.();
+    this.delayedAdmission = undefined;
+  }
 
   private readonly connections = new Map<string, FakeConnection>();
 
@@ -287,13 +294,15 @@ class FakeSignalingHub implements SignalingAdapter {
         guest.admitted = true;
         guest.member = { ...member };
         guest.credential = String(command.token);
-        guest.connection.emit({
+        const deliver = (): void => guest.connection.emit({
           type: 'guest-admitted',
           roomId: this.roomId,
           guestKeyId: member.guestKeyId,
           member,
           credential: command.token,
         });
+        if (this.delayAdmission) this.delayedAdmission = deliver;
+        else deliver();
         return;
       }
       case 'signal':
@@ -372,7 +381,11 @@ class FakePeer implements PeerSession {
     ) {
       return true;
     }
-    this.remote?.options.onFrame?.(frame);
+    this.remote?.options.onFrame?.(
+      frame.type === 'welcome' && this.network.overrideWelcome
+        ? this.network.overrideWelcome
+        : frame,
+    );
     return true;
   }
 
@@ -393,6 +406,7 @@ class FakePeer implements PeerSession {
 
 class FakePeerNetwork {
   public suppressLivenessResponses = false;
+  public overrideWelcome?: DataFrame;
 
   public readonly sentFrames: DataFrame[] = [];
 
@@ -417,6 +431,10 @@ class FakePeerNetwork {
 
   public dropPair(): void {
     this.peers.at(0)?.close();
+  }
+
+  public deliverToGuest(frame: DataFrame): void {
+    this.peers.find((peer) => peer.options.localRole === 'guest')?.receive(frame);
   }
 }
 
@@ -478,6 +496,66 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('buffers the first Welcome until guest admission', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.delayAdmission = true;
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    hub.bindIdentity('guest-socket', guestIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, Date.now));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, Date.now));
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.sentFrames.some((frame) => frame.type === 'welcome')).toBe(true));
+    expect(guest.view().transcript).toEqual([]);
+    expect(guest.view().composer.available).toBe(false);
+    hub.releaseAdmission();
+    await vi.waitFor(() => expect(guest.view().transcript).toMatchObject([{ text: 'Opening' }]));
+    expect(guest.view().composer.available).toBe(true);
+    await creator.leave();
+  });
+
+  it('rejects a buffered Welcome whose signed member ID differs from admission', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.delayAdmission = true;
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    hub.bindIdentity('guest-socket', guestIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, Date.now));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    peers.overrideWelcome = {
+      v: 1,
+      type: 'welcome',
+      roomId: invite.roomId,
+      credential: await signFrame(creatorIdentity, {
+        v: 1, type: 'member', roomId: invite.roomId, inviteId: invite.inviteId,
+        guestKeyId: guestIdentity.keyId, memberId: 'other-member',
+        alias: 'guest', reservationId: 'reservation-1',
+      }),
+      openingMessage: 'wrong member',
+    };
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, Date.now));
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.sentFrames.some((frame) => frame.type === 'welcome')).toBe(true));
+    hub.releaseAdmission();
+    await vi.waitFor(() => expect(guest.view().people.some((person) => person.role === 'guest')).toBe(true));
+    expect(guest.view().transcript).toEqual([]);
+    expect(guest.view().composer.available).toBe(false);
+    const welcome = peers.sentFrames.find((frame) => frame.type === 'welcome');
+    if (!welcome) throw new Error('missing Welcome');
+    peers.deliverToGuest(welcome);
+    await vi.waitFor(() => expect(guest.view().transcript).toMatchObject([{ text: 'Opening' }]));
+    await creator.leave();
+  });
+
   it('creates guest admission before a synchronous join challenge can arrive', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();

@@ -594,6 +594,7 @@ export function createRoomSession(
       setPresence(participant.keyId, 'online');
       if (
         role === 'guest' &&
+        localMember !== undefined &&
         participant.role === 'creator' &&
         view.state === 'reconnecting'
       ) {
@@ -662,6 +663,7 @@ export function createRoomSession(
       if (state) state.lastReceivedAt = currentTime();
       return;
     }
+    if (role === 'guest' && !localMember) return;
     if (frame.type === 'roster') {
       await applyRoster(frame, participant);
       return;
@@ -922,7 +924,7 @@ export function createRoomSession(
   };
 
   const tickLiveness = (): void => {
-    if (roomTerminal || !identity || !roomId) return;
+    if (roomTerminal || !identity || !roomId || (role === 'guest' && !localMember)) return;
     const current = currentTime();
     for (const state of liveness.values()) {
       if (!state.peer.ready) continue;

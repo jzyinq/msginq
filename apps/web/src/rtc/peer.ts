@@ -780,7 +780,8 @@ export function createPeer(options: PeerOptions): PeerSession {
         credential.type !== 'member' ||
         credential.roomId !== options.roomId ||
         credential.guestKeyId !== options.localKeyId ||
-        credential.memberId !== (options.localMemberId ?? options.memberId) ||
+        (options.localMemberId !== undefined &&
+          credential.memberId !== options.localMemberId) ||
         credential.reservationId !== options.reservationId
       ) {
         return;

@@ -1235,6 +1235,115 @@ describe('authenticated relay-only peers', () => {
     await Promise.resolve();
     expect(received).toHaveLength(0);
 
+    const wrongMemberWelcome: DataFrame = {
+      v: 1,
+      type: 'welcome',
+      roomId: 'room-1',
+      credential: await signFrame(creator, { ...member, memberId: 'other-member' }),
+      openingMessage: 'wrong member',
+    };
+    connection.channel.receive(JSON.stringify(wrongMemberWelcome));
+    const welcome: DataFrame = {
+      v: 1,
+      type: 'welcome',
+      roomId: 'room-1',
+      credential: await signFrame(creator, member),
+      openingMessage: 'Welcome',
+    };
+    connection.channel.receive(JSON.stringify(welcome));
+    await vi.waitFor(() => expect(received).toEqual([welcome]));
+
+    const unsignedEnd: DataFrame = {
+      v: 1,
+      type: 'room-end',
+      roomId: 'room-1',
+      creatorKeyId: creator.keyId,
+    };
+    connection.channel.receive(JSON.stringify(unsignedEnd));
+    await Promise.resolve();
+    expect(peer.ready).toBe(true);
+
+    const end: DataFrame = {
+      ...unsignedEnd,
+      credential: await signFrame(creator, unsignedEnd),
+    };
+    connection.channel.receive(JSON.stringify(end));
+    await vi.waitFor(() => expect(peer.ready).toBe(false));
+    expect(received).toEqual([welcome, end]);
+    expect(peer.send(welcome)).toBe(false);
+  });
+
+  it('accepts a pinned Welcome for a provisional guest without substituting the creator member ID', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const received: DataFrame[] = [];
+    const peer = createPeer(
+      peerOptions(
+        guest.keyId,
+        creator.keyId,
+        creator.publicKey,
+        connection,
+        {
+          identity: guest,
+          localRole: 'guest',
+          remoteRole: 'creator',
+          creatorKeyId: creator.keyId,
+          creatorPublicKey: creator.publicKey,
+          reservationId: 'reservation-1',
+          onFrame: (frame: DataFrame) => {
+            received.push(frame);
+          },
+        } as never,
+      ),
+    );
+    const offer: OfferFrame = {
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'welcome-attempt',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      fromConnectionId: 'remote-socket',
+      toConnectionId: 'local-socket',
+      sdp: relaySdp,
+    };
+    await peer.acceptSignal(await routedOffer(creator, offer));
+    if (!connection.channel.onopen) {
+      connection.ondatachannel?.({
+        channel: connection.channel,
+      } as unknown as RTCDataChannelEvent);
+    }
+    connection.channel.open();
+    connection.relaySelected = true;
+    connection.emitConnectionState();
+    await vi.waitFor(() => expect(peer.ready).toBe(true));
+
+    const member = {
+      v: 1 as const,
+      type: 'member' as const,
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      memberId: 'guest-member',
+      alias: 'guest',
+      reservationId: 'reservation-1',
+    };
+    const otherCreator = await createIdentity();
+    const forgedWelcome: DataFrame = {
+      v: 1,
+      type: 'welcome',
+      roomId: 'room-1',
+      credential: await signFrame(otherCreator, member),
+      openingMessage: 'forged',
+    };
+    connection.channel.receive(JSON.stringify(forgedWelcome));
+    await Promise.resolve();
+    expect(received).toHaveLength(0);
+
     const welcome: DataFrame = {
       v: 1,
       type: 'welcome',
