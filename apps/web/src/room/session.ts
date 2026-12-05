@@ -501,7 +501,7 @@ export function createRoomSession(
     if (presence === 'offline' && !disconnectedAt.has(keyIdValue)) {
       disconnectedAt.set(keyIdValue, currentTime());
     } else if (presence === 'online') {
-      disconnectedAt.delete(keyIdValue);
+      clearDisconnectMarker(keyIdValue);
     }
     const nextState =
       role === 'guest' &&
@@ -828,7 +828,7 @@ export function createRoomSession(
   ): void => {
     if (roomTerminal || liveness.get(participant.keyId)?.peer !== peer) return;
     if (ready) {
-      disconnectedAt.delete(participant.keyId);
+      clearDisconnectMarker(participant.keyId);
       const state = liveness.get(participant.keyId);
       if (state) state.lastReceivedAt = currentTime();
       setPresence(participant.keyId, 'online');
@@ -1149,6 +1149,16 @@ export function createRoomSession(
     for (const messageId of receipts.recipientLeft(memberId)) {
       finishDeliveryIfResolved(messageId);
     }
+  };
+
+  const clearDisconnectMarker = (keyIdValue: string): void => {
+    const disconnected = disconnectedAt.get(keyIdValue);
+    if (disconnected !== undefined &&
+        currentTime() - disconnected >= reconnectWindowMs) {
+      const participant = participants.get(keyIdValue);
+      if (participant) markRecipientLeft(participant.memberId);
+    }
+    disconnectedAt.delete(keyIdValue);
   };
 
   const retryDelivery = (messageId: string): void => {

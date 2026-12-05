@@ -138,6 +138,23 @@ Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 test
   — PASS.
 - `git diff --check` — PASS.
 
+# Task 5 round 3 — expired lease on reconnect
+
+When a peer became ready, `handleReadyChange` directly removed the disconnect timestamp before the one-second outgoing retry tick could observe that its lease had expired. The next retry then treated the old fixed-audience message as eligible again. Presence updates also cleared disconnect timestamps, so both marker-removal paths now use `clearDisconnectMarker`: it resolves pending/sent receipts as `not-delivered` if the elapsed lease is expired, then clears the marker. In-lease reconnects retain the existing retry/cancellation behavior and may receive future messages as a current connected participant.
+
+## TDD evidence
+
+- RED: `npm exec -- vitest run apps/web/test/session.test.ts -t 'does not revive an expired outgoing message'` — failed as expected: receipt was `sent`, expected `not-delivered`, when the peer became ready 2,001 ms into a 2,000 ms lease and before the retry timer fired.
+- GREEN: `npm exec -- vitest run apps/web/test/session.test.ts -t 'does not revive an expired outgoing message|retries an unacknowledged message after stable-member reconnect'` — PASS, 2 tests. Covers no revived old handoff after expiry and preserved pre-expiry retry.
+
+## Verification
+
+- `npm exec -- vitest run apps/web/test/session.test.ts` — PASS, 1 file / 48 tests.
+- `npm test` — PASS, 16 files / 148 tests.
+- `npx tsc --noEmit` — PASS.
+- `npx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --skipLibCheck apps/web/src/room/session.ts` — PASS.
+- `git diff --check` — PASS.
+
 # Task 5 round 2 — targeted lease, capacity, and duplicate receipt fixes
 
 ## Changes

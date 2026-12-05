@@ -686,6 +686,32 @@ describe('creator-controlled room sessions', () => {
     }
   });
 
+  it('does not revive an expired outgoing message when the peer reconnects before retry tick', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, peers, now } = await connectedRoom(2_000);
+      peers.suppressReceipts = true;
+      await creator.send('Expired before reconnect');
+      const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
+      creatorPeer.close();
+      const handoffsBeforeReconnect = peers.sentFrames.filter((frame) =>
+        frame.type === 'chat-message' && frame.text === 'Expired before reconnect').length;
+      now.value += 2_001;
+      creatorPeer.activate();
+      await Promise.resolve();
+      expect(creator.view().transcript.find((entry) => entry.text === 'Expired before reconnect')
+        ?.receipts?.recipients[0].status).toBe('not-delivered');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(peers.sentFrames.filter((frame) =>
+        frame.type === 'chat-message' && frame.text === 'Expired before reconnect'))
+        .toHaveLength(handoffsBeforeReconnect);
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('expires only the unresolved message without treating it as delivered', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
