@@ -71,7 +71,11 @@ export interface AdmissionOptions {
 export interface Admission {
   createInvite(): { label: string; url: string };
   acceptProof(proof: string): Promise<ReservationResult>;
-  commit(inviteId: string, guestKeyId: string): Promise<Welcome>;
+  commit(
+    inviteId: string,
+    guestKeyId: string,
+    connectionId?: string,
+  ): Promise<Welcome>;
   /**
    * Guest-side only: verify the ES256 challenge against the creator key before
    * using the invite secret to produce the HS256 proof.
@@ -203,6 +207,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
   const invites = new Map<string, InviteState>();
   const labelsInUse = new Set<string>();
   const usedChallengeIds = new Set<string>();
+  const challengeAttempts = new Map<string, Promise<string>>();
   const serial = { mutation: Promise.resolve() };
 
   const createInvite = (): { label: string; url: string } => {
@@ -302,17 +307,31 @@ export function createAdmission(options: AdmissionOptions): Admission {
     ) {
       throw new Error('join challenge is not for this invite');
     }
+    const existingAttempt = challengeAttempts.get(verified.challengeId);
+    if (existingAttempt) {
+      return existingAttempt;
+    }
     if (usedChallengeIds.has(verified.challengeId)) {
       throw new Error('join challenge was already used');
     }
-    usedChallengeIds.add(verified.challengeId);
-    const proof = await proveInvite(
-      invite.secret,
-      challengeToken,
-      options.identity.keyId,
-    );
-    await options.emitProof?.(proof);
-    return proof;
+    const attempt = (async (): Promise<string> => {
+      const proof = await proveInvite(
+        invite.secret,
+        challengeToken,
+        options.identity.keyId,
+      );
+      await options.emitProof?.(proof);
+      usedChallengeIds.add(verified.challengeId);
+      return proof;
+    })();
+    challengeAttempts.set(verified.challengeId, attempt);
+    try {
+      return await attempt;
+    } finally {
+      if (challengeAttempts.get(verified.challengeId) === attempt) {
+        challengeAttempts.delete(verified.challengeId);
+      }
+    }
   };
 
   const acceptProof = (proof: string): Promise<ReservationResult> =>
@@ -374,11 +393,15 @@ export function createAdmission(options: AdmissionOptions): Admission {
   const commit = (
     inviteId: string,
     guestKeyId: string,
+    connectionId?: string,
   ): Promise<Welcome> =>
     serialize(serial, async () => {
       ensureCreator(options.role);
       requireIdentifier(inviteId, 'invite ID');
       requireIdentifier(guestKeyId, 'guest key ID');
+      if (connectionId !== undefined) {
+        requireIdentifier(connectionId, 'connection ID');
+      }
       const state = invites.get(inviteId);
       if (!state) throw new Error('invite is unknown');
       if (state.committedGuestKeyId) {
@@ -390,17 +413,22 @@ export function createAdmission(options: AdmissionOptions): Admission {
           throw new Error('committed invitation has no reservation');
         }
         const context = pending.reservation;
+        const currentContext =
+          connectionId === undefined || connectionId === context.connectionId
+            ? context
+            : { ...context, connectionId };
         if (
           (options.isSeatApproved &&
-            !(await options.isSeatApproved(context))) ||
+            !(await options.isSeatApproved(currentContext))) ||
           (options.isAuthenticatedRelay &&
-            !(await options.isAuthenticatedRelay(context)))
+            !(await options.isAuthenticatedRelay(currentContext)))
         ) {
           throw new Error('authenticated relay and approved seat are required');
         }
         if (!options.isSeatApproved || !options.isAuthenticatedRelay) {
           throw new Error('authenticated relay and approved seat are required');
         }
+        pending.reservation = currentContext;
         return state.welcome;
       }
 

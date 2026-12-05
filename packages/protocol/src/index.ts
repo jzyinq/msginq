@@ -26,4 +26,5 @@ export type {
   SignalFrame,
   SocketAuthFrame,
   SignedFrame,
+  WelcomeFrame,
 } from './wire';

@@ -2,10 +2,21 @@ import {
   createPeer,
   type PeerOptions,
   type PeerSession,
+  type PeerRole,
 } from './peer';
+
+export interface MeshRosterMember {
+  readonly memberId: string;
+  readonly keyId: string;
+  readonly role: PeerRole;
+}
 
 export interface MeshOptions {
   readonly peers?: readonly PeerOptions[];
+  readonly roster?: readonly MeshRosterMember[];
+  readonly localRole?: PeerRole;
+  readonly creatorKeyId?: string;
+  readonly creatorPublicKey?: JsonWebKey;
   readonly createPeer?: (options: PeerOptions) => PeerSession;
 }
 
@@ -23,7 +34,33 @@ export function createMesh(options: MeshOptions = {}): Mesh {
     if (sessions.has(peerOptions.memberId)) {
       throw new Error('member already has a peer session');
     }
-    const session = factory(peerOptions);
+    const rosterMember = options.roster?.find(
+      (member) => member.memberId === peerOptions.memberId,
+    );
+    if (options.roster && !rosterMember) {
+      throw new Error('peer is not in the creator roster');
+    }
+    if (
+      rosterMember &&
+      rosterMember.keyId !== peerOptions.remoteKeyId
+    ) {
+      throw new Error('peer key does not match the creator roster');
+    }
+    if (
+      rosterMember &&
+      peerOptions.remoteRole !== undefined &&
+      peerOptions.remoteRole !== rosterMember.role
+    ) {
+      throw new Error('peer role does not match the creator roster');
+    }
+    const session = factory({
+      ...peerOptions,
+      localRole: peerOptions.localRole ?? options.localRole,
+      remoteRole: peerOptions.remoteRole ?? rosterMember?.role,
+      creatorKeyId: peerOptions.creatorKeyId ?? options.creatorKeyId,
+      creatorPublicKey:
+        peerOptions.creatorPublicKey ?? options.creatorPublicKey,
+    });
     sessions.set(peerOptions.memberId, session);
     return session;
   };

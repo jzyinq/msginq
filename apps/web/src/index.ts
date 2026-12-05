@@ -1,10 +1,11 @@
 export { createMesh } from './rtc/mesh';
-export type { Mesh, MeshOptions } from './rtc/mesh';
+export type { Mesh, MeshOptions, MeshRosterMember } from './rtc/mesh';
 
 export { createPeer } from './rtc/peer';
 export type {
   PeerAuthenticationContext,
   PeerOptions,
+  PeerRole,
   PeerSession,
   RoutedSignal,
 } from './rtc/peer';

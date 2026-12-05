@@ -201,6 +201,43 @@ describe('wire protocol', () => {
     expect(() => parseData({ ...roomEnd, secret: 'invite-secret' })).toThrow();
   });
 
+  it('accepts only a bounded welcome data frame', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const member = {
+      v: 1 as const,
+      type: 'member' as const,
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      memberId: 'member-1',
+      alias: 'guest',
+      reservationId: 'reservation-1',
+    };
+    const welcome = {
+      v: 1 as const,
+      type: 'welcome' as const,
+      roomId: 'room-1',
+      credential: await signFrame(creator, member),
+      openingMessage: '',
+    };
+
+    expect(parseData(welcome)).toEqual(welcome);
+    expect(() =>
+      parseData({
+        ...welcome,
+        openingMessage: 'x'.repeat(8 * 1024 + 1),
+      }),
+    ).toThrow();
+    expect(() =>
+      parseData({
+        ...welcome,
+        credential: `${welcome.credential}${'x'.repeat(16 * 1024)}`,
+      }),
+    ).toThrow();
+    expect(() => parseData({ ...welcome, extra: true })).toThrow();
+  });
+
   it('binds authenticated socket proofs to the room, socket, challenge, key and role', async () => {
     const identity = await createIdentity();
     const frame = {

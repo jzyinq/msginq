@@ -44,6 +44,14 @@ export interface MemberFrame {
   readonly reservationId: string;
 }
 
+export interface WelcomeFrame {
+  readonly v: 1;
+  readonly type: 'welcome';
+  readonly roomId: string;
+  readonly credential: string;
+  readonly openingMessage: string;
+}
+
 export interface OfferFrame {
   readonly v: 1;
   readonly type: 'offer';
@@ -86,6 +94,7 @@ export type SignedFrame =
   | JoinChallengeFrame
   | SeatReservationFrame
   | MemberFrame
+  | WelcomeFrame
   | OfferFrame
   | AnswerFrame
   | RoomEndFrame
@@ -99,7 +108,7 @@ export type SignalFrame =
   | RoomEndFrame
   | SocketAuthFrame;
 
-export type DataFrame = MemberFrame | RoomEndFrame;
+export type DataFrame = MemberFrame | WelcomeFrame | RoomEndFrame;
 
 interface CompactJws {
   readonly signingInput: Uint8Array;
@@ -111,6 +120,8 @@ const es256Header = encodeBase64Url(encodeUtf8('{"alg":"ES256"}'));
 const hs256Header = encodeBase64Url(encodeUtf8('{"alg":"HS256"}'));
 const maxCompactTokenBytes = 256 * 1024;
 const maxSdpBytes = 128 * 1024;
+const maxWelcomeCredentialBytes = 16 * 1024;
+const maxWelcomeMessageBytes = 8 * 1024;
 
 function invalid(message: string): never {
   throw new TypeError(message);
@@ -252,6 +263,32 @@ function parseSignedFrame(input: unknown): SignedFrame {
         reservationId: requireIdentifier(input.reservationId, 'reservation ID'),
       };
     }
+    case 'welcome': {
+      const { roomId } = commonFrame(input, 'welcome', [
+        'credential',
+        'openingMessage',
+      ]);
+      const credential = requireText(
+        input.credential,
+        'welcome credential',
+        maxWelcomeCredentialBytes,
+      );
+      parseCompactJws(credential, 'ES256', 64);
+      if (
+        typeof input.openingMessage !== 'string' ||
+        encodeUtf8(input.openingMessage).byteLength > maxWelcomeMessageBytes ||
+        /[\u0000-\u001f\u007f]/u.test(input.openingMessage)
+      ) {
+        invalid('invalid welcome opening message');
+      }
+      return {
+        v: 1,
+        type: 'welcome',
+        roomId,
+        credential,
+        openingMessage: input.openingMessage,
+      };
+    }
     case 'offer': {
       const { roomId } = commonFrame(input, 'offer', [
         'attemptId',
@@ -334,15 +371,19 @@ function parseSignedFrame(input: unknown): SignedFrame {
 
 export function parseSignal(input: unknown): SignalFrame {
   const frame = parseSignedFrame(input);
-  if (frame.type === 'member') {
-    return invalid('member frames are data-channel only');
+  if (frame.type === 'member' || frame.type === 'welcome') {
+    return invalid('data-channel frame in signaling input');
   }
   return frame;
 }
 
 export function parseData(input: unknown): DataFrame {
   const frame = parseSignedFrame(input);
-  if (frame.type !== 'member' && frame.type !== 'room-end') {
+  if (
+    frame.type !== 'member' &&
+    frame.type !== 'welcome' &&
+    frame.type !== 'room-end'
+  ) {
     return invalid('unsupported data frame type');
   }
   return frame;

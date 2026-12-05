@@ -15,12 +15,14 @@ const defaultChannelLabel = 'room';
 const defaultGatherTimeoutMs = 15_000;
 
 type NegotiationFrame = OfferFrame | AnswerFrame;
+export type PeerRole = 'creator' | 'guest';
 
 export interface RoutedSignal {
   readonly token: string;
   readonly frame?: SignalFrame;
   readonly roomId?: string;
   readonly connectionId?: string;
+  readonly sourceConnectionId?: string;
 }
 
 export interface PeerAuthenticationContext {
@@ -51,6 +53,10 @@ export interface PeerOptions {
   readonly channelLabel?: string;
   readonly autoStart?: boolean;
   readonly allowIncomingOffer?: boolean;
+  readonly localRole?: PeerRole;
+  readonly remoteRole?: PeerRole;
+  readonly creatorKeyId?: string;
+  readonly creatorPublicKey?: JsonWebKey;
   readonly gatherTimeoutMs?: number;
   readonly connectionFactory?: (
     configuration: RTCConfiguration,
@@ -329,6 +335,59 @@ export function createPeer(options: PeerOptions): PeerSession {
     ((configuration: RTCConfiguration) => new RTCPeerConnection(configuration));
   const connection = factory(configurationFor(options));
   const localIsOfferer = options.localKeyId < options.remoteKeyId;
+  const roleContextConfigured =
+    options.localRole !== undefined ||
+    options.remoteRole !== undefined ||
+    options.creatorKeyId !== undefined ||
+    options.creatorPublicKey !== undefined;
+  if (
+    options.creatorKeyId !== undefined &&
+    (typeof options.creatorKeyId !== 'string' ||
+      options.creatorKeyId.length === 0)
+  ) {
+    invalid('invalid creator key ID');
+  }
+  if (
+    options.creatorPublicKey !== undefined &&
+    (!options.creatorPublicKey ||
+      typeof options.creatorPublicKey !== 'object')
+  ) {
+    invalid('invalid creator public key');
+  }
+  if (
+    options.localRole === 'creator' &&
+    options.creatorKeyId !== undefined &&
+    options.creatorKeyId !== options.localKeyId
+  ) {
+    invalid('creator key ID does not match local role');
+  }
+  if (
+    options.remoteRole === 'creator' &&
+    options.creatorKeyId !== undefined &&
+    options.creatorKeyId !== options.remoteKeyId
+  ) {
+    invalid('creator key ID does not match remote role');
+  }
+  const creatorKeyId =
+    options.creatorKeyId ??
+    (options.remoteRole === 'creator'
+      ? options.remoteKeyId
+      : options.localRole === 'creator'
+        ? options.localKeyId
+        : options.remoteKeyId);
+  const creatorPublicKey =
+    options.creatorPublicKey ??
+    (creatorKeyId === options.remoteKeyId
+      ? options.remotePublicKey
+      : undefined);
+  const remoteIsCreator =
+    !roleContextConfigured ||
+    options.remoteRole === 'creator' ||
+    (options.remoteRole === undefined && creatorKeyId === options.remoteKeyId);
+  const localIsCreator =
+    !roleContextConfigured ||
+    options.localRole === 'creator' ||
+    (options.localRole === undefined && creatorKeyId === options.localKeyId);
   const channelLabel = options.channelLabel ?? defaultChannelLabel;
   const gatherTimeoutMs = options.gatherTimeoutMs ?? defaultGatherTimeoutMs;
   if (
@@ -350,7 +409,20 @@ export function createPeer(options: PeerOptions): PeerSession {
   let ready = false;
   let relayCheckInFlight: Promise<void> | undefined;
   let readyCheckPending = false;
-  let authenticationInFlight: Promise<void> | undefined;
+  let authenticationInFlight: Promise<boolean> | undefined;
+  let lifecycle = 0;
+  const gatheringCancellations = new Set<() => void>();
+  let terminal = false;
+  let terminate: () => void = () => undefined;
+
+  const isLive = (generation: number): boolean =>
+    !closed && lifecycle === generation;
+
+  const requireLive = (generation: number): void => {
+    if (!isLive(generation)) {
+      throw new Error('peer is closed');
+    }
+  };
 
   const emitSignal = async (
     frame: NegotiationFrame,
@@ -375,8 +447,9 @@ export function createPeer(options: PeerOptions): PeerSession {
   };
 
   const refreshReady = async (): Promise<void> => {
+    const generation = lifecycle;
     if (
-      closed ||
+      !isLive(generation) ||
       !channel ||
       channel.readyState !== 'open' ||
       !remoteDescription
@@ -384,7 +457,9 @@ export function createPeer(options: PeerOptions): PeerSession {
       ready = false;
       return;
     }
-    relayVerified = await selectedPairIsRelay(connection);
+    const selectedRelay = await selectedPairIsRelay(connection);
+    if (!isLive(generation)) return;
+    relayVerified = selectedRelay;
     if (!relayVerified) {
       authenticated = false;
       ready = false;
@@ -403,33 +478,38 @@ export function createPeer(options: PeerOptions): PeerSession {
             channel,
           }),
         )
-          .then((result) => {
-            authenticated = result === true;
-          })
+          .then((result) => result === true)
           .catch(() => {
-            authenticated = false;
+            return false;
           })
           .finally(() => {
             authenticationInFlight = undefined;
           });
       }
-      await authenticationInFlight;
+      const authentication = authenticationInFlight;
+      if (!authentication) return;
+      const authenticatedResult = await authentication;
+      if (!isLive(generation)) return;
+      authenticated = authenticatedResult;
     } else {
       // The signed SDP is pinned to the remote identity and DTLS checks its
       // fingerprint before the data channel can open.
+      if (!isLive(generation)) return;
       authenticated = true;
     }
+    if (!isLive(generation)) return;
     ready = relayVerified && authenticated && channel.readyState === 'open';
   };
 
   const scheduleReadyCheck = (): void => {
+    if (closed) return;
     if (relayCheckInFlight) {
       readyCheckPending = true;
       return;
     }
     relayCheckInFlight = refreshReady().finally(() => {
       relayCheckInFlight = undefined;
-      if (readyCheckPending) {
+      if (!closed && readyCheckPending) {
         readyCheckPending = false;
         scheduleReadyCheck();
       }
@@ -452,16 +532,10 @@ export function createPeer(options: PeerOptions): PeerSession {
     channel = candidate;
     candidate.onopen = scheduleReadyCheck;
     candidate.onmessage = (event: MessageEvent): void => {
-      if (!ready || !options.onFrame || typeof event.data !== 'string') {
+      if (!ready || typeof event.data !== 'string') {
         return;
       }
-      try {
-        const frame = parseData(JSON.parse(event.data));
-        if (frame.roomId !== options.roomId) return;
-        void Promise.resolve(options.onFrame(frame)).catch(() => undefined);
-      } catch {
-        // Invalid or out-of-room application data is ignored.
-      }
+      void handleDataFrame(event).catch(() => undefined);
     };
     candidate.onclose = () => {
       ready = false;
@@ -469,6 +543,75 @@ export function createPeer(options: PeerOptions): PeerSession {
       authenticated = false;
     };
     scheduleReadyCheck();
+  };
+
+  const dataFrameAllowed = (frame: DataFrame): boolean => {
+    if (frame.type === 'room-end') {
+      return (
+        remoteIsCreator &&
+        frame.creatorKeyId === creatorKeyId
+      );
+    }
+    if (frame.type === 'welcome') {
+      return (
+        remoteIsCreator &&
+        (!roleContextConfigured || options.localRole === 'guest')
+      );
+    }
+    if (!remoteIsCreator) return false;
+    return (
+      !roleContextConfigured ||
+      options.localRole !== 'guest' ||
+      frame.guestKeyId === options.localKeyId
+    );
+  };
+
+  const handleDataFrame = async (event: MessageEvent): Promise<void> => {
+    if (
+      terminal ||
+      !ready ||
+      typeof event.data !== 'string'
+    ) {
+      return;
+    }
+    let frame: DataFrame;
+    try {
+      frame = parseData(JSON.parse(event.data));
+    } catch {
+      return;
+    }
+    if (frame.roomId !== options.roomId || !dataFrameAllowed(frame)) {
+      return;
+    }
+    const generation = lifecycle;
+    if (frame.type === 'welcome') {
+      if (!creatorPublicKey) return;
+      let credential: Awaited<ReturnType<typeof verifyFrame>>;
+      try {
+        credential = await verifyFrame(frame.credential, creatorPublicKey);
+      } catch {
+        return;
+      }
+      if (
+        !isLive(generation) ||
+        credential.type !== 'member' ||
+        credential.roomId !== options.roomId ||
+        credential.guestKeyId !== options.localKeyId
+      ) {
+        return;
+      }
+    }
+    if (frame.type === 'room-end') {
+      terminal = true;
+      try {
+        await options.onFrame?.(frame);
+      } finally {
+        terminate();
+      }
+      return;
+    }
+    if (!options.onFrame) return;
+    await options.onFrame(frame);
   };
 
   connection.ondatachannel = (event: RTCDataChannelEvent): void => {
@@ -493,16 +636,26 @@ export function createPeer(options: PeerOptions): PeerSession {
     await new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const previous = connection.onicegatheringstatechange;
+      let settled = false;
+      let cancel: () => void;
       const finish = (error?: Error): void => {
+        if (settled) return;
+        settled = true;
         if (timer) clearTimeout(timer);
-        connection.onicegatheringstatechange = previous;
+        gatheringCancellations.delete(cancel);
+        if (connection.onicegatheringstatechange === handler) {
+          connection.onicegatheringstatechange = previous;
+        }
         if (error) reject(error);
         else resolve();
       };
-      connection.onicegatheringstatechange = (event: Event): void => {
+      const handler = (event: Event): void => {
         previous?.call(connection, event);
         if (connection.iceGatheringState === 'complete') finish();
       };
+      cancel = () => finish(new Error('peer is closed'));
+      gatheringCancellations.add(cancel);
+      connection.onicegatheringstatechange = handler;
       timer = setTimeout(() => {
         finish(new Error('ICE gathering timed out'));
       }, gatherTimeoutMs);
@@ -510,14 +663,18 @@ export function createPeer(options: PeerOptions): PeerSession {
   };
 
   const startOffer = async (): Promise<void> => {
-    if (closed || pendingOffer) return;
+    const generation = lifecycle;
+    if (!isLive(generation) || pendingOffer) return;
     activeAttemptId ??= randomIdentifier();
     const offer = await connection.createOffer();
+    requireLive(generation);
     if (offer.type !== 'offer' || typeof offer.sdp !== 'string') {
       throw new Error('invalid local offer');
     }
     await connection.setLocalDescription(offer);
+    requireLive(generation);
     await waitForGathering();
+    requireLive(generation);
     const local = connection.localDescription;
     if (!local || local.type !== 'offer' || typeof local.sdp !== 'string') {
       throw new Error('missing gathered local offer');
@@ -533,13 +690,17 @@ export function createPeer(options: PeerOptions): PeerSession {
       sdp: local.sdp,
     };
     const token = await signSignal(frame);
+    requireLive(generation);
+    const hash = await offerHash(token);
+    requireLive(generation);
     pendingOffer = {
       attemptId: activeAttemptId,
       token,
       frame,
-      hash: await offerHash(token),
+      hash,
       answered: false,
     };
+    requireLive(generation);
     await emitSignal(frame, token);
   };
 
@@ -547,18 +708,23 @@ export function createPeer(options: PeerOptions): PeerSession {
     frame: OfferFrame,
     token: string,
   ): Promise<void> => {
-    if (closed) return;
+    const generation = lifecycle;
+    requireLive(generation);
     await connection.setRemoteDescription({
       type: 'offer',
       sdp: frame.sdp,
     });
+    requireLive(generation);
     remoteDescription = { type: 'offer', sdp: frame.sdp };
     const answer = await connection.createAnswer();
+    requireLive(generation);
     if (answer.type !== 'answer' || typeof answer.sdp !== 'string') {
       throw new Error('invalid local answer');
     }
     await connection.setLocalDescription(answer);
+    requireLive(generation);
     await waitForGathering();
+    requireLive(generation);
     const local = connection.localDescription;
     if (!local || local.type !== 'answer' || typeof local.sdp !== 'string') {
       throw new Error('missing gathered local answer');
@@ -574,7 +740,10 @@ export function createPeer(options: PeerOptions): PeerSession {
       offerHash: await offerHash(token),
       sdp: local.sdp,
     };
-    await emitSignal(answerFrame, await signSignal(answerFrame));
+    requireLive(generation);
+    const answerToken = await signSignal(answerFrame);
+    requireLive(generation);
+    await emitSignal(answerFrame, answerToken);
   };
 
   const acceptSignal = async (
@@ -586,9 +755,11 @@ export function createPeer(options: PeerOptions): PeerSession {
     let candidate: SignalFrame;
     let outerRoomId: string | undefined;
     let connectionId: string | undefined;
+    let sourceConnectionId: string | undefined;
     if (isRoutedSignal(input)) {
       token = input.token;
       connectionId = input.connectionId;
+      sourceConnectionId = input.sourceConnectionId;
       outerRoomId = input.roomId;
       candidate = input.frame ?? ({} as SignalFrame);
     } else {
@@ -619,15 +790,27 @@ export function createPeer(options: PeerOptions): PeerSession {
         frame = parsedVerified;
       }
     }
+    if (closed) throw new Error('peer is closed');
     if (!isNegotiationFrame(frame)) {
       throw new Error('unsupported peer signal');
     }
-    if (
-      connectionId !== undefined &&
-      options.remoteConnectionId !== undefined &&
-      connectionId !== options.remoteConnectionId
-    ) {
-      throw new Error('signaling connection mismatch');
+    if (options.remoteConnectionId !== undefined) {
+      if (
+        sourceConnectionId !== undefined &&
+        sourceConnectionId !== options.remoteConnectionId
+      ) {
+        throw new Error('signaling connection mismatch');
+      }
+      if (
+        sourceConnectionId === undefined &&
+        connectionId !== undefined &&
+        connectionId !== options.remoteConnectionId
+      ) {
+        throw new Error('signaling connection mismatch');
+      }
+      if (sourceConnectionId === undefined && connectionId === undefined) {
+        throw new Error('signaling connection context required');
+      }
     }
     if (
       (outerRoomId !== undefined && outerRoomId !== options.roomId) ||
@@ -677,12 +860,20 @@ export function createPeer(options: PeerOptions): PeerSession {
       type: 'answer',
       sdp: frame.sdp,
     });
+    if (closed) throw new Error('peer is closed');
     remoteDescription = { type: 'answer', sdp: frame.sdp };
     scheduleReadyCheck();
   };
 
   const send = (frame: DataFrame): boolean => {
-    if (!ready || !channel || channel.readyState !== 'open') return false;
+    if (
+      terminal ||
+      !ready ||
+      !channel ||
+      channel.readyState !== 'open'
+    ) {
+      return false;
+    }
     let parsed: DataFrame;
     try {
       parsed = parseData(frame);
@@ -690,6 +881,21 @@ export function createPeer(options: PeerOptions): PeerSession {
       return false;
     }
     if (parsed.roomId !== options.roomId) return false;
+    if (parsed.type === 'room-end') {
+      if (!localIsCreator || parsed.creatorKeyId !== creatorKeyId) return false;
+    } else if (parsed.type === 'welcome') {
+      if (
+        !localIsCreator ||
+        (roleContextConfigured && options.remoteRole === 'creator')
+      ) {
+        return false;
+      }
+    } else if (
+      !localIsCreator ||
+      (roleContextConfigured && parsed.guestKeyId !== options.remoteKeyId)
+    ) {
+      return false;
+    }
     try {
       channel.send(JSON.stringify(parsed));
       return true;
@@ -702,6 +908,11 @@ export function createPeer(options: PeerOptions): PeerSession {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    lifecycle += 1;
+    const cancellations = [...gatheringCancellations];
+    gatheringCancellations.clear();
+    connection.onicegatheringstatechange = null;
+    for (const cancel of cancellations) cancel();
     ready = false;
     relayVerified = false;
     authenticated = false;
@@ -711,6 +922,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       // The browser may already have closed the transport.
     }
   };
+  terminate = close;
 
   if (options.autoStart !== false && localIsOfferer) {
     queueMicrotask(() => {

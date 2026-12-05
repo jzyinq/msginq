@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createIdentity,
@@ -147,5 +147,108 @@ describe('single-use invite admission', () => {
     await expect(
       committedTab.commit(invite.inviteId, guest.keyId),
     ).rejects.toThrow();
+  });
+
+  it('retries a challenge after proof delivery fails and serializes success', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const creatorAdmission = createAdmission(await creatorOptions(creator));
+    const inviteLink = creatorAdmission.createInvite();
+    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    expect(invite).not.toBeNull();
+    if (!invite) throw new Error('invite did not decode');
+
+    let failDelivery = true;
+    let deliveries = 0;
+    let releaseDelivery!: () => void;
+    const deliveryStarted = new Promise<void>((resolve) => {
+      releaseDelivery = resolve;
+    });
+    const guestAdmission = createAdmission({
+      role: 'guest',
+      identity: guest,
+      invite,
+      emitProof: async () => {
+        deliveries += 1;
+        if (failDelivery) {
+          throw new Error('signaling disconnected');
+        }
+        await deliveryStarted;
+      },
+    });
+    const challenge = await creatorAdmission.issueChallenge(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+
+    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow(
+      'signaling disconnected',
+    );
+    failDelivery = false;
+    const first = guestAdmission.acceptChallenge(challenge);
+    const second = guestAdmission.acceptChallenge(challenge);
+    await vi.waitFor(() => expect(deliveries).toBe(2));
+    releaseDelivery();
+    const [firstProof, secondProof] = await Promise.all([first, second]);
+
+    expect(firstProof).toBe(secondProof);
+    expect(deliveries).toBe(2);
+    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow(
+      'already used',
+    );
+  });
+
+  it('rebinds a committed welcome retry to the current connection', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const contexts: string[] = [];
+    const creatorAdmission = createAdmission(
+      await creatorOptions(creator, {
+        verifyProofContext: (_proof, context) => {
+          contexts.push(`proof:${context.connectionId}`);
+          return true;
+        },
+        isSeatApproved: (context) => {
+          contexts.push(`seat:${context.connectionId}`);
+          return true;
+        },
+        isAuthenticatedRelay: (context) => {
+          contexts.push(`relay:${context.connectionId}`);
+          return true;
+        },
+      }),
+    );
+    const inviteLink = creatorAdmission.createInvite();
+    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    expect(invite).not.toBeNull();
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({
+      role: 'guest',
+      identity: guest,
+      invite,
+    });
+    const challenge = await creatorAdmission.issueChallenge(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+    const proof = await guestAdmission.acceptChallenge(challenge);
+    await creatorAdmission.acceptProof(proof);
+
+    const first = await creatorAdmission.commit(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-1',
+    );
+    const retry = await creatorAdmission.commit(
+      invite.inviteId,
+      guest.keyId,
+      'guest-socket-2',
+    );
+
+    expect(retry).toEqual(first);
+    expect(contexts).toContain('seat:guest-socket-2');
+    expect(contexts).toContain('relay:guest-socket-2');
   });
 });

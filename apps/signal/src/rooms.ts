@@ -1568,6 +1568,7 @@ class InMemoryRoomService implements RoomService {
       const verified = await this.verify(token, state.publicKey);
       if (
         verified.type === 'member' ||
+        verified.type === 'welcome' ||
         verified.type === 'socket-auth' ||
         verified.type === 'seat-reservation'
       ) {
@@ -1656,6 +1657,7 @@ class InMemoryRoomService implements RoomService {
         frame,
         state.role === 'creator',
         connectionId,
+        state.connectionId,
       );
       return;
     }
@@ -2176,11 +2178,13 @@ class InMemoryRoomService implements RoomService {
     frame: JoinChallengeFrame | OfferFrame | AnswerFrame,
     allowPendingRecipient = false,
     recipientConnectionId?: string,
+    sourceConnectionId?: string,
   ): void {
     const message = {
       roomId: room.roomId,
       token,
       frame,
+      ...(sourceConnectionId ? { sourceConnectionId } : {}),
     };
     if (recipientKeyId === room.creatorKeyId) {
       const creator = room.creatorConnectionId

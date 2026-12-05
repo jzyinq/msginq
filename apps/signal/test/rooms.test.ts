@@ -502,6 +502,10 @@ describe('in-memory signaling rooms', () => {
       }),
     });
     expect(messagesOf(guestSocket, 'signal')).toHaveLength(1);
+    expect(lastMessage(guestSocket)).toMatchObject({
+      type: 'signal',
+      sourceConnectionId: creatorSocket.id,
+    });
 
     await service.handle(creatorSocket, {
       v: 1,
