@@ -763,6 +763,7 @@ export function createRoomSession(
         role === 'guest'
           ? localReservationId
           : participant.reservationId,
+      remoteReservationId: participant.reservationId,
       localRole: role as 'creator' | 'guest',
       remoteRole: participant.role,
       creatorKeyId: creatorKeyId as string,
@@ -900,6 +901,7 @@ export function createRoomSession(
       participant.alias = entry.alias;
       participant.publicKey = entry.publicKey;
       participant.credential = entry.credential;
+      participant.reservationId = member.reservationId;
       participant.connectionId = entry.connectionId;
       participant.presence = existing?.presence ?? 'pending';
       participants.set(entry.keyId, participant);

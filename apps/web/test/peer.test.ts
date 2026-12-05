@@ -1485,6 +1485,44 @@ describe('authenticated relay-only peers', () => {
     expect(connection.remoteDescriptions).toHaveLength(0);
   });
 
+  it('validates a remote guest reservation independently of the local guest reservation', async () => {
+    const creator = await createIdentity();
+    const local = await createIdentity();
+    const remote = await createIdentity();
+    const credential = await signFrame(creator, {
+      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
+      guestKeyId: remote.keyId, memberId: 'member-1', alias: 'remote',
+      reservationId: 'remote-reservation',
+    });
+    const offer: OfferFrame = {
+      v: 1, type: 'offer', roomId: 'room-1', attemptId: 'guest-offer',
+      fromKeyId: remote.keyId, toKeyId: local.keyId,
+      fromConnectionId: 'remote-socket', toConnectionId: 'local-socket',
+      sdp: relaySdp,
+    };
+    const make = (remoteReservationId: string) => {
+      const connection = new FakePeerConnection({
+        iceTransportPolicy: 'relay', iceServers: [{ urls: 'turn:relay.example' }],
+      });
+      const peer = createPeer(peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+        identity: local, localRole: 'guest', remoteRole: 'guest',
+        creatorKeyId: creator.keyId, creatorPublicKey: creator.publicKey,
+        reservationId: 'local-reservation',
+        remoteReservationId,
+        rosterMember: { memberId: 'member-1', keyId: remote.keyId, role: 'guest', credential },
+      }));
+      return { peer, connection };
+    };
+    const valid = make('remote-reservation');
+    await valid.peer.acceptSignal(await routedOffer(remote, offer));
+    expect(valid.connection.remoteDescriptions).toHaveLength(1);
+    const invalid = make('wrong-reservation');
+    await expect(invalid.peer.acceptSignal(await routedOffer(remote, offer))).rejects.toThrow();
+    expect(invalid.connection.remoteDescriptions).toHaveLength(0);
+    valid.peer.close();
+    invalid.peer.close();
+  });
+
   it('rejects a roster entry without the matching creator-signed credential', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();

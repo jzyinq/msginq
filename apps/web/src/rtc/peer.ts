@@ -61,6 +61,7 @@ export interface PeerOptions {
   readonly localMemberId?: string;
   readonly attemptId?: string;
   readonly reservationId?: string;
+  readonly remoteReservationId?: string;
   readonly channelLabel?: string;
   readonly autoStart?: boolean;
   readonly allowIncomingOffer?: boolean;
@@ -397,6 +398,9 @@ export function createPeer(options: PeerOptions): PeerSession {
   if (options.reservationId !== undefined) {
     requireIdentifier(options.reservationId, 'reservation ID');
   }
+  if (options.remoteReservationId !== undefined) {
+    requireIdentifier(options.remoteReservationId, 'remote reservation ID');
+  }
   if (options.localMemberId !== undefined) {
     requireIdentifier(options.localMemberId, 'local member ID');
   }
@@ -492,8 +496,8 @@ export function createPeer(options: PeerOptions): PeerSession {
             member.roomId !== options.roomId ||
             member.guestKeyId !== options.rosterMember.keyId ||
             member.memberId !== options.rosterMember.memberId ||
-            (options.reservationId !== undefined &&
-              member.reservationId !== options.reservationId)
+            (options.remoteReservationId !== undefined &&
+              member.reservationId !== options.remoteReservationId)
           ) {
             throw new Error('creator-signed roster credential mismatch');
           }

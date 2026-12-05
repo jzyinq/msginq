@@ -412,6 +412,10 @@ class FakePeerNetwork {
 
   private readonly peers: FakePeer[] = [];
 
+  public optionsFor(remoteKeyId: string): PeerOptions | undefined {
+    return this.peers.find((peer) => peer.options.remoteKeyId === remoteKeyId)?.options;
+  }
+
   public create = (options: PeerOptions): PeerSession => {
     const peer = new FakePeer(options, this);
     for (const existing of this.peers) {
@@ -462,6 +466,7 @@ async function connectedRoom(): Promise<{
   hub: FakeSignalingHub;
   peers: FakePeerNetwork;
   now: { value: number };
+  creatorIdentity: Identity;
 }> {
   const creatorIdentity = await createIdentity();
   const guestIdentity = await createIdentity();
@@ -492,10 +497,47 @@ async function connectedRoom(): Promise<{
     authorId: creatorMember?.memberId,
     text: 'Opening',
   }]);
-  return { creator, guest, hub, peers, now };
+  return { creator, guest, hub, peers, now, creatorIdentity };
 }
 
 describe('creator-controlled room sessions', () => {
+  it('wires the verified remote roster reservation separately from the local reservation', async () => {
+    const { creator, guest, peers, creatorIdentity } = await connectedRoom();
+    const welcome = peers.sentFrames.find((frame) => frame.type === 'welcome');
+    if (!welcome || welcome.type !== 'welcome') throw new Error('missing Welcome');
+    const localMember = await verifyFrame(welcome.credential, creatorIdentity.publicKey);
+    if (localMember.type !== 'member') throw new Error('invalid Welcome');
+    const remote = await createIdentity();
+    const member = {
+      v: 1 as const, type: 'member' as const, roomId: 'room-1',
+      inviteId: 'invite-remote', guestKeyId: remote.keyId,
+      memberId: 'remote-member', alias: 'remote', reservationId: 'remote-reservation',
+    };
+    const credential = await signFrame(creatorIdentity, member);
+    const roster = {
+      v: 1 as const, type: 'roster' as const, roomId: 'room-1',
+      creatorKeyId: creatorIdentity.keyId, revision: 100,
+      members: [{
+        memberId: member.memberId, keyId: remote.keyId, role: 'guest' as const, alias: member.alias,
+        publicKey: remote.publicKey, connectionId: 'remote-socket', credential,
+      }],
+    };
+    peers.deliverToGuest({
+      v: 1, type: 'roster', roomId: 'room-1',
+      creatorKeyId: creatorIdentity.keyId, revision: roster.revision,
+      credential: await signFrame(creatorIdentity, roster),
+    });
+    await vi.waitFor(() => {
+      expect(peers.optionsFor(remote.keyId)).toMatchObject({
+        reservationId: localMember.reservationId,
+        remoteReservationId: 'remote-reservation',
+        rosterMember: { credential },
+      });
+    });
+    await guest.leave();
+    await creator.leave();
+  });
+
   it('buffers the first Welcome until guest admission', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();
