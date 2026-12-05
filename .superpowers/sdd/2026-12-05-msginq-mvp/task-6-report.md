@@ -42,3 +42,15 @@ Verification:
 - `git diff --check` and `git diff --cached --check`: exit 0.
 - Controlled local headless Chrome: redirected only `/signal` WebSocket to a refused loopback port; creator launch and a fresh retry both displayed the connection failure with the opening draft intact and no room controls. An initial uncontrolled attempt reached Vite's WebSocket and remained creating; the controlled test replaced it.
 - Self-reviewed the scoped diff. Guest admission/retry and consumed-link screens were not exercised in a browser; no live signaling, TURN, credentials, deployment or publishing were used.
+
+## Review fix 1b — receipt announcements and narrow room actions
+
+Added focused pure receipt presentation formatting: empty opener audiences show “Waiting for guests”; pending zero-handoff messages show “Sending”; handoffs and acknowledgements have distinct summaries; delivery/view counts and individual title-case statuses are explicit. The timeline politely announces message additions only, with typing in a separate polite status region so receipt updates do not repeat unrelated status. Room action buttons now sit in a wrapping flex group.
+
+TDD: `npm exec -- vitest run apps/web/test/receipt-presentation.test.ts` first failed because the formatter module did not exist; after implementation it passed (1 file, 2 tests).
+
+Verification:
+- `npm run check --workspace @msginq/web`: 0 errors, 0 warnings.
+- `npm run build --workspace @msginq/web`: exit 0.
+- `npm test`: 22 files, 162 tests passed.
+- `git diff --check`: exit 0.

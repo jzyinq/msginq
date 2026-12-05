@@ -174,8 +174,10 @@
       <section class="panel" role="status"><h1>Conversation ended</h1><p>This conversation is no longer available.</p></section>
     {:else}
       <section class="room"><div class="room-heading"><h1>Conversation</h1><p role="status">{view.state === 'waiting' ? 'Waiting for someone to join' : view.state === 'reconnecting' ? 'Reconnecting…' : view.state}</p>
-        {#if session && view.role === 'creator'}<button type="button" onclick={openInvite}>New single-use invite</button>{/if}
-        {#if session}<button onclick={() => { if (window.confirm(messageDraft.trim() ? 'Discard your draft and leave this conversation?' : 'Leave this conversation?')) void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+        <div class="room-actions" role="group" aria-label="Conversation actions">
+          {#if session && view.role === 'creator'}<button type="button" onclick={openInvite}>New single-use invite</button>{/if}
+          {#if session}<button onclick={() => { if (window.confirm(messageDraft.trim() ? 'Discard your draft and leave this conversation?' : 'Leave this conversation?')) void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+        </div>
         {#if inviteError}<p role="alert">{inviteError}</p>{/if}
         </div>
         {#if session}<div class="room-grid"><Conversation {view} {session} bind:draft={messageDraft} /><People {view} /></div>{/if}
@@ -188,6 +190,7 @@
 <style>
   .room-heading { padding:24px; }
   .room-heading h1 { font-size:1.55rem; }
+  .room-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .room-grid { display:grid; grid-template-columns:minmax(0,1fr) 248px; border-top:2px solid var(--line); }
   @media(max-width:700px) { .room-grid { grid-template-columns:1fr; } }
 </style>
