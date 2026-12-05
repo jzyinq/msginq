@@ -315,6 +315,8 @@ export function createRoomSession(
   const welcomeByGuest = new Map<string, Welcome>();
   const welcomeSent = new Set<string>();
   const guestAuthenticationGeneration = new Map<string, number>();
+  const ownsPeer = (peer: PeerSession): boolean =>
+    [...liveness.values()].some((state) => state.peer === peer);
 
   const currentTime = (): number => numberValue(now(), 'session clock');
 
@@ -544,22 +546,29 @@ export function createRoomSession(
 
   const sendRoster = async (peer: PeerSession): Promise<void> => {
     if (!identity || !roomId || role !== 'creator' || !peer.ready) return;
+    const epoch = roomEpoch;
+    const creatorIdentity = identity;
+    const rosterRoomId = roomId;
+    const revision = rosterRevision;
     const frame: RosterFrame = {
       v: 1,
       type: 'roster',
-      roomId,
-      creatorKeyId: identity.keyId,
-      revision: rosterRevision,
+      roomId: rosterRoomId,
+      creatorKeyId: creatorIdentity.keyId,
+      revision,
       members: rosterEntries(),
     };
-    const credential = await signFrame(identity, frame);
-    if (roomTerminal || !peer.ready) return;
+    const credential = await signFrame(creatorIdentity, frame);
+    if (
+      epoch !== roomEpoch || roomTerminal || roomId !== rosterRoomId ||
+      rosterRevision !== revision || !ownsPeer(peer) || !peer.ready
+    ) return;
     peer.send({
       v: 1,
       type: 'roster',
-      roomId,
-      creatorKeyId: identity.keyId,
-      revision: rosterRevision,
+      roomId: rosterRoomId,
+      creatorKeyId: creatorIdentity.keyId,
+      revision,
       credential,
     });
   };
@@ -644,6 +653,10 @@ export function createRoomSession(
   ): Promise<void> => {
     if (roomTerminal || !roomId || frame.roomId !== roomId ||
       liveness.get(participant.keyId)?.peer !== peer) return;
+    const epoch = roomEpoch;
+    const current = (): boolean =>
+      epoch === roomEpoch && !roomTerminal &&
+      liveness.get(participant.keyId)?.peer === peer;
     if (frame.type === 'room-end') {
       terminal();
       return;
@@ -656,6 +669,7 @@ export function createRoomSession(
       } catch {
         return;
       }
+      if (!current()) return;
       if (
         member.type !== 'member' ||
         member.roomId !== roomId ||
@@ -680,7 +694,7 @@ export function createRoomSession(
     }
     if (role === 'guest' && !localMember) return;
     if (frame.type === 'roster') {
-      await applyRoster(frame, participant);
+      await applyRoster(frame, participant, peer, epoch);
       return;
     }
     if (frame.type === 'guest-leave') {
@@ -715,9 +729,11 @@ export function createRoomSession(
         toKeyId: participant.keyId,
         nonce: frame.nonce,
       };
+      const credential = await signFrame(identity, response);
+      if (!current()) return;
       peer.send({
         ...response,
-        credential: await signFrame(identity, response),
+        credential,
       });
       return;
     }
@@ -862,6 +878,8 @@ export function createRoomSession(
   const applyRoster = async (
     frame: RosterDataFrame,
     creatorParticipant: Participant,
+    peer: PeerSession,
+    epoch: number,
   ): Promise<void> => {
     if (role !== 'guest' || !invite || !identity || frame.revision <= receivedRosterRevision) {
       return;
@@ -873,6 +891,10 @@ export function createRoomSession(
       return;
     }
     if (
+      epoch !== roomEpoch || roomTerminal ||
+      liveness.get(creatorParticipant.keyId)?.peer !== peer
+    ) return;
+    if (
       roster.type !== 'roster' ||
       roster.roomId !== roomId ||
       roster.creatorKeyId !== creatorKeyId ||
@@ -880,7 +902,6 @@ export function createRoomSession(
     ) {
       return;
     }
-    receivedRosterRevision = frame.revision;
     const seen = new Set<string>();
     for (const entry of roster.members) {
       let member: Awaited<ReturnType<typeof verifyFrame>>;
@@ -889,6 +910,10 @@ export function createRoomSession(
       } catch {
         return;
       }
+      if (
+        epoch !== roomEpoch || roomTerminal ||
+        liveness.get(creatorParticipant.keyId)?.peer !== peer
+      ) return;
       if (
         member.type !== 'member' ||
         member.roomId !== roomId ||
@@ -942,6 +967,11 @@ export function createRoomSession(
     if (creatorParticipant.presence !== 'online') {
       creatorParticipant.presence = 'online';
     }
+    if (
+      epoch !== roomEpoch || roomTerminal ||
+      liveness.get(creatorParticipant.keyId)?.peer !== peer
+    ) return;
+    receivedRosterRevision = frame.revision;
     publish(view.state);
   };
 

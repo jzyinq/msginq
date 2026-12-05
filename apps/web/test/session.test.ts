@@ -541,6 +541,56 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('does not send a signed liveness reply after its room is left', async () => {
+    const { guest, peers } = await connectedRoom();
+    const creatorPeer = peers.guestPeers()[0]!;
+    const send = vi.spyOn(creatorPeer, 'send');
+    const originalSign = crypto.subtle.sign.bind(crypto.subtle);
+    let release!: () => void;
+    let started!: () => void;
+    let delayFirstSign = true;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const sign = vi.spyOn(crypto.subtle, 'sign').mockImplementation(
+      async (...args: Parameters<SubtleCrypto['sign']>) => {
+        if (delayFirstSign) {
+          delayFirstSign = false;
+          started();
+          await delayed;
+        }
+        return originalSign(...args);
+      },
+    );
+    try {
+      const before = peers.sentFrames.filter(
+        (frame) => frame.type === 'liveness-response',
+      ).length;
+      const handling = creatorPeer.options.onFrame!({
+        v: 1,
+        type: 'liveness-challenge',
+        roomId: 'room-1',
+        fromKeyId: creatorPeer.options.remoteKeyId,
+        toKeyId: creatorPeer.options.localKeyId,
+        nonce: 'delayed-challenge',
+        credential: 'test',
+      });
+      await startedPromise;
+      await guest.leave();
+      release();
+      await handling;
+      expect(peers.sentFrames.filter(
+        (frame) => frame.type === 'liveness-response',
+      )).toHaveLength(before);
+      expect(send.mock.calls.some(([frame]) =>
+        frame.type === 'liveness-response',
+      )).toBe(false);
+    } finally {
+      release();
+      sign.mockRestore();
+      send.mockRestore();
+    }
+  });
+
   it('settles an abandoned identity entry without affecting the next room', async () => {
     const oldIdentity = await createIdentity();
     const newIdentity = await createIdentity();
