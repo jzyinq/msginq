@@ -493,6 +493,7 @@ function dependencies(
   signaling: SignalingAdapter,
   peers: FakePeerNetwork,
   now: () => number,
+  provisionalPeerTimeoutMs?: number,
 ): SessionDependencies {
   return {
     identity,
@@ -503,6 +504,7 @@ function dependencies(
     livenessIntervalMs: 1_000,
     livenessTimeoutMs: 3_000,
     reconnectWindowMs: 3_000,
+    provisionalPeerTimeoutMs,
   };
 }
 
@@ -602,6 +604,31 @@ describe('creator-controlled room sessions', () => {
     await vi.waitFor(() => expect(peer.ready).toBe(false));
     expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
     expect(creator.view().people.filter((person) => person.role === 'guest')).toHaveLength(0);
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('expires an unadmitted provisional peer and permits retry', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    peers.suppressPairing = true;
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, () => 1000, 20));
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000, 20));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(1));
+    const peer = peers.provisionalPeers()[0]!;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(peer.ready).toBe(false);
+    hub.notifyGuestAuthenticated('guest-socket');
+    await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(2));
+    expect(peers.provisionalPeers()[1]!.ready).toBe(false);
     await creator.leave();
     await guest.leave();
   });
