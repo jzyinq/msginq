@@ -4,9 +4,9 @@
 
 **Goal:** Build an account-free disposable chat with single-use invitations, relay-only encrypted group messaging, and per-person delivery and view receipts.
 
-**Architecture:** A static Svelte app runs the room and keeps its data in browser memory. A Node WebSocket service handles introduction and short-lived presence; coturn routes authenticated, browser-to-browser WebRTC data channels. The creator’s tab controls admission, the roster, and room closure.
+**Architecture:** A static Svelte app runs the room and keeps its data in browser memory. A Node WebSocket service handles introduction and short-lived presence; Cloudflare Realtime TURN routes authenticated, browser-to-browser WebRTC data channels in production, and coturn does so locally. The creator’s tab controls admission, the roster, and room closure.
 
-**Tech Stack:** Svelte 5, TypeScript, Vite, Tailwind CSS, Bits UI, Node.js LTS, `ws`, coturn, Web Crypto, `jose`, Zod, Vitest, and Playwright.
+**Tech Stack:** Svelte 5, TypeScript, Vite, Tailwind CSS, Bits UI, Node.js LTS, `ws`, Cloudflare Realtime TURN, coturn for local tests, Web Crypto, `jose`, Zod, Vitest, and Playwright.
 
 **Spec:** [2026-12-05-msginq-design.md](../specs/2026-12-05-msginq-design.md)
 
@@ -37,7 +37,7 @@
 |---|---|
 | `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore` | npm workspaces (`apps/*`, `packages/*`), locked dependencies, shared TypeScript settings, and local artifact exclusions |
 | `packages/protocol/src/{index,invite,wire}.ts` | Signed envelopes, invite parsing, and separate signaling / data-channel schemas |
-| `apps/signal/src/{index,rooms,turn}.ts` | HTTP/WebSocket entry point, in-memory leases and reservations, coturn credential issuance |
+| `apps/signal/src/{index,rooms,turn}.ts` | HTTP/WebSocket entry point, in-memory leases and reservations, local and hosted TURN credential issuance |
 | `apps/web/src/rtc/{peer,mesh}.ts` | Authenticated relay-only channel setup and pairwise routing |
 | `apps/web/src/room/{admission,session,receipts}.ts` | Invite redemption, creator-controlled room lifetime, roster, transcript, reliable delivery |
 | `apps/web/{index.html,vite.config.ts}`, `apps/web/src/{main.ts,App.svelte,app.css}` | Static entry point, top-level screen state, visual tokens and themes |
@@ -120,11 +120,12 @@ The creator issues a random challenge for a given join attempt, expires it after
 
 ### Task 7: Validate the complete app over TURN
 
-**Files:** `tests/e2e/{room,privacy}.spec.ts`, `playwright.config.ts`, `deploy/{compose.yml,turnserver.conf,Caddyfile,README.md}`; root test scripts.
+**Files:** `tests/e2e/{room,privacy}.spec.ts`, `playwright.config.ts`, `deploy/{compose.yml,turnserver.conf,Caddyfile,README.md}`; update TURN issuance in `apps/signal/src/{index,rooms,turn}.ts` and `apps/signal/test/turn.test.ts`; root test scripts.
 
 **Interfaces:** `npm run test:e2e` starts against the local relay-backed environment. Browser tests use isolated contexts and actual coturn, not a bypass for the relay requirement.
 
 - [ ] Write `single_use_invites_and_creator_shutdown`, `background_receives_before_viewing`, `same_tab_reconnect_keeps_relay_only`, `turn_unavailable_never_uses_direct_path`, and `preview_and_chat_do_not_persist_secrets`. Assert the exact used/ended screen copy, distinct aliases, relay candidate pairs before and after reconnect, no direct messaging when TURN is unavailable, no signaling payloads containing chat or invite secrets, and no persisted room data or third-party requests. Include a creator refresh while guests are still connected.
 - [ ] Run `npm run test:e2e`; document the missing local relay setup or failing checks before configuring it.
-- [ ] Wire up local and deployment services: HTTPS static app and WebSocket upgrade, authenticated coturn with UDP and a TURN/TLS endpoint on port 443, expiring credentials, quotas, and log minimization. Mount the built web assets read-only in the serving workload, without sharing that mount or deployment credentials with signaling or TURN. Keep TURN/TLS on a separate address if sharing port 443 would conflict with HTTPS. Configure app security headers including CSP and `Referrer-Policy: no-referrer`. Document how to run tests, check a restricted network, and verify real mobile browser behavior.
+- [ ] Keep authenticated coturn in the local test fixture. For hosted environments add a Cloudflare credential issuer alongside it. Use the `generate-ice-servers` endpoint, with a server-only key ID and secret, a bounded request timeout, and validated relay URLs for UDP and TLS on port 443. Issue and refresh credentials only for authorized room connections; bound issuance and reject provider failures without a direct fallback. Test the API contract with stubbed success and failure responses; no live provider key in automated tests.
+- [ ] Wire up the HTTPS static app and WebSocket upgrade with Cloudflare TURN as the hosted relay. Mount the built web assets read-only in the serving workload, without sharing that mount or deployment credentials with signaling or TURN. Configure CSP and `Referrer-Policy: no-referrer`. Document credential setup, usage monitoring, log minimization, and checks for restrictive networks and mobile browsers.
 - [ ] Run `npm test`, `npm run check --workspace @msginq/web`, `npm run build --workspace @msginq/web`, and `npm run test:e2e`; expect zero failures. Verify actual Safari/mobile and a UDP-blocked network with the runbook. Do not mark the app ready for public use until security review and the real-network checks are recorded. Commit `test: validate encrypted chat through coturn`.
