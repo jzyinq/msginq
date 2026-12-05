@@ -1,15 +1,43 @@
 import { request } from 'node:http';
 import { WebSocket } from 'ws';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  OutboundQueue,
   createSignalServer,
   isAllowedSignalOrigin,
   type SignalServer,
 } from '../src/index';
 
 const servers: SignalServer[] = [];
+
+interface DeferredTransport {
+  readyState: number;
+  readonly sent: string[];
+  readonly callbacks: Array<(error?: Error) => void>;
+  readonly closed: Array<{ code?: number; reason?: string }>;
+  send(data: string, callback: (error?: Error) => void): void;
+  close(code?: number, reason?: string): void;
+}
+
+function deferredTransport(): DeferredTransport {
+  const transport: DeferredTransport = {
+    readyState: WebSocket.OPEN,
+    sent: [],
+    callbacks: [],
+    closed: [],
+    send(data, callback) {
+      this.sent.push(data);
+      this.callbacks.push(callback);
+    },
+    close(code, reason) {
+      this.closed.push({ code, reason });
+      this.readyState = WebSocket.CLOSED;
+    },
+  };
+  return transport;
+}
 
 afterEach(async () => {
   await Promise.all(
@@ -95,5 +123,58 @@ describe('signaling HTTP entry point', () => {
       rejected.once('error', () => resolve());
       rejected.once('close', () => resolve());
     });
+  });
+});
+
+describe('signaling terminal transport', () => {
+  it('drains a queued terminal notification before closing', () => {
+    const transport = deferredTransport();
+    const queue = new OutboundQueue(
+      transport as unknown as WebSocket,
+      1,
+      1_024,
+      () => undefined,
+    );
+
+    queue.enqueue({ type: 'prior-frame' });
+    queue.closeAfter({ type: 'room-ended' }, 4002, 'room ended');
+
+    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: 'prior-frame' },
+    ]);
+    transport.callbacks.shift()?.();
+    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([
+      { type: 'prior-frame' },
+      { type: 'room-ended' },
+    ]);
+    expect(transport.closed).toHaveLength(0);
+
+    transport.callbacks.shift()?.();
+    expect(transport.closed).toEqual([
+      { code: 4002, reason: 'room ended' },
+    ]);
+  });
+
+  it('closes a stalled terminal operation at its deadline', () => {
+    vi.useFakeTimers();
+    try {
+      const transport = deferredTransport();
+      const queue = new OutboundQueue(
+        transport as unknown as WebSocket,
+        1,
+        1_024,
+        () => undefined,
+      );
+
+      queue.enqueue({ type: 'prior-frame' });
+      queue.closeAfter({ type: 'room-ended' }, 4002, 'room ended');
+      vi.advanceTimersByTime(251);
+
+      expect(transport.closed).toEqual([
+        { code: 4002, reason: 'room ended' },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

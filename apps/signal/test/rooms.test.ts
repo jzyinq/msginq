@@ -58,6 +58,7 @@ async function authenticate(
   identity: Identity,
   action: 'open' | 'resume' | 'join',
   roomId?: string,
+  inviteId = 'invite-0',
 ): Promise<string> {
   const command: SignalCommand =
     action === 'open'
@@ -71,6 +72,7 @@ async function authenticate(
       : {
           type: 'join',
           roomId: roomId ?? '',
+          inviteId,
           publicKey: identity.publicKey,
         };
   await service.handle(socket, command);
@@ -211,7 +213,14 @@ describe('in-memory signaling rooms', () => {
     for (const [index, guest] of guests.slice(0, 5).entries()) {
       const guestSocket = connection(`guest-${index}`);
       guestSockets.push(guestSocket);
-      await authenticate(service, guestSocket, guest, 'join', roomId);
+      await authenticate(
+        service,
+        guestSocket,
+        guest,
+        'join',
+        roomId,
+        `invite-${index}`,
+      );
       const admission = await memberToken(creator, roomId, guest, index);
       await service.handle(creatorSocket, { type: 'authorize', token: admission });
       expect(messagesOf(guestSocket, 'guest-admitted')).toHaveLength(1);
@@ -241,6 +250,7 @@ describe('in-memory signaling rooms', () => {
     await service.handle(guestSocket, {
       type: 'join',
       roomId,
+      inviteId: 'unavailable-invite',
       publicKey: guest.publicKey,
     });
     expect(lastMessage(guestSocket)).toMatchObject({
@@ -278,6 +288,7 @@ describe('in-memory signaling rooms', () => {
     await service.handle(afterEnd, {
       type: 'join',
       roomId: secondRoomId,
+      inviteId: 'after-end-invite',
       publicKey: guest.publicKey,
     });
     expect(lastMessage(afterEnd)).toMatchObject({
@@ -298,6 +309,7 @@ describe('in-memory signaling rooms', () => {
     await restarted.handle(guestSocket, {
       type: 'join',
       roomId: oldRoomId,
+      inviteId: 'restarted-invite',
       publicKey: guest.publicKey,
     });
 
@@ -430,6 +442,7 @@ describe('in-memory signaling rooms', () => {
     await service.handle(expiredGuestSocket, {
       type: 'join',
       roomId,
+      inviteId: 'expired-invite',
       publicKey: guest.publicKey,
     });
     expect(lastMessage(expiredGuestSocket)).toMatchObject({
@@ -511,6 +524,7 @@ describe('in-memory signaling rooms', () => {
     await service.handle(guestSocket, {
       type: 'join',
       roomId,
+      inviteId: 'invite-0',
       publicKey: guest.publicKey,
     });
     expect(lastMessage(guestSocket)).toMatchObject({
@@ -573,11 +587,13 @@ describe('in-memory signaling rooms', () => {
     await service.handle(guestSocket, {
       type: 'join',
       roomId: firstRoomId,
+      inviteId: 'first-invite',
       publicKey: guest.publicKey,
     });
     await service.handle(guestSocket, {
       type: 'join',
       roomId: secondRoomId,
+      inviteId: 'second-invite',
       publicKey: guest.publicKey,
     });
     expect(lastMessage(guestSocket)).toMatchObject({

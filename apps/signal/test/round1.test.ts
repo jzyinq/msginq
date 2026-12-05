@@ -64,7 +64,12 @@ async function authenticate(
     socket,
     action === 'open'
       ? { type: 'open', publicKey: identity.publicKey }
-      : { type: 'join', roomId: roomId ?? '', publicKey: identity.publicKey },
+      : {
+          type: 'join',
+          roomId: roomId ?? '',
+          inviteId: 'round1-invite-0',
+          publicKey: identity.publicKey,
+        },
   );
   const challenge = last(socket, 'socket-challenge');
   const token = await signFrame(identity, {
@@ -235,6 +240,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
     await service.handle(replacement, {
       type: 'join',
       roomId,
+      inviteId: 'round1-invite-0',
       publicKey: guest.publicKey,
     });
     const challenge = last(replacement, 'socket-challenge');
@@ -414,6 +420,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
     await service.handle(guestSocket, {
       type: 'join',
       roomId,
+      inviteId: 'round1-invite-0',
       publicKey: guest.publicKey,
     });
     const introduction = last(creatorSocket, 'guest-introduction');
@@ -428,7 +435,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
       v: 1,
       type: 'join-challenge',
       roomId,
-      inviteId: 'intro-invite',
+      inviteId: 'round1-invite-0',
       challengeId: 'intro-challenge',
       guestKeyId: guest.keyId,
     });

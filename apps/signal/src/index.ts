@@ -24,6 +24,7 @@ const defaultMaxInboundMessagesPerWindow = 60;
 const defaultInboundRateWindowMs = 1_000;
 const defaultMaxOutboundMessages = 128;
 const defaultMaxOutboundBytes = 512 * 1024;
+const terminalSendDeadlineMs = 250;
 const healthBody = '{"status":"ok"}';
 
 export interface SignalServerOptions extends RoomServiceOptions {
@@ -195,7 +196,12 @@ function isAuthenticatedMessage(message: SignalServerMessage): boolean {
   );
 }
 
-class OutboundQueue {
+interface OutboundItem {
+  readonly encoded: string;
+  readonly terminal?: boolean;
+}
+
+export class OutboundQueue {
   private readonly socket: WebSocket;
 
   private readonly maxMessages: number;
@@ -204,13 +210,26 @@ class OutboundQueue {
 
   private readonly onFailure: () => void;
 
-  private readonly queue: string[] = [];
+  private readonly queue: OutboundItem[] = [];
 
   private queuedBytes = 0;
 
   private pumping = false;
 
   private accepting = true;
+
+  private closing = false;
+
+  private terminal?: OutboundItem;
+
+  private terminalClose?: {
+    readonly code?: number;
+    readonly reason?: string;
+  };
+
+  private terminalInFlight = false;
+
+  private terminalTimer?: NodeJS.Timeout;
 
   public constructor(
     socket: WebSocket,
@@ -243,43 +262,124 @@ class OutboundQueue {
       this.fail();
       return;
     }
-    this.queue.push(encoded);
+    this.queue.push({ encoded });
     this.queuedBytes += bytes;
+    this.pump();
+  }
+
+  public closeAfter(
+    message: SignalServerMessage,
+    code?: number,
+    reason?: string,
+  ): void {
+    if (!this.accepting || this.closing) {
+      this.forceClose(code, reason);
+      return;
+    }
+    if (
+      this.socket.readyState !== WebSocket.OPEN &&
+      this.socket.readyState !== WebSocket.CONNECTING
+    ) {
+      this.forceClose(code, reason);
+      return;
+    }
+    let encoded: string;
+    try {
+      encoded = JSON.stringify(message);
+    } catch {
+      this.forceClose(code, reason);
+      return;
+    }
+    if (Buffer.byteLength(encoded) > this.maxBytes) {
+      this.forceClose(code, reason);
+      return;
+    }
+
+    this.accepting = false;
+    this.closing = true;
+    this.terminal = { encoded, terminal: true };
+    this.terminalClose = { code, reason };
+    this.terminalTimer = setTimeout(() => {
+      this.forceClose(code, reason);
+    }, terminalSendDeadlineMs);
+    this.terminalTimer.unref();
     this.pump();
   }
 
   public stop(): void {
     this.accepting = false;
+    this.closing = false;
+    if (this.terminalTimer) {
+      clearTimeout(this.terminalTimer);
+      this.terminalTimer = undefined;
+    }
     this.queue.length = 0;
     this.queuedBytes = 0;
+    this.terminal = undefined;
+    this.terminalClose = undefined;
+    this.terminalInFlight = false;
   }
 
   private pump(): void {
-    if (this.pumping || !this.accepting) {
+    if (this.pumping || (!this.accepting && !this.closing)) {
       return;
     }
-    const encoded = this.queue.shift();
-    if (encoded === undefined) {
+    const item =
+      this.queue.shift() ??
+      (this.terminal && !this.terminalInFlight
+        ? (() => {
+            this.terminalInFlight = true;
+            return this.terminal;
+          })()
+        : undefined);
+    if (item === undefined) {
       return;
     }
-    this.queuedBytes -= Buffer.byteLength(encoded);
+    if (!item.terminal) {
+      this.queuedBytes -= Buffer.byteLength(item.encoded);
+    }
     this.pumping = true;
     try {
-      this.socket.send(encoded, (error?: Error) => {
+      this.socket.send(item.encoded, (error?: Error) => {
         this.pumping = false;
         if (error) {
-          this.fail();
+          if (item.terminal) {
+            this.forceClose(
+              this.terminalClose?.code,
+              this.terminalClose?.reason,
+            );
+          } else {
+            this.fail();
+          }
           return;
         }
-        this.pump();
+        if (item.terminal) {
+          this.finishTerminal();
+        } else {
+          this.pump();
+        }
       });
     } catch {
       this.pumping = false;
-      this.fail();
+      if (item.terminal) {
+        this.forceClose(
+          this.terminalClose?.code,
+          this.terminalClose?.reason,
+        );
+      } else {
+        this.fail();
+      }
     }
   }
 
   private fail(): void {
+    if (this.closing) {
+      this.forceClose(
+        this.terminalClose?.code,
+        this.terminalClose?.reason,
+      );
+      return;
+    }
     if (!this.accepting) {
       return;
     }
@@ -289,6 +389,46 @@ class OutboundQueue {
     this.onFailure();
     try {
       this.socket.close(1013, 'outbound queue limit');
+    } catch {
+      // The transport may already be closing.
+    }
+  }
+
+  private finishTerminal(): void {
+    if (!this.closing) {
+      return;
+    }
+    const close = this.terminalClose;
+    if (this.terminalTimer) {
+      clearTimeout(this.terminalTimer);
+      this.terminalTimer = undefined;
+    }
+    this.closing = false;
+    this.terminal = undefined;
+    this.terminalClose = undefined;
+    this.terminalInFlight = false;
+    try {
+      this.socket.close(close?.code, close?.reason);
+    } catch {
+      // The transport may already have closed.
+    }
+  }
+
+  private forceClose(code?: number, reason?: string): void {
+    if (this.terminalTimer) {
+      clearTimeout(this.terminalTimer);
+      this.terminalTimer = undefined;
+    }
+    this.accepting = false;
+    this.closing = false;
+    this.queue.length = 0;
+    this.queuedBytes = 0;
+    this.terminal = undefined;
+    this.terminalClose = undefined;
+    this.terminalInFlight = false;
+    this.onFailure();
+    try {
+      this.socket.close(code, reason);
     } catch {
       // The transport may already be closing.
     }
@@ -456,6 +596,9 @@ export function createSignalServer(
           markAuthenticated();
         }
         outbound.enqueue(message);
+      },
+      closeAfterSend: (message, code, reason) => {
+        outbound.closeAfter(message, code, reason);
       },
       close: (code, reason) => {
         if (
