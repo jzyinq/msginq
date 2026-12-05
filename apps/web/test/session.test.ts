@@ -549,6 +549,41 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('tracks delivered separately from viewed and acknowledges a viewed message', async () => {
+    const { creator, guest } = await connectedRoom();
+    await guest.send('Receipt check');
+    const sent = guest.view().transcript.at(-1)!;
+    expect(sent.receipts).toMatchObject({ total: 1, delivered: 1, viewed: 0 });
+    const received = creator.view().transcript.at(-1)!;
+    expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({
+      delivered: 1, viewed: 0,
+    });
+    creator.markViewed(received.id, received.authorId);
+    expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({
+      delivered: 1, viewed: 1,
+    });
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('rejects foreign receipts and re-acknowledges duplicate messages without inserting them', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    await guest.send('Once');
+    const chat = peers.sentFrames.find((frame) => frame.type === 'chat-message')!;
+    if (chat.type !== 'chat-message') throw new Error('missing chat');
+    const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
+    const count = creator.view().transcript.length;
+    creatorPeer.receive({ v: 1, type: 'receipt', roomId: chat.roomId,
+      messageId: chat.messageId, authorMemberId: 'foreign', status: 'viewed' });
+    expect(guest.view().transcript.at(-1)?.receipts?.viewed).toBe(0);
+    creatorPeer.receive(chat);
+    expect(creator.view().transcript).toHaveLength(count);
+    expect(peers.sentFrames.filter((frame) => frame.type === 'receipt' &&
+      frame.messageId === chat.messageId)).toHaveLength(3);
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('sends an assigned guest message to its creator once and rejects creator-only replies', async () => {
     const { creator, guest, peers } = await connectedRoom();
     await expect(guest.send('Hello')).resolves.toBeUndefined();
