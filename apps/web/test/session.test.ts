@@ -582,8 +582,27 @@ describe('creator-controlled room sessions', () => {
       expect(peers.sentFrames.filter((frame) => frame.type === 'typing')).toHaveLength(1);
       expect(hub.commands.some((command) => JSON.stringify(command).includes('typing'))).toBe(false);
       expect(creator.view().typingMembers).toHaveLength(1);
+      expect(creator.view().people.find((person) => person.role === 'guest')?.typing).toBe(true);
       guest.setTyping(false);
+      guest.setTyping(false);
+      expect(peers.sentFrames.filter((frame) => frame.type === 'typing' && !frame.typing)).toHaveLength(1);
       vi.advanceTimersByTime(3_000);
+      expect(creator.view().typingMembers).toEqual([]);
+      expect(creator.view().people.find((person) => person.role === 'guest')?.typing).toBe(false);
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears local typing after an accepted send', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest } = await connectedRoom();
+      guest.setTyping(true);
+      await guest.send('Sent');
+      expect(guest.view().people.find((person) => person.role === 'guest')?.typing).toBe(false);
       expect(creator.view().typingMembers).toEqual([]);
       await creator.leave();
       await guest.leave();

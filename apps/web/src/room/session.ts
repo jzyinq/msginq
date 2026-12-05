@@ -443,7 +443,7 @@ export function createRoomSession(
         ? { inviteLabel: participant.inviteLabel }
         : {}),
       presence: participant.presence,
-      typing: false,
+      typing: typingExpiry.has(participant.keyId),
     }));
     const available = composerAvailable(nextState);
     view = {
@@ -968,6 +968,7 @@ export function createRoomSession(
         pending.reject(new Error('no-audience'));
       } else {
         startDelivery(frame.messageId, localMember!.memberId, pending.text, frame.recipients);
+        setTyping(false);
         pending.resolve();
       }
       return;
@@ -1113,6 +1114,37 @@ export function createRoomSession(
     outgoing.delete(messageId);
   };
 
+  const setTyping = (typing: boolean): void => {
+    if (roomTerminal || !identity || !roomId || view.state !== 'connected') return;
+    if (!typing && !typingActive) return;
+    typingActive = typing;
+    if (!typing && typingThrottle) {
+      clearTimeout(typingThrottle);
+      typingThrottle = undefined;
+    }
+    const broadcast = (): void => {
+      if (!identity || !roomId || roomTerminal) return;
+      const epoch = roomEpoch;
+      const room = roomId;
+      const localKeyId = identity.keyId;
+      for (const participant of participants.values()) {
+        if (participant.keyId === localKeyId || participant.presence !== 'online') continue;
+        const target = peers.get(peerKey(localKeyId, participant.keyId));
+        if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
+            epoch === roomEpoch && roomId === room) {
+          target.send({ v: 1, type: 'typing', roomId: room, typing });
+        }
+      }
+      if (typing && typingActive) {
+        typingThrottle = setTimeout(() => {
+          typingThrottle = undefined;
+          if (typingActive) broadcast();
+        }, 1_000);
+      }
+    };
+    if (!typing || !typingThrottle) broadcast();
+  };
+
   const markRecipientLeft = (memberId: string): void => {
     for (const messageId of receipts.recipientLeft(memberId)) {
       finishDeliveryIfResolved(messageId);
@@ -1176,6 +1208,7 @@ export function createRoomSession(
       const assigned = audienceAssignments.assign(identity.keyId, messageId, recipients);
       if (assigned.length === 0) throw new Error('no-audience');
       startDelivery(messageId, ownMemberId, messageText, assigned);
+      setTyping(false);
       return;
     }
     const creator = creatorKeyId ? peers.get(peerKey(identity.keyId, creatorKeyId)) : undefined;
@@ -2494,35 +2527,7 @@ export function createRoomSession(
     leave,
     send,
     markViewed,
-    setTyping(typing) {
-      if (roomTerminal || !identity || !roomId || view.state !== 'connected') return;
-      typingActive = typing;
-      if (!typing && typingThrottle) {
-        clearTimeout(typingThrottle);
-        typingThrottle = undefined;
-      }
-      const broadcast = (): void => {
-        if (!identity || !roomId || roomTerminal) return;
-        const epoch = roomEpoch;
-        const room = roomId;
-        const localKeyId = identity.keyId;
-        for (const participant of participants.values()) {
-          if (participant.keyId === localKeyId || participant.presence !== 'online') continue;
-          const target = peers.get(peerKey(localKeyId, participant.keyId));
-          if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
-              epoch === roomEpoch && roomId === room) {
-            target.send({ v: 1, type: 'typing', roomId: room, typing });
-          }
-        }
-        if (typing && typingActive) {
-          typingThrottle = setTimeout(() => {
-            typingThrottle = undefined;
-            if (typingActive) broadcast();
-          }, 1_000);
-        }
-      };
-      if (!typing || !typingThrottle) broadcast();
-    },
+    setTyping,
     view() {
       return view;
     },

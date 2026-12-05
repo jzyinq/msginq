@@ -136,4 +136,17 @@ Verification: `npm exec -- vitest run apps/web/test/session.test.ts` — 41 test
 - `npm test` — PASS, 16 files / 143 tests.
 - `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json`
   — PASS.
+- `git diff --check` — PASS. 
+
+# Task 5 review round 1e — typing state consistency and send cleanup
+
+`RoomPerson.typing` now derives from the same authenticated per-participant expiry map as the always-present `typingMembers`. Repeated `setTyping(false)` is a no-op unless a start is active, avoiding redundant stop frames. An accepted creator send or guest audience assignment clears local typing immediately; rejected sends leave typing untouched. The existing all-peer data-channel broadcast supports creator-to-guest and guest-to-guest typing where authenticated mesh peers exist. Offline and terminal cleanup retain the existing indicator/timer clearing behavior.
+
+Focused TDD:
+- RED: `npm exec -- vitest run apps/web/test/session.test.ts -t 'broadcasts throttled typing|clears local typing after an accepted send'` — 2 tests failed as expected: `RoomPerson.typing` remained false while the participant was typing, and successful send left the remote indicator set.
+- GREEN: same command — 1 file passed, 2 focused tests passed.
+
+Verification:
+- `npm test` — PASS, 16 files / 144 tests.
+- `npx tsc --noEmit --strict -p /tmp/opencode/msginq-round1-tsconfig.json` — PASS.
 - `git diff --check` — PASS.
