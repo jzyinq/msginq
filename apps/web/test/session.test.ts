@@ -549,6 +549,25 @@ async function connectedRoom(): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('sends an assigned guest message to its creator once and rejects creator-only replies', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    await expect(guest.send('Hello')).resolves.toBeUndefined();
+    expect(guest.view().transcript.at(-1)).toMatchObject({
+      text: 'Hello',
+      authorId: guest.view().people.find((person) => person.role === 'guest')?.memberId,
+    });
+    expect(creator.view().transcript.at(-1)).toMatchObject({ text: 'Hello' });
+    const chat = peers.sentFrames.find((frame) => frame.type === 'chat-message');
+    expect(chat).toMatchObject({ type: 'chat-message', text: 'Hello' });
+    if (!chat || chat.type !== 'chat-message') throw new Error('missing chat');
+    const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
+    creatorPeer.receive(chat);
+    expect(creator.view().transcript.filter((entry) => entry.text === 'Hello')).toHaveLength(1);
+    await guest.leave();
+    await expect(creator.send('No audience')).rejects.toThrow('no-audience');
+    await creator.leave();
+  });
+
   it('answers an authenticated guest audience request with fixed member IDs', async () => {
     const { creator, guest, peers, creatorIdentity } = await connectedRoom();
     const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;

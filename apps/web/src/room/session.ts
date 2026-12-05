@@ -72,7 +72,7 @@ export interface RoomTranscriptEntry {
   readonly id: string;
   readonly authorId: string;
   readonly text: string;
-  readonly kind: 'opening';
+  readonly kind: 'opening' | 'chat';
 }
 
 export interface RoomComposerView {
@@ -110,6 +110,7 @@ export interface RoomSession {
   invite(): { label: string; url: string };
   leave(): Promise<void>;
   view(): RoomView;
+  send(text: string): Promise<void>;
 }
 
 interface Participant {
@@ -315,6 +316,13 @@ export function createRoomSession(
   const listeners = new Set<(state: RoomView) => void>();
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
+  const pendingSends = new Map<string, {
+    resolve: () => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+    text: string;
+  }>();
+  const receivedMessages = new Set<string>();
   const disconnectedAt = new Map<string, number>();
   const pendingGuests = new Map<string, PendingGuest>();
   const reservations = new Map<string, ReservationResult>();
@@ -487,6 +495,12 @@ export function createRoomSession(
   };
 
   const clearRoomState = (): void => {
+    for (const pending of pendingSends.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('room-ended'));
+    }
+    pendingSends.clear();
+    receivedMessages.clear();
     const closingMesh = mesh;
     mesh = undefined;
     if (livenessTimer) {
@@ -830,6 +844,35 @@ export function createRoomSession(
       }
       return;
     }
+    if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected') {
+      if (role !== 'guest' || participant.role !== 'creator') return;
+      const pending = pendingSends.get(frame.messageId);
+      if (!pending) return;
+      pendingSends.delete(frame.messageId);
+      clearTimeout(pending.timer);
+      if (frame.type === 'audience-rejected') {
+        pending.reject(new Error(frame.reason));
+      } else if (frame.recipients.length === 0) {
+        pending.reject(new Error('no-audience'));
+      } else {
+        appendChat(frame.messageId, localMember!.memberId, pending.text);
+        for (const memberId of frame.recipients) {
+          const recipient = [...participants.values()].find((item) => item.memberId === memberId);
+          const target = recipient && peers.get(peerKey(identity!.keyId, recipient.keyId));
+          if (target?.ready && target.authenticated && ownsPeer(target)) {
+            target.send({ v: 1, type: 'chat-message', roomId: roomId!, messageId: frame.messageId, toMemberId: memberId, text: pending.text });
+          }
+        }
+        pending.resolve();
+      }
+      return;
+    }
+    if (frame.type === 'chat-message') {
+      const ownMemberId = role === 'creator' ? identity?.keyId : localMember?.memberId;
+      if (frame.toMemberId !== ownMemberId) return;
+      appendChat(frame.messageId, participant.memberId, frame.text);
+      return;
+    }
     if (frame.type === 'roster') {
       await applyRoster(frame, participant, peer, epoch);
       return;
@@ -896,6 +939,66 @@ export function createRoomSession(
         }
       }
     }
+  };
+
+  const appendChat = (messageId: string, authorId: string, messageText: string): void => {
+    const key = `${authorId}\u0000${messageId}`;
+    if (receivedMessages.has(key)) return;
+    receivedMessages.add(key);
+    view = { ...view, transcript: [...view.transcript, {
+      id: messageId, authorId, text: messageText, kind: 'chat',
+    }] };
+    publish(view.state);
+  };
+
+  const send = async (messageText: string): Promise<void> => {
+    if (typeof messageText !== 'string' || !messageText.trim() ||
+        new TextEncoder().encode(messageText).byteLength > 8192) {
+      throw new Error('invalid-text');
+    }
+    if (roomTerminal || view.state !== 'connected' || !identity || !roomId || !role) {
+      throw new Error('inactive-room');
+    }
+    const ownMemberId = role === 'creator'
+      ? identity.keyId
+      : localMember?.memberId;
+    if (!ownMemberId) throw new Error('inactive-room');
+    const messageId = randomIdentifier();
+    if (role === 'creator') {
+      const recipients = [...participants.values()]
+        .filter((member) => member.keyId !== identity!.keyId &&
+          member.connectionId !== undefined &&
+          (member.presence === 'online' || disconnectedAt.has(member.keyId)))
+        .map((member) => member.memberId);
+      const assigned = audienceAssignments.assign(identity.keyId, messageId, recipients);
+      if (assigned.length === 0) throw new Error('no-audience');
+      appendChat(messageId, ownMemberId, messageText);
+      for (const memberId of assigned) {
+        const recipient = [...participants.values()].find((item) => item.memberId === memberId);
+        const target = recipient && peers.get(peerKey(identity.keyId, recipient.keyId));
+        if (target?.ready && target.authenticated && ownsPeer(target)) {
+          target.send({ v: 1, type: 'chat-message', roomId, messageId, toMemberId: memberId, text: messageText });
+        }
+      }
+      return;
+    }
+    const creator = creatorKeyId ? peers.get(peerKey(identity.keyId, creatorKeyId)) : undefined;
+    if (!creator?.ready || !creator.authenticated || !ownsPeer(creator) ||
+        pendingSends.size >= 100) {
+      throw new Error(pendingSends.size >= 100 ? 'send-queue-full' : 'inactive-room');
+    }
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingSends.delete(messageId);
+        reject(new Error('audience-timeout'));
+      }, 30_000);
+      pendingSends.set(messageId, { resolve, reject, timer, text: messageText });
+      if (!creator.send({ v: 1, type: 'audience-request', roomId, messageId })) {
+        pendingSends.delete(messageId);
+        clearTimeout(timer);
+        reject(new Error('inactive-room'));
+      }
+    });
   };
 
   const addPeer = (participant: Participant): PeerSession | undefined => {
@@ -2185,6 +2288,7 @@ export function createRoomSession(
       return material;
     },
     leave,
+    send,
     view() {
       return view;
     },
