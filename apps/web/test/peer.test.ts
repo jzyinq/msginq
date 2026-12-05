@@ -1,0 +1,509 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createIdentity,
+  signFrame,
+  type DataFrame,
+  type OfferFrame,
+  type SignalFrame,
+} from '@msginq/protocol';
+
+import {
+  createPeer,
+  type PeerAuthenticationContext,
+  type PeerOptions,
+  type RoutedSignal,
+} from '../src/rtc/peer';
+import { createMesh } from '../src/rtc/mesh';
+
+const relaySdp = [
+  'v=0',
+  'o=- 1 1 IN IP4 0.0.0.0',
+  's=-',
+  't=0 0',
+  'a=ice-ufrag:ufrag',
+  'a=ice-pwd:password',
+  'a=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF',
+  'a=mid:0',
+  'a=candidate:1 1 UDP 1 192.0.2.1 50000 typ relay',
+  'a=end-of-candidates',
+  '',
+].join('\r\n');
+
+class FakeDataChannel {
+  public readonly label: string;
+
+  public readonly sent: string[] = [];
+
+  public readyState: RTCDataChannelState = 'connecting';
+
+  public onopen: (() => void) | null = null;
+
+  public onclose: (() => void) | null = null;
+
+  public onmessage: ((event: MessageEvent) => void) | null = null;
+
+  public constructor(label: string) {
+    this.label = label;
+  }
+
+  public send(value: string): void {
+    if (this.readyState !== 'open') {
+      throw new Error('channel is not open');
+    }
+    this.sent.push(value);
+  }
+
+  public open(): void {
+    this.readyState = 'open';
+    this.onopen?.();
+  }
+
+  public receive(value: string): void {
+    this.onmessage?.({ data: value } as MessageEvent);
+  }
+
+  public close(): void {
+    this.readyState = 'closed';
+    this.onclose?.();
+  }
+}
+
+class FakePeerConnection {
+  public readonly remoteDescriptions: RTCSessionDescriptionInit[] = [];
+
+  public remoteDescriptionStarted = 0;
+
+  public remoteDescriptionGate: Promise<void> | undefined;
+
+  public readonly channel = new FakeDataChannel('room');
+
+  public readonly configuration: RTCConfiguration;
+
+  public connectionState: RTCPeerConnectionState = 'new';
+
+  public iceConnectionState: RTCIceConnectionState = 'new';
+
+  public iceGatheringState: RTCIceGatheringState = 'complete';
+
+  public localDescription: RTCSessionDescriptionInit | null = null;
+
+  public ondatachannel: ((event: RTCDataChannelEvent) => void) | null = null;
+
+  public onconnectionstatechange: (() => void) | null = null;
+
+  public oniceconnectionstatechange: (() => void) | null = null;
+
+  public relaySelected = false;
+
+  public constructor(configuration: RTCConfiguration) {
+    this.configuration = configuration;
+  }
+
+  public createDataChannel(
+    label: string,
+    _options?: RTCDataChannelInit,
+  ): RTCDataChannel {
+    if (label !== this.channel.label) {
+      throw new Error('unexpected channel');
+    }
+    return this.channel as unknown as RTCDataChannel;
+  }
+
+  public async createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'answer', sdp: relaySdp };
+  }
+
+  public async createOffer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'offer', sdp: relaySdp };
+  }
+
+  public async setLocalDescription(
+    description: RTCSessionDescriptionInit,
+  ): Promise<void> {
+    this.localDescription = description;
+  }
+
+  public async setRemoteDescription(
+    description: RTCSessionDescriptionInit,
+  ): Promise<void> {
+    if (this.remoteDescriptionGate) {
+      this.remoteDescriptionStarted += 1;
+      await this.remoteDescriptionGate;
+    }
+    this.remoteDescriptions.push(description);
+  }
+
+  public async getStats(): Promise<RTCStatsReport> {
+    const stats = new Map<string, RTCStats>();
+    stats.set('pair', {
+      id: 'pair',
+      type: 'candidate-pair',
+      state: this.relaySelected ? 'succeeded' : 'in-progress',
+      nominated: this.relaySelected,
+      selected: this.relaySelected,
+      localCandidateId: 'local',
+      remoteCandidateId: 'remote',
+    } as unknown as RTCStats);
+    stats.set('local', {
+      id: 'local',
+      type: 'local-candidate',
+      candidateType: this.relaySelected ? 'relay' : 'host',
+    } as unknown as RTCStats);
+    stats.set('remote', {
+      id: 'remote',
+      type: 'remote-candidate',
+      candidateType: this.relaySelected ? 'relay' : 'srflx',
+    } as unknown as RTCStats);
+    return stats as unknown as RTCStatsReport;
+  }
+
+  public close(): void {
+    this.connectionState = 'closed';
+    this.channel.close();
+  }
+
+  public emitConnectionState(): void {
+    this.onconnectionstatechange?.();
+    this.oniceconnectionstatechange?.();
+  }
+}
+
+function peerOptions(
+  localKeyId: string,
+  remoteKeyId: string,
+  remotePublicKey: JsonWebKey,
+  connection: FakePeerConnection,
+  overrides: Partial<PeerOptions> = {},
+): PeerOptions {
+  return {
+    roomId: 'room-1',
+    memberId: 'member-1',
+    localKeyId,
+    remoteKeyId,
+    remotePublicKey,
+    iceServers: [{ urls: 'turn:relay.example' }],
+    connectionFactory: () => connection as unknown as RTCPeerConnection,
+    autoStart: false,
+    allowIncomingOffer: true,
+    ...overrides,
+  };
+}
+
+async function hashToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(token),
+  );
+  let binary = '';
+  for (const byte of new Uint8Array(digest)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary)
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+async function routedOffer(
+  identity: Awaited<ReturnType<typeof createIdentity>>,
+  frame: OfferFrame,
+  alteredFrame?: SignalFrame,
+): Promise<RoutedSignal> {
+  const token = await signFrame(identity, frame);
+  return {
+    token,
+    frame: alteredFrame ?? frame,
+  };
+}
+
+describe('authenticated relay-only peers', () => {
+  it('indexes and closes pair sessions by member ID', () => {
+    const closed: string[] = [];
+    const mesh = createMesh({
+      createPeer: (options) => ({
+        memberId: options.memberId,
+        attemptId: undefined,
+        ready: false,
+        relayVerified: false,
+        authenticated: false,
+        acceptSignal: async () => undefined,
+        send: () => false,
+        close: () => {
+          closed.push(options.memberId);
+        },
+      }),
+    });
+
+    const first = mesh.add({ memberId: 'member-1' } as PeerOptions);
+    expect(mesh.get('member-1')).toBe(first);
+    expect(mesh.get('missing')).toBeUndefined();
+    mesh.close();
+    expect(closed).toEqual(['member-1']);
+    expect(mesh.get('member-1')).toBeUndefined();
+  });
+
+  it('accepts at most one answer for a pending offer', async () => {
+    let local = await createIdentity();
+    let remote = await createIdentity();
+    if (local.keyId > remote.keyId) {
+      [local, remote] = [remote, local];
+    }
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    let releaseRemoteDescription!: () => void;
+    connection.remoteDescriptionGate = new Promise<void>((resolve) => {
+      releaseRemoteDescription = resolve;
+    });
+    let sentOffer: RoutedSignal | undefined;
+    const peer = createPeer(
+      peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+        identity: local,
+        autoStart: true,
+        onSignal: (signal) => {
+          sentOffer = signal;
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(sentOffer).toBeDefined());
+    if (!sentOffer?.frame || sentOffer.frame.type !== 'offer') {
+      throw new Error('offer was not emitted');
+    }
+    const answer: SignalFrame = {
+      v: 1,
+      type: 'answer',
+      roomId: 'room-1',
+      attemptId: sentOffer.frame.attemptId,
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+      offerHash: await hashToken(sentOffer.token),
+      sdp: relaySdp,
+    };
+    const routed = {
+      token: await signFrame(remote, answer),
+      frame: answer,
+    };
+
+    const resultsPromise = Promise.allSettled([
+      peer.acceptSignal(routed),
+      peer.acceptSignal(routed),
+    ]);
+    await vi.waitFor(() => expect(connection.remoteDescriptionStarted).toBe(1));
+    releaseRemoteDescription();
+    const results = await resultsPromise;
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(connection.remoteDescriptions).toHaveLength(1);
+  });
+
+  it('rejects an incoming offer from the non-originating side', async () => {
+    let local = await createIdentity();
+    let remote = await createIdentity();
+    if (local.keyId > remote.keyId) {
+      [local, remote] = [remote, local];
+    }
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    let sentOffer: RoutedSignal | undefined;
+    const peer = createPeer(
+      peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+        identity: local,
+        autoStart: true,
+        allowIncomingOffer: false,
+        onSignal: (signal) => {
+          sentOffer = signal;
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(sentOffer).toBeDefined());
+    if (!sentOffer?.frame || sentOffer.frame.type !== 'offer') {
+      throw new Error('offer was not emitted');
+    }
+    const unsolicited: OfferFrame = {
+      ...sentOffer.frame,
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+    };
+    await expect(
+      peer.acceptSignal(await routedOffer(remote, unsolicited)),
+    ).rejects.toThrow();
+    expect(connection.remoteDescriptions).toHaveLength(0);
+  });
+
+  it('rejects a replayed offer after installing its attempt', async () => {
+    let local = await createIdentity();
+    let remote = await createIdentity();
+    if (local.keyId < remote.keyId) {
+      [local, remote] = [remote, local];
+    }
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const peer = createPeer(
+      peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+        identity: local,
+      }),
+    );
+    const offer: OfferFrame = {
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'attempt-1',
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+      sdp: relaySdp,
+    };
+    const routed = await routedOffer(remote, offer);
+
+    await peer.acceptSignal(routed);
+    await expect(peer.acceptSignal(routed)).rejects.toThrow();
+    expect(connection.remoteDescriptions).toHaveLength(1);
+  });
+
+  it('reject_cross_room_and_stale_descriptions_before_install', async () => {
+    const local = await createIdentity();
+    const remote = await createIdentity();
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const peer = createPeer(
+      peerOptions(
+        local.keyId,
+        remote.keyId,
+        remote.publicKey,
+        connection,
+        { attemptId: 'fresh-attempt' },
+      ),
+    );
+
+    const crossRoom: OfferFrame = {
+      v: 1,
+      type: 'offer',
+      roomId: 'other-room',
+      attemptId: 'fresh-attempt',
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+      sdp: relaySdp,
+    };
+    await expect(peer.acceptSignal(await routedOffer(remote, crossRoom))).rejects
+      .toThrow();
+
+    const stale: OfferFrame = {
+      ...crossRoom,
+      roomId: 'room-1',
+      attemptId: 'old-attempt',
+    };
+    await expect(peer.acceptSignal(await routedOffer(remote, stale))).rejects
+      .toThrow();
+
+    const current: OfferFrame = {
+      ...stale,
+      attemptId: 'fresh-attempt',
+    };
+    const alteredSdp = {
+      ...current,
+      sdp: relaySdp.replace('typ relay', 'typ host'),
+    };
+    await expect(
+      peer.acceptSignal(await routedOffer(remote, current, alteredSdp)),
+    ).rejects.toThrow();
+
+    expect(connection.remoteDescriptions).toHaveLength(0);
+
+    const mismatchedKey = await createIdentity();
+    const mismatchedConnection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const mismatchedPeer = createPeer(
+      peerOptions(
+        local.keyId,
+        mismatchedKey.keyId,
+        remote.publicKey,
+        mismatchedConnection,
+        { attemptId: 'fresh-attempt' },
+      ),
+    );
+    const mismatchedFrame: OfferFrame = {
+      ...current,
+      fromKeyId: mismatchedKey.keyId,
+    };
+    await expect(
+      mismatchedPeer.acceptSignal(await routedOffer(remote, mismatchedFrame)),
+    ).rejects.toThrow();
+    expect(mismatchedConnection.remoteDescriptions).toHaveLength(0);
+  });
+
+  it('refuse_application_frames_until_relay_selection_verified', async () => {
+    let local = await createIdentity();
+    let remote = await createIdentity();
+    if (local.keyId > remote.keyId) {
+      [local, remote] = [remote, local];
+    }
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    let authenticated = false;
+    const authenticatePeer = async (
+      _context: PeerAuthenticationContext,
+    ): Promise<boolean> => authenticated;
+    const received: DataFrame[] = [];
+    const peer = createPeer(
+      peerOptions(
+        local.keyId,
+        remote.keyId,
+        remote.publicKey,
+        connection,
+        {
+          authenticatePeer,
+          identity: local,
+          onFrame: (receivedFrame) => {
+            received.push(receivedFrame);
+          },
+        },
+      ),
+    );
+    expect(connection.configuration.iceTransportPolicy).toBe('relay');
+    const frame: DataFrame = {
+      v: 1,
+      type: 'room-end',
+      roomId: 'room-1',
+      creatorKeyId: remote.keyId,
+    };
+
+    const offer: OfferFrame = {
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'attempt-1',
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+      sdp: relaySdp,
+    };
+    await peer.acceptSignal(await routedOffer(remote, offer));
+    connection.channel.open();
+    expect(peer.send(frame)).toBe(false);
+
+    connection.relaySelected = true;
+    connection.connectionState = 'connected';
+    connection.iceConnectionState = 'connected';
+    connection.emitConnectionState();
+    await vi.waitFor(() => expect(peer.relayVerified).toBe(true));
+    expect(peer.send(frame)).toBe(false);
+
+    authenticated = true;
+    connection.emitConnectionState();
+    await vi.waitFor(() => expect(peer.ready).toBe(true));
+    expect(peer.send(frame)).toBe(true);
+    expect(connection.channel.sent).toHaveLength(1);
+    connection.channel.receive(JSON.stringify(frame));
+    expect(received).toEqual([frame]);
+  });
+});
