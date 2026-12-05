@@ -1,13 +1,23 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { RoomSession, RoomView } from '../room/session';
   import { formatMessage } from './format';
   import { observeViews } from './viewed';
+  import { insertAtSelection } from './composer';
   let { view, session, draft = $bindable('') }: { view: RoomView; session: RoomSession; draft: string } = $props();
   let timeline: HTMLElement;
+  let composer: HTMLTextAreaElement;
   let sending = $state(false);
   let error = $state('');
   onMount(() => observeViews(timeline, (id, author) => session.markViewed(id, author)));
+  async function insert(before: string, after?: string) {
+    const result = insertAtSelection(draft, composer.selectionStart, composer.selectionEnd, before, after);
+    draft = result.text;
+    session.setTyping(!!draft.trim());
+    await tick();
+    composer.focus();
+    composer.setSelectionRange(result.start, result.end);
+  }
   async function send() {
     if (sending || !draft.trim() || !view.composerAvailable) return;
     const text = draft;
@@ -41,7 +51,14 @@
   {#if view.typingMembers.length}<p class="typing">{view.typingMembers.map((member) => member.alias).join(', ')} typing…</p>{/if}
   <form onsubmit={(event) => { event.preventDefault(); void send(); }}>
     <label for="message">Message</label>
-    <textarea id="message" rows="3" bind:value={draft} oninput={() => session.setTyping(!!draft.trim())} onblur={() => session.setTyping(false)}></textarea>
+    <div class="toolbar" role="group" aria-label="Message formatting">
+      <button type="button" aria-label="Bold" onmousedown={(event) => event.preventDefault()} onclick={() => void insert('**', '**')}><strong>B</strong></button>
+      <button type="button" aria-label="Emphasis" onmousedown={(event) => event.preventDefault()} onclick={() => void insert('*', '*')}><em>I</em></button>
+      <button type="button" aria-label="Code" onmousedown={(event) => event.preventDefault()} onclick={() => void insert('`', '`')}>Code</button>
+      <button type="button" aria-label="Insert smile emoji" onmousedown={(event) => event.preventDefault()} onclick={() => void insert('🙂')}>🙂</button>
+      <button type="button" aria-label="Insert heart emoji" onmousedown={(event) => event.preventDefault()} onclick={() => void insert('❤️')}>❤️</button>
+    </div>
+    <textarea id="message" rows="3" bind:this={composer} bind:value={draft} oninput={() => session.setTyping(!!draft.trim())} onblur={() => session.setTyping(false)}></textarea>
     {#if error}<p role="alert">{error}</p>{/if}
     <button disabled={!view.composerAvailable || sending || !draft.trim()} type="submit">{sending ? 'Sending…' : 'Send message'}</button>
   </form>
@@ -56,5 +73,7 @@
   .typing { padding:0 24px; color:var(--muted); }
   form { border-top:2px solid var(--line); padding:20px 24px; }
   form button { margin-top:10px; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .toolbar button { margin:0; padding:4px 10px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
 </style>

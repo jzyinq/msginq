@@ -5,6 +5,7 @@
   import { createWebSocketSignaling } from './rtc/signaling';
   import Conversation from './ui/Conversation.svelte';
   import People from './ui/People.svelte';
+  import InviteDialog from './ui/InviteDialog.svelte';
 
   let { fragment }: { fragment: string } = $props();
   let draft = $state('');
@@ -16,6 +17,20 @@
   let decoding = $state(true);
   let theme = $state<'light' | 'dark' | 'system'>('system');
   let unsubscribe: (() => void) | undefined;
+  let inviteOpen = $state(false);
+  let invite = $state({ label: '', url: '' });
+  let inviteError = $state('');
+
+  function openInvite() {
+    if (!session || inviteOpen) return;
+    try {
+      invite = session.invite();
+      inviteError = '';
+      inviteOpen = true;
+    } catch {
+      inviteError = 'Unable to create an invitation.';
+    }
+  }
 
   function setTheme(value: 'light' | 'dark' | 'system') {
     theme = value;
@@ -91,10 +106,13 @@
       <section class="panel" role="alert"><h1>{view.state === 'full' ? 'Conversation is full' : 'Unable to connect'}</h1><p>{view.error || 'The conversation could not be reached.'}</p></section>
     {:else}
       <section class="room"><div class="room-heading"><h1>Conversation</h1><p role="status">{view.state === 'waiting' ? 'Waiting for someone to join' : view.state === 'reconnecting' ? 'Reconnecting…' : view.state}</p>
+        {#if session && view.role === 'creator'}<button type="button" onclick={openInvite}>New single-use invite</button>{/if}
         {#if session}<button onclick={() => { if (window.confirm(messageDraft.trim() ? 'Discard your draft and leave this conversation?' : 'Leave this conversation?')) void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
+        {#if inviteError}<p role="alert">{inviteError}</p>{/if}
         </div>
         {#if session}<div class="room-grid"><Conversation {view} {session} bind:draft={messageDraft} /><People {view} /></div>{/if}
       </section>
+      {#if view.role === 'creator'}<InviteDialog open={inviteOpen} label={invite.label} url={invite.url} onClose={() => { inviteOpen = false; }} />{/if}
     {/if}
   </main>
 </div>
