@@ -84,11 +84,14 @@ test('two guests exchange messages and old invites end with the creator', async 
     // A real second tab, not a visibility API override, backgrounds guest B.
     await reuse.bringToFront();
     const other = await guestB.newPage();
+    const cdp = await guestB.newCDPSession(b);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
     await other.goto('about:blank');
     await other.bringToFront();
     const background = await b.evaluate(() => ({
       visibility: document.visibilityState, focused: document.hasFocus(),
     }));
+    expect(background.visibility === 'hidden' || !background.focused).toBe(true);
     stage = 'creator delivery';
     await send(host, 'Receipt **café** 🐈');
     const message = host.locator('article').filter({ hasText: 'Receipt café 🐈' });
@@ -97,19 +100,13 @@ test('two guests exchange messages and old invites end with the creator', async 
     await expect(b.locator('article').filter({ hasText: 'Receipt café 🐈' }).locator('.bubble strong')).toHaveText('café');
     await message.locator('summary').click();
     stage = 'background recipient delivered';
-    if (background.visibility === 'hidden' && !background.focused) {
-      await expect(message.getByText(`${aliasB}: Delivered`, { exact: true })).toBeVisible();
-    } else {
-      console.log('Native headless background visibility/focus unavailable; background-view transition not asserted.');
-    }
+    await expect(message.getByText(`${aliasB}: Delivered`, { exact: true })).toBeVisible();
     await b.bringToFront();
     stage = 'foreground visibility';
     await expect.poll(() => b.evaluate(() => document.visibilityState)).toBe('visible');
     await expect.poll(() => b.evaluate(() => document.hasFocus())).toBe(true);
-    if (background.visibility === 'hidden' && !background.focused) {
-      stage = 'foreground viewed receipt';
-      await expect(message.getByText(`${aliasB}: Viewed`, { exact: true })).toBeVisible({ timeout: 30000 });
-    }
+    stage = 'foreground viewed receipt';
+    await expect(message.getByText(`${aliasB}: Viewed`, { exact: true })).toBeVisible({ timeout: 30000 });
     stage = 'creator shutdown';
     host.once('dialog', (dialog) => dialog.accept());
     await host.getByRole('button', { name: 'End conversation' }).click();

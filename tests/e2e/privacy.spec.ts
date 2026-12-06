@@ -80,11 +80,26 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
       const storage = await page.evaluate(async () => ({
         local: Object.keys(localStorage), session: Object.keys(sessionStorage),
         databases: await indexedDB.databases(),
+        cookies: document.cookie,
+        cacheNames: await caches.keys(),
+        serviceWorkers: await navigator.serviceWorker.getRegistrations(),
       }));
       expect(storage.local.filter((key) => key !== 'theme')).toEqual([]);
       expect(storage.session).toEqual([]);
       expect(storage.databases).toEqual([]);
+      expect(storage.cookies).toBe('');
+      expect(storage.cacheNames).toEqual([]);
+      expect(storage.serviceWorkers).toEqual([]);
     }
+    const guestLocation = await guest.evaluate(() => ({
+      href: location.href,
+      hash: location.hash,
+      state: history.state,
+    }));
+    expect(guestLocation.href).toBe(new URL(`${baseURL}/${fragment}`).origin + new URL(`${baseURL}/${fragment}`).pathname);
+    expect(guestLocation.hash).toBe('');
+    expect(guestLocation.state).toBeNull();
+    expect(JSON.stringify(guestLocation)).not.toContain(secret);
     expect(frames).toBeGreaterThan(0);
     expect(leaked).toBe(false);
     expect(thirdParty).toBe(false);
