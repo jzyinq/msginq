@@ -18,6 +18,7 @@ async function instrument(context: BrowserContext) {
         return {
           policy: peer.getConfiguration().iceTransportPolicy,
           local: pair && stats.get(pair.localCandidateId)?.candidateType,
+          relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
           remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
         };
       })),
@@ -56,6 +57,10 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
       );
       const summaries = await page.evaluate(async () => (window as any).__relaySummary());
       expect(summaries.every((item: { policy: string }) => item.policy === 'relay')).toBe(true);
+      if (process.env.E2E_EXPECT_RELAY_PROTOCOL === 'tls') {
+        expect(summaries.some((item: { relayProtocol?: string }) =>
+          item.relayProtocol === 'tcp' || item.relayProtocol === 'tls')).toBe(true);
+      }
     }
   } catch {
     // Never report browser exception text, URLs, DOM snapshots or SDP.
