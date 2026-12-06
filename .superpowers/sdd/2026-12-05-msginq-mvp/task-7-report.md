@@ -141,3 +141,27 @@ No production credentials, deployment, or production app changes were used.
 - No real credential file was read, no Cloudflare calls were made, and no
   deployment or publish occurred. Browser grant refresh, negative/reconnect/
   privacy E2E and real-provider probes remain later work.
+
+## Task 7 slice e — local privacy and unreachable relay
+
+- Added isolated Chrome/coturn privacy coverage: a plain HTTP preview precedes
+  automatic single-use admission; selected candidate pairs are relay-only;
+  synthetic opener, chat and decoded invite secret are checked against
+  signaling frames and browser HTTP URLs, headers and bodies without storing payloads.
+  The test checks fragment removal, browser storage, safe formatted text and
+  blocks/reports third-party HTTP requests.
+- In a separate browser context only, replaced the issued relay URLs with an
+  unreachable loopback URL while preserving credentials and relay policy.
+  The existing app showed “Unable to connect”; the test checks peer creation,
+  relay policy, candidate types and absence of the opener. No app fix needed.
+- `TMPDIR=/tmp/opencode npm run test:e2e`: 5 passed (56.7s); Vite emitted
+  loopback WebSocket ECONNRESET messages during cleanup. Headless Chrome did
+  not expose background visibility/focus, so the existing background transition
+  assertion was skipped. An earlier run passed both new tests but failed the
+  existing two-guests test at creator shutdown; the subsequent full run passed.
+  Two initial runs failed the new negative test because the injected TURN
+  configuration omitted credentials and Chrome did not create a peer; keeping
+  the issued credentials corrected the test setup.
+- `npm test`: 23 files, 191 tests passed. No provider, deployment, real
+  credentials, or non-local network was used. Reconnect remains a later slice;
+  these local checks do not replace security review or real-network testing.
