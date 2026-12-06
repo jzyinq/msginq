@@ -89,3 +89,28 @@ No production credentials, deployment, or production app changes were used.
 - Self-reviewed the scoped diff. No live provider, credentials, deployment,
   browser changes, or production environment loader were used. E2E was not
   run in this slice because its relay fixture launches infrastructure.
+
+## Task 7 hosted relay slice c — browser initial grant
+
+- Interfaces: existing `turn` / `turn-unavailable` messages and injected
+  `SessionDependencies.iceServers` remain unchanged. A validated TURN-only
+  grant gates peer setup; control admission proceeds while a per-socket,
+  epoch-guarded queue holds at most 32 negotiation events. Overflow invalidates
+  that socket's queue and fails pending entry without closing healthy channels.
+  Stale departed guest connections are removed from the deferred queue.
+- RED: `npm test -- apps/web/test/session.test.ts -t 'waits for each delayed TURN grant'`
+  failed: expected zero creator peers before a grant, got one.
+- RED: `npm test -- apps/web/test/session.test.ts -t 'keeps an initial TURN failure'`
+  failed: expected `error` / `turn-unavailable`, got `waiting` after
+  `room-opened`.
+- RED: `npm test -- apps/web/test/session.test.ts -t 'does not negotiate a deferred guest'`
+  failed: expected zero creator peers after guest departure, got one.
+- GREEN: `npm test` passed 22 files / 181 tests;
+  `npm run check --workspace @msginq/web` reported zero errors and warnings;
+  `npx tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler apps/web/src/room/session.ts apps/web/test/session.test.ts`
+  passed; `npm run build --workspace @msginq/web` passed; `git diff --check`
+  passed. One earlier full run failed `signaling_drop_does_not_close_authenticated_room`
+  (`guest` ended); its immediate isolated rerun and subsequent full runs passed.
+- Self-reviewed the scoped diff. No live provider, credentials, deployment, or
+  environment loader was used. E2E was not run: its fixture launches
+  infrastructure. Expiry and refresh remain later slices.

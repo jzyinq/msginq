@@ -65,6 +65,7 @@ class FakeConnection implements SignalingConnection {
 class FakeSignalingHub implements SignalingAdapter {
   public readonly commands: SignalingCommand[] = [];
   public delayAdmission = false;
+  public failCreatorTurn = false;
   private delayedAdmission?: () => void;
 
   public releaseAdmission(): void {
@@ -142,6 +143,7 @@ class FakeSignalingHub implements SignalingAdapter {
           keyId: String(this.creatorIdentity?.keyId ?? ''),
           role: 'creator',
         });
+        if (this.failCreatorTurn) connection.emit({ type: 'turn-unavailable', roomId: this.roomId });
         connection.emit({
           type: 'room-opened',
           roomId: this.roomId,
@@ -506,6 +508,7 @@ function dependencies(
     identity,
     signaling,
     createPeer: peers.create,
+    iceServers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'test' }],
     now,
     openingMessage: 'Opening',
     livenessIntervalMs: 1_000,
@@ -562,6 +565,108 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('keeps an initial TURN failure visible when room-opened follows it', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.failCreatorTurn = true;
+    hub.bindIdentity('creator-socket', identity);
+    const session = createRoomSession({ ...dependencies(identity, hub, new FakePeerNetwork(), () => 1000), iceServers: [] });
+    await session.enter(null);
+    expect(session.view()).toMatchObject({ state: 'error', error: 'turn-unavailable' });
+    await session.leave();
+  });
+
+  it('invalidates an overflowing socket queue and refuses a late grant', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', identity);
+    const session = createRoomSession({ ...dependencies(identity, hub, peers, () => 1000), iceServers: [] });
+    await session.enter(null);
+    for (let i = 0; i < 33; i++) hub.emit('creator-socket', { type: 'signal', roomId: 'room-1' });
+    expect(session.view()).toMatchObject({ state: 'error', error: 'turn-unavailable' });
+    hub.emit('creator-socket', { type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test' }] });
+    expect(peers.creatorPeers()).toHaveLength(0);
+    expect(session.view().state).toBe('error');
+    await session.leave();
+  });
+
+  it('rejects an invalid initial grant without falling back to direct ICE', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', identity);
+    const session = createRoomSession({ ...dependencies(identity, hub, peers, () => 1000), iceServers: [] });
+    await session.enter(null);
+    hub.emit('creator-socket', { type: 'turn', roomId: 'room-1', servers: [{ urls: 'stun:example.test' }] });
+    expect(session.view()).toMatchObject({ state: 'error', error: 'turn-unavailable' });
+    expect(peers.creatorPeers()).toHaveLength(0);
+    await session.leave();
+  });
+
+  it('keeps established channels live on a TURN failure', async () => {
+    const { creator, guest, hub, peers } = await connectedRoom();
+    hub.emit('creator-socket', { type: 'turn-unavailable', roomId: 'room-1' });
+    expect(creator.view().state).toBe('connected');
+    expect(guest.view().state).toBe('connected');
+    expect(peers.creatorPeers()[0].ready).toBe(true);
+    await creator.leave();
+    await guest.leave();
+  });
+  it('waits for each delayed TURN grant before creating peers and admits once', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    hub.bindIdentity('guest-socket', guestIdentity);
+    const creator = createRoomSession({ ...dependencies(creatorIdentity, hub, peers, () => 1000), iceServers: [] });
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession({ ...dependencies(guestIdentity, hub, peers, () => 1000), iceServers: [] });
+    const entering = guest.enter(invite);
+    await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(2));
+    expect(peers.creatorPeers()).toHaveLength(0);
+    expect(peers.guestPeers()).toHaveLength(0);
+    const grant = { type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'test' }] };
+    hub.emit('guest-socket', grant);
+    await vi.waitFor(() => expect(peers.guestPeers()).toHaveLength(1));
+    expect(peers.creatorPeers()).toHaveLength(0);
+    hub.emit('creator-socket', grant);
+    await entering;
+    await vi.waitFor(() => {
+      expect(creator.view().state).toBe('connected');
+      expect(guest.view().state).toBe('connected');
+    });
+    expect(peers.creatorPeers()).toHaveLength(1);
+    expect(peers.guestPeers()).toHaveLength(1);
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('does not negotiate a deferred guest authentication after that connection leaves', async () => {
+    const owner = await createIdentity();
+    const visitor = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', owner);
+    hub.bindIdentity('guest-socket', visitor);
+    const creator = createRoomSession({ ...dependencies(owner, hub, peers, () => 1000), iceServers: [] });
+    await creator.enter(null);
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guest = createRoomSession({ ...dependencies(visitor, hub, peers, () => 1000), iceServers: [] });
+    const entering = guest.enter(invite);
+    await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(2));
+    hub.emit('creator-socket', { type: 'guest-left', roomId: 'room-1', guestKeyId: visitor.keyId, connectionId: 'guest-socket' });
+    hub.emit('creator-socket', { type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test' }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(peers.creatorPeers()).toHaveLength(0);
+    await creator.leave();
+    await guest.leave();
+    await entering;
+  });
   it('publishes the entry state to existing subscribers before asynchronous work', async () => {
     const identity = await createIdentity();
     const invite = createInvite('room-1', identity.publicKey);

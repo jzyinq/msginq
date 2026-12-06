@@ -280,7 +280,12 @@ export function createRoomSession(
     defaultReconnectWindowMs,
   );
   const peerFactory = dependencies.createPeer ?? createPeer;
-  const initialIceServers = [...(dependencies.iceServers ?? [])];
+  let initialIceServers: RTCIceServer[] = [];
+  try {
+    if (dependencies.iceServers?.length) initialIceServers = parseIceServers(dependencies.iceServers);
+  } catch {
+    // Invalid injected configuration must not bypass a server grant.
+  }
 
   let identity: Identity | undefined = dependencies.identity;
   let role: RoomRole = null;
@@ -295,8 +300,10 @@ export function createRoomSession(
   let roomEpoch = 0;
   let signalingRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let signalingReconnectInFlight = false;
+  let clearDeferredSignaling: (() => void) | undefined;
   let mesh: Mesh | undefined;
   let iceServers = initialIceServers;
+  let negotiationsAllowed = iceServers.length > 0;
   let rebindingPeers = false;
   let localConnectionId: string | undefined;
   let needsPeerRebind = false;
@@ -647,6 +654,9 @@ export function createRoomSession(
   const terminal = (): void => {
     if (roomTerminal) return;
     roomTerminal = true;
+    clearDeferredSignaling?.();
+    clearDeferredSignaling = undefined;
+    negotiationsAllowed = false;
     roomEpoch += 1;
     signalingGeneration += 1;
     signalingReconnectInFlight = false;
@@ -1269,6 +1279,7 @@ export function createRoomSession(
     const key = peerKey(identity.keyId, participant.keyId);
     const existing = peers.get(key);
     if (existing) return existing;
+    if (!negotiationsAllowed) return undefined;
     updateMeshRoster();
     let session: PeerSession;
     const options: PeerOptions = {
@@ -1683,6 +1694,7 @@ export function createRoomSession(
     if (!readyPeer) guestAuthenticationGeneration.set(guestKeyId, generation);
     const isCurrent = (): boolean =>
       epoch === roomEpoch && !roomTerminal && socket === signaling &&
+      negotiationsAllowed &&
       admittedBy === admission && admittedIdentity === identity &&
       guestAuthenticationGeneration.get(guestKeyId) === generation;
     const existing = participants.get(guestKeyId);
@@ -2021,17 +2033,6 @@ export function createRoomSession(
       resolveEnter();
       return;
     }
-    if (isMessageType(message, 'turn')) {
-      if (typeof message.roomId !== 'string' || message.roomId !== roomId) {
-        return;
-      }
-      try {
-        iceServers = parseIceServers(message.servers);
-      } catch {
-        setState('error', 'turn-unavailable');
-      }
-      return;
-    }
     if (isMessageType(message, 'guest-introduction')) {
       await acceptGuestIntroduction(message, isCurrent, socket);
       return;
@@ -2120,7 +2121,7 @@ export function createRoomSession(
       } catch {
         return;
       }
-      if (!isCurrent()) return;
+      if (!isCurrent() || !negotiationsAllowed) return;
       if (
         verified.type !== 'member' ||
         verified.roomId !== roomId ||
@@ -2206,6 +2207,8 @@ export function createRoomSession(
       const guestKeyId = text(message.guestKeyId, 'guest key ID');
       const participant = participants.get(guestKeyId);
       if (!participant) return;
+      if (typeof message.connectionId === 'string' &&
+          participant.connectionId !== message.connectionId) return;
       markRecipientLeft(participant.memberId);
       if (participant.presence === 'offline' && participant.connectionId === undefined) {
         return;
@@ -2303,19 +2306,102 @@ export function createRoomSession(
     }
     unsubscribeSignaling?.();
     unsubscribeSignalingClose?.();
+    clearDeferredSignaling?.();
     const generation = ++signalingGeneration;
     signaling = connection;
-    const unsubscribeMessages = connection.subscribe((message) => {
-      if (epoch !== roomEpoch || generation !== signalingGeneration) return;
+    iceServers = [...initialIceServers];
+    negotiationsAllowed = iceServers.length > 0;
+    const deferred: SignalingMessage[] = [];
+    let invalidated = false;
+    let draining = false;
+    clearDeferredSignaling = () => {
+      invalidated = true;
+      deferred.length = 0;
+      negotiationsAllowed = false;
+    };
+    const current = (): boolean =>
+      epoch === roomEpoch && generation === signalingGeneration &&
+      signaling === connection && !roomTerminal;
+    const failGrant = (): void => {
+      clearDeferredSignaling?.();
+      if (view.state !== 'connected') {
+        setState('error', 'turn-unavailable');
+        resolveEnter();
+      }
+    };
+    const run = (message: SignalingMessage): void => {
       void handleSignal(message).catch((error: unknown) => {
-        if (epoch !== roomEpoch || generation !== signalingGeneration) return;
-        if (view.state === 'creating' || view.state === 'joining') {
-          rejectEnter(error);
-        }
+        if (!current()) return;
+        if (view.state === 'creating' || view.state === 'joining') rejectEnter(error);
       });
+    };
+    const drain = async (): Promise<void> => {
+      if (draining) return;
+      draining = true;
+      try {
+        while (current() && !invalidated && deferred.length) {
+          await handleSignal(deferred.shift()!);
+        }
+      } finally {
+        draining = false;
+      }
+    };
+    const unsubscribeMessages = connection.subscribe((message) => {
+      if (!current()) return;
+      if (isMessageType(message, 'turn-unavailable') && message.roomId === roomId) {
+        failGrant();
+        return;
+      }
+      if (isMessageType(message, 'turn')) {
+        if (invalidated || message.roomId !== roomId) return;
+        try {
+          iceServers = parseIceServers(message.servers);
+          negotiationsAllowed = true;
+        } catch {
+          failGrant();
+          return;
+        }
+        void drain().catch(() => { if (current()) failGrant(); });
+        return;
+      }
+      if (isMessageType(message, 'guest-left') && message.roomId === roomId &&
+          typeof message.guestKeyId === 'string' && typeof message.connectionId === 'string') {
+        let matches = pendingGuests.has(message.connectionId) ||
+          participants.get(message.guestKeyId)?.connectionId === message.connectionId ||
+          provisionalPeers.get(message.guestKeyId)?.participant.connectionId === message.connectionId;
+        for (let index = deferred.length - 1; index >= 0; index--) {
+          const item = deferred[index];
+          if ((isMessageType(item, 'guest-authenticated') &&
+               item.guestKeyId === message.guestKeyId && item.connectionId === message.connectionId) ||
+              (isMessageType(item, 'signal') && item.sourceConnectionId === message.connectionId)) {
+            deferred.splice(index, 1);
+            matches = true;
+          }
+        }
+        if (matches) {
+          pendingGuests.delete(message.connectionId);
+          guestAuthenticationGeneration.set(message.guestKeyId,
+            (guestAuthenticationGeneration.get(message.guestKeyId) ?? 0) + 1);
+        }
+      }
+      if (invalidated && isMessageType(message, 'room-opened')) return;
+      const needsGrant = isMessageType(message, 'guest-connected') ||
+        isMessageType(message, 'guest-authenticated') ||
+        isMessageType(message, 'guest-admitted') ||
+        isMessageType(message, 'room-resumed') ||
+        isMessageType(message, 'signal');
+      if (needsGrant && message.roomId !== roomId) return;
+      if (needsGrant && (invalidated || iceServers.length === 0 || draining)) {
+        if (invalidated) return;
+        if (deferred.length >= 32) failGrant();
+        else deferred.push(message);
+        return;
+      }
+      run(message);
     });
     const unsubscribeClose = connection.onClose(() => {
       if (epoch !== roomEpoch || generation !== signalingGeneration) return;
+      clearDeferredSignaling?.();
       unsubscribeMessages();
       unsubscribeClose();
       if (signaling === connection) signaling = undefined;
