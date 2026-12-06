@@ -8,6 +8,11 @@ async function instrument(context: BrowserContext) {
     const peers: RTCPeerConnection[] = [];
     const diagnostics = {
       wsEvents: { inbound: {} as Record<string, number>, outbound: {} as Record<string, number> },
+      signalingErrors: { inbound: {} as Record<string, number> },
+      channelFrames: {
+        inbound: {} as Record<string, number>,
+        outbound: {} as Record<string, number>,
+      },
       peerCount: 0,
       localOffers: 0,
       remoteOffers: 0,
@@ -24,7 +29,24 @@ async function instrument(context: BrowserContext) {
       'turn', 'turn-unavailable', 'join-challenge', 'join-proof', 'socket-auth',
       'authorize', 'join', 'proof', 'welcome', 'member', 'roster', 'offer', 'answer', 'signal', 'room-end',
       'liveness-challenge', 'liveness-response',
+      'guest-connected', 'guest-authenticated', 'guest-admitted',
+      'invite-used', 'guest-key-used', 'turn-unavailable', 'error',
     ]);
+    const safeErrorCodes = new Set([
+      'bad-request', 'forbidden', 'invite-used', 'guest-key-used',
+      'turn-unavailable', 'room-full', 'room-ended', 'unauthorized',
+    ]);
+    const channelTypes = new Set(['welcome', 'roster', 'receipt']);
+    const countChannelType = (direction: 'inbound' | 'outbound', data: unknown) => {
+      if (typeof data !== 'string' || data.length > 256 * 1024) return;
+      try {
+        const type = JSON.parse(data)?.type;
+        if (typeof type === 'string' && channelTypes.has(type)) {
+          const counts = diagnostics.channelFrames[direction];
+          counts[type] = Math.min((counts[type] ?? 0) + 1, 1000);
+        }
+      } catch { /* Ignore non-JSON channel data without retaining it. */ }
+    };
     const countType = (direction: 'inbound' | 'outbound', data: unknown) => {
       if (typeof data !== 'string' || data.length > 256 * 1024) return;
       try {
@@ -32,6 +54,15 @@ async function instrument(context: BrowserContext) {
         if (typeof type === 'string' && allowed.has(type)) {
           const counts = diagnostics.wsEvents[direction];
           counts[type] = Math.min((counts[type] ?? 0) + 1, 1000);
+        }
+        if (direction === 'inbound') {
+          const message = JSON.parse(data);
+          const code = message?.code ?? message?.error;
+          if (safeErrorCodes.has(message?.type) || safeErrorCodes.has(code)) {
+            const key = safeErrorCodes.has(message?.type) ? message.type : code;
+            const counts = diagnostics.signalingErrors.inbound;
+            counts[key] = Math.min((counts[key] ?? 0) + 1, 1000);
+          }
         }
       } catch { /* Ignore non-JSON signaling data without retaining it. */ }
     };
@@ -60,6 +91,21 @@ async function instrument(context: BrowserContext) {
         diagnostics.peerCount = peers.length;
         if (!enableDiagnostics) return;
         const createOffer = this.createOffer.bind(this);
+        const watchChannel = (channel: RTCDataChannel) => {
+          channel.addEventListener('message', (event) => countChannelType('inbound', event.data));
+          const originalSend = channel.send.bind(channel);
+          channel.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
+            countChannelType('outbound', typeof data === 'string' ? data : '');
+            originalSend(data);
+          };
+        };
+        const createDataChannel = this.createDataChannel.bind(this);
+        this.createDataChannel = ((...args: Parameters<RTCPeerConnection['createDataChannel']>) => {
+          const channel = createDataChannel(...args);
+          watchChannel(channel);
+          return channel;
+        }) as RTCPeerConnection['createDataChannel'];
+        this.addEventListener('datachannel', (event) => watchChannel(event.channel));
         this.createOffer = ((...args: Parameters<RTCPeerConnection['createOffer']>) => {
           diagnostics.localOffers = Math.min(diagnostics.localOffers + 1, 1000);
           return createOffer(...args);

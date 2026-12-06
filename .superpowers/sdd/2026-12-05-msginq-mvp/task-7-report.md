@@ -221,3 +221,15 @@ No production credentials, deployment, or production app changes were used.
 - No live provider or real credentials used.
 
 Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm run check --workspace @msginq/web` (0 errors, 0 warnings).
+
+## Task 7 hosted relay admission diagnostics follow-up
+
+- Extended only the opt-in `room.spec.ts` diagnostics: signaling event counts
+  now include `guest-connected`, `guest-authenticated`, and `guest-admitted`;
+  a fixed safe-error allowlist records only counts for approved error names/
+  codes. RTCDataChannel instrumentation counts inbound and outbound frames
+  whose parsed type is `welcome`, `roster`, or `receipt`. It retains no frame
+  content, peer identifiers, URLs, credentials, raw errors, or timing text.
+- Verification: `TMPDIR=/tmp/opencode npm run test:e2e -- tests/e2e/room.spec.ts`
+  passed (1 test) against the local relay fixture. No hosted rerun, credential
+  access, or product changes were made.
