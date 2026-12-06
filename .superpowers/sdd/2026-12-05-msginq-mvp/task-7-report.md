@@ -20,3 +20,26 @@ after SIGKILL or a host crash. Its UDP-only loopback smoke is not evidence for
 TLS, restrictive networks, mobile browsers, or security review. Cloudflare,
 invite-reuse/shutdown, reconnect, and broader privacy tests remain follow-up.
 No production credentials, deployment, or production app changes were used.
+
+## Task 7 slice b — two guests
+
+- Added real Chromium/coturn coverage with three isolated contexts: distinct
+  invitations and aliases, automatic entry, used-link refusal in another tab,
+  Unicode/formatted guest messages, creator delivery to everyone, explicit End,
+  and creator refresh with both guests connected. Old invitations show the
+  exact No conversation copy after both shutdown paths. All three contexts
+  selected relay/relay candidates.
+- `npm run test:e2e`: 3 passed (36.9s); fixture cleanup left no labelled
+  containers on the preceding run. `npm test`: 22 files / 162 tests passed;
+  web check: 0 errors, 0 warnings; web build passed.
+- Native headless Chrome did not report the guest tab hidden after another tab
+  was brought forward. The initial strict visibility assertion failed.
+  Consequently this run did **not** establish background delivery-before-view
+  or a focus-caused Viewed transition; the test checks that transition only if
+  native visibility and focus actually indicate a background tab. No app API
+  was overridden. A browser environment with reliable native focus is still
+  needed for that coverage.
+- The initial refresh check allowed only 30 seconds and failed; the design has
+  liveness plus a reconnect grace period. With a 65-second assertion timeout,
+  both guests ended and the old invites were refused. No production code was
+  changed. Reconnect, negative TURN, privacy, and Cloudflare remain separate.
