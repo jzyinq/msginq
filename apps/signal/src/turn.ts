@@ -118,7 +118,14 @@ export interface CloudflareTurnIssuerOptions {
   readonly fetch?: typeof globalThis.fetch;
 }
 
-async function readBoundedResponse(response: Response): Promise<string> {
+function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  void reader.cancel().catch(() => {});
+}
+
+async function readBoundedResponse(
+  response: Response,
+  onReader: (reader: ReadableStreamDefaultReader<Uint8Array>) => void,
+): Promise<string> {
   const declaredLength = response.headers.get('content-length');
   if (declaredLength !== null && Number(declaredLength) > cloudflareResponseLimitBytes) {
     throw new Error();
@@ -127,6 +134,7 @@ async function readBoundedResponse(response: Response): Promise<string> {
     throw new Error();
   }
   const reader = response.body.getReader();
+  onReader(reader);
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
@@ -134,7 +142,7 @@ async function readBoundedResponse(response: Response): Promise<string> {
     if (done) break;
     total += value.byteLength;
     if (total > cloudflareResponseLimitBytes) {
-      await reader.cancel();
+      cancelReader(reader);
       throw new Error();
     }
     chunks.push(value);
@@ -222,27 +230,41 @@ export function createCloudflareTurnIssuer(
   const fetcher = options.fetch ?? globalThis.fetch;
   return async () => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), cloudflareRequestDeadlineMs);
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        controller.abort();
+        if (activeReader) cancelReader(activeReader);
+        reject(new Error());
+      }, cloudflareRequestDeadlineMs);
+    });
     try {
-      const response = await fetcher(
-        `${cloudflareCredentialEndpoint}${encodeURIComponent(options.keyId)}/credentials/generate-ice-servers`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${options.keySecret}`,
-            'Content-Type': 'application/json',
+      const request = (async () => {
+        const response = await fetcher(
+          `${cloudflareCredentialEndpoint}${encodeURIComponent(options.keyId)}/credentials/generate-ice-servers`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${options.keySecret}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ttl: TURN_CREDENTIAL_LIFETIME_SECONDS }),
+            signal: controller.signal,
           },
-          body: JSON.stringify({ ttl: TURN_CREDENTIAL_LIFETIME_SECONDS }),
-          signal: controller.signal,
-        },
-      );
-      if (response.status !== 201) throw new Error();
-      const text = await readBoundedResponse(response);
-      return parseCloudflareCredentials(JSON.parse(text) as unknown);
+        );
+        if (response.status !== 201) throw new Error();
+        const text = await readBoundedResponse(response, (reader) => {
+          activeReader = reader;
+        });
+        return parseCloudflareCredentials(JSON.parse(text) as unknown);
+      })();
+      return await Promise.race([request, deadline]);
     } catch {
       throw new Error(cloudflareIssuanceError);
     } finally {
       clearTimeout(timeout);
+      if (activeReader) cancelReader(activeReader);
     }
   };
 }

@@ -373,3 +373,21 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
   TypeScript check of the touched web/signal implementation and tests — passed.
   `git diff --check` — passed.
 - No live credentials, provider calls, deployment, or E2E infrastructure used.
+
+## Task 7 review round 1b — bounded Cloudflare issuer deadline
+
+- Added an explicit 3-second deadline race so issuer settlement does not depend
+  on injected fetch or response-body reads honoring `AbortSignal`. Timeout still
+  aborts the request and best-effort cancels an active reader; cancellation is
+  fire-and-forget so it cannot block oversized-response/error cleanup.
+- Added stub regressions for fetch that never settles after abort and a stalled
+  body read whose cancellation also never settles. Both assert bounded generic
+  failure, observed abort, and (for body reads) attempted cancellation. Existing
+  success and provider/error tests remain.
+- RED: focused regressions failed before the fix by reaching Vitest's 5-second
+  test timeout. GREEN: `npm exec -- vitest run apps/signal/test/turn.test.ts -t
+  'ignores abort|body reads ignore abort'` — 2 passed.
+- Verification: `npm test` — 23 files / 206 tests passed; strict standalone
+  TypeScript check of `apps/signal/src/turn.ts` and `apps/signal/test/turn.test.ts`
+  passed; `git diff --check` passed.
+- No live provider, credentials, deployment, or external infrastructure used.

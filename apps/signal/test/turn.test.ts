@@ -117,6 +117,47 @@ describe('Cloudflare TURN credentials', () => {
     await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
   });
 
+  it('settles when fetch ignores abort', async () => {
+    let signal: AbortSignal | undefined;
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async (_input, init) => {
+        signal = init?.signal ?? undefined;
+        return new Promise(() => {});
+      },
+    });
+    const started = Date.now();
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
+    expect(Date.now() - started).toBeLessThan(3_500);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('settles and attempts cancellation when body reads ignore abort', async () => {
+    let signal: AbortSignal | undefined;
+    let cancelAttempted = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => {}),
+      cancel: () => {
+        cancelAttempted = true;
+        return new Promise(() => {});
+      },
+    });
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async (_input, init) => {
+        signal = init?.signal ?? undefined;
+        return new Response(body, { status: 201 });
+      },
+    });
+    const started = Date.now();
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
+    expect(Date.now() - started).toBeLessThan(3_500);
+    expect(signal?.aborted).toBe(true);
+    expect(cancelAttempted).toBe(true);
+  });
+
   it.each([
     { iceServers: [] },
     { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'p' }] },
