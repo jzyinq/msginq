@@ -233,3 +233,12 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - Verification: `TMPDIR=/tmp/opencode npm run test:e2e -- tests/e2e/room.spec.ts`
   passed (1 test) against the local relay fixture. No hosted rerun, credential
   access, or product changes were made.
+
+## Task 7 hosted TLS readiness race
+
+- Controlled `PeerSession` regression test holds `getStats()` with a promise after the creator channel opens, sends a correctly creator-signed Welcome before readiness is released, then releases relay stats. Before the fix, the focused test failed: `expected [] to deeply equal [Welcome]`. This reproduces the suspected loss in `wireChannel`'s `!ready` drop path.
+- On the initial readiness interval only, the pinned incoming channel on a guest peer queues at most two small strings in order: Welcome, then an optional roster. It does not queue application frames. On verified readiness, queued frames pass sequentially through `handleDataFrame`, retaining existing schema, room, role, and signature verification. The buffer is cleared on channel close or peer close; queued frames are discarded if the peer is no longer live/ready or its channel is not open.
+- RED: focused readiness-race test failed before implementation because no Welcome reached `onFrame` after readiness was released (`expected [] to deeply equal [Welcome]`).
+- GREEN: `npm exec -- vitest run apps/web/test/peer.test.ts -t 'delivers a pinned Welcome received while relay readiness is pending'` — 1 passed.
+- Verification: `npm exec -- vitest run apps/web/test/peer.test.ts` — 29 passed; `npm test` — 23 files and 194 tests passed; `npm run check --workspace @msginq/web` — 0 errors / warnings; strict standalone TypeScript check of peer implementation and focused test — exit 0.
+- Hosted controller rerun remains with the parent session. No live credentials or provider access used here.

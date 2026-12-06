@@ -459,6 +459,9 @@ export function createPeer(options: PeerOptions): PeerSession {
   let promotedCredential: string | undefined;
   let authorityVerification: Promise<void> | undefined;
   let terminate: () => void = () => undefined;
+  const bootstrapFrames: string[] = [];
+  let initialReadinessPending = true;
+  let drainingBootstrap = false;
 
   const setReady = (value: boolean): void => {
     if (ready === value) return;
@@ -619,6 +622,10 @@ export function createPeer(options: PeerOptions): PeerSession {
     }
     if (!isLive(generation)) return;
     setReady(relayVerified && authenticated && channel.readyState === 'open');
+    if (ready) {
+      initialReadinessPending = false;
+      void drainBootstrap();
+    }
   };
 
   const scheduleReadyCheck = (): void => {
@@ -652,12 +659,40 @@ export function createPeer(options: PeerOptions): PeerSession {
     channel = candidate;
     candidate.onopen = scheduleReadyCheck;
     candidate.onmessage = (event: MessageEvent): void => {
-      if (!ready || typeof event.data !== 'string') {
+      if (typeof event.data !== 'string') {
+        return;
+      }
+      if (!ready) {
+        if (
+          !initialReadinessPending ||
+          closed ||
+          terminal ||
+          channel !== candidate ||
+          candidate.readyState !== 'open' ||
+          !remoteIsCreator ||
+          options.localRole !== 'guest' ||
+          event.data.length > 65_536 ||
+          bootstrapFrames.length >= 2
+        ) return;
+        let type: unknown;
+        try {
+          const value: unknown = JSON.parse(event.data);
+          type = isRecord(value) ? value.type : undefined;
+        } catch {
+          return;
+        }
+        if (
+          (bootstrapFrames.length === 0 && type !== 'welcome') ||
+          (bootstrapFrames.length === 1 && type !== 'roster')
+        ) return;
+        bootstrapFrames.push(event.data);
         return;
       }
       void handleDataFrame(event).catch(() => undefined);
     };
     candidate.onclose = () => {
+      bootstrapFrames.length = 0;
+      initialReadinessPending = false;
       setReady(false);
       relayVerified = false;
       authenticated = false;
@@ -849,6 +884,31 @@ export function createPeer(options: PeerOptions): PeerSession {
     }
     if (!options.onFrame) return;
     await options.onFrame(frame);
+  };
+
+  const drainBootstrap = async (): Promise<void> => {
+    if (drainingBootstrap) return;
+    drainingBootstrap = true;
+    try {
+      while (bootstrapFrames.length > 0) {
+        const currentChannel = channel;
+        if (
+          closed ||
+          terminal ||
+          !ready ||
+          !currentChannel ||
+          currentChannel.readyState !== 'open'
+        ) {
+          bootstrapFrames.length = 0;
+          return;
+        }
+        const data = bootstrapFrames.shift();
+        if (data === undefined) return;
+        await handleDataFrame({ data } as MessageEvent);
+      }
+    } finally {
+      drainingBootstrap = false;
+    }
   };
 
   connection.ondatachannel = (event: RTCDataChannelEvent): void => {
@@ -1187,6 +1247,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (closed) return;
     closed = true;
     lifecycle += 1;
+    bootstrapFrames.length = 0;
     const cancellations = [...gatheringCancellations];
     gatheringCancellations.clear();
     connection.onicegatheringstatechange = null;

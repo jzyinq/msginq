@@ -1442,6 +1442,87 @@ describe('authenticated relay-only peers', () => {
     expect(peer.send(welcome)).toBe(false);
   });
 
+  it('delivers a pinned Welcome received while relay readiness is pending', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const connection = new FakePeerConnection({
+      iceTransportPolicy: 'relay',
+      iceServers: [{ urls: 'turn:relay.example' }],
+    });
+    const received: DataFrame[] = [];
+    let releaseStats!: (report: RTCStatsReport) => void;
+    let statsStarted!: () => void;
+    const statsRequested = new Promise<void>((resolve) => {
+      statsStarted = resolve;
+    });
+    const getRelayStats = connection.getStats.bind(connection);
+    let holdStats = true;
+    connection.getStats = () => {
+      if (!holdStats) return getRelayStats();
+      statsStarted();
+      return new Promise<RTCStatsReport>((resolve) => {
+        releaseStats = resolve;
+      });
+    };
+    const peer = createPeer(peerOptions(
+      guest.keyId,
+      creator.keyId,
+      creator.publicKey,
+      connection,
+      {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        localMemberId: 'guest-member',
+        onFrame: (frame) => { received.push(frame); },
+      },
+    ));
+    const offer: OfferFrame = {
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'readiness-race',
+      fromKeyId: creator.keyId,
+      toKeyId: guest.keyId,
+      fromConnectionId: 'remote-socket',
+      toConnectionId: 'local-socket',
+      sdp: relaySdp,
+    };
+    await peer.acceptSignal(await routedOffer(creator, offer));
+    connection.ondatachannel?.({
+      channel: connection.channel,
+    } as unknown as RTCDataChannelEvent);
+    connection.relaySelected = true;
+    connection.channel.open();
+    await statsRequested;
+    expect(peer.ready).toBe(false);
+
+    const welcome: DataFrame = {
+      v: 1,
+      type: 'welcome',
+      roomId: 'room-1',
+      credential: await signFrame(creator, {
+        v: 1,
+        type: 'member',
+        roomId: 'room-1',
+        inviteId: 'invite-1',
+        guestKeyId: guest.keyId,
+        memberId: 'guest-member',
+        alias: 'guest',
+        reservationId: 'reservation-1',
+      }),
+      openingMessage: 'Welcome',
+    };
+    connection.channel.receive(JSON.stringify(welcome));
+    holdStats = false;
+    releaseStats(await getRelayStats());
+    await vi.waitFor(() => expect(peer.ready).toBe(true));
+    await vi.waitFor(() => expect(received).toEqual([welcome]));
+  });
+
   it('accepts a pinned Welcome for a provisional guest without substituting the creator member ID', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
