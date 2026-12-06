@@ -21,6 +21,31 @@ TLS, restrictive networks, mobile browsers, or security review. Cloudflare,
 invite-reuse/shutdown, reconnect, and broader privacy tests remain follow-up.
 No production credentials, deployment, or production app changes were used.
 
+## Task 7 slice c — hosted Cloudflare TURN issuer
+
+- Exported `createCloudflareTurnIssuer(options): () => Promise<RTCIceServer[]>`
+  from `apps/signal/src/turn.ts`. Options are server-only `keyId`, TURN-key
+  `keySecret` (not a general API token), and optional injected `fetch`.
+- Uses the fixed Cloudflare `generate-ice-servers` endpoint, bearer
+  authorization, JSON `{ "ttl": 600 }`, and a 3-second abort deadline. It
+  accepts only HTTP 201 and a bounded (64 KiB) JSON response with nonempty
+  username/password and both approved relay URLs. STUN and unknown addresses
+  are discarded; absent UDP or TLS paths fail closed.
+- Any provider, timeout, response-size, or parsing failure is replaced by the
+  fixed `Cloudflare TURN credential issuance failed` error, without provider
+  body or secret leakage. No room websocket wiring or browser refresh was
+  included in this slice.
+- Contract reference: https://developers.cloudflare.com/realtime/turn/generate-credentials/
+- Stub-fetch tests cover successful request/filtered output, HTTP failure,
+  timeout, malformed/missing credentials, missing TLS/UDP paths, and an
+  oversized body. Focused tests: 10 passed. Full `npm test`: 22 files / 170
+  tests passed. Strict standalone TypeScript check of `apps/signal/src/turn.ts`
+  passed.
+- `npm run check --workspace @msginq/signal` is unavailable because the signal
+  workspace defines no `check` script; the direct strict `tsc` invocation was
+  used instead. No `.env.cloudflare.local`, live API request, or deployment
+  was accessed.
+
 ## Task 7 slice b — two guests
 
 - Added real Chromium/coturn coverage with three isolated contexts: distinct

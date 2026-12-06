@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
-import { issueTurnConfig } from '../src/turn';
+import { createCloudflareTurnIssuer, issueTurnConfig } from '../src/turn';
 
 describe('coturn credentials', () => {
   it('issues ten-minute shared-secret credentials from a fixed clock', () => {
@@ -39,5 +39,105 @@ describe('coturn credentials', () => {
     expect(() =>
       issueTurnConfig({ urls: ['turn:turn.example.test'], sharedSecret: '' }, 'guest', 0),
     ).toThrow();
+  });
+});
+
+describe('Cloudflare TURN credentials', () => {
+  const credentials = {
+    iceServers: [
+      { urls: ['stun:stun.cloudflare.com:3478'] },
+      {
+        urls: [
+          'turn:turn.cloudflare.com:3478?transport=udp',
+          'turns:turn.cloudflare.com:443?transport=tcp',
+          'turn:turn.cloudflare.com:3478?transport=tcp',
+          'turn:unknown.example:3478?transport=udp',
+        ],
+        username: 'short-lived-user',
+        credential: 'short-lived-password',
+      },
+    ],
+  };
+
+  it('requests 600-second credentials with the TURN key secret and returns only approved relay paths', async () => {
+    let request: { url: string; init?: RequestInit } | undefined;
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key/id',
+      keySecret: 'turn-key-secret',
+      fetch: async (input, init) => {
+        request = { url: String(input), init };
+        return Response.json(credentials, { status: 201 });
+      },
+    });
+
+    await expect(issuer()).resolves.toEqual([
+      {
+        urls: [
+          'turn:turn.cloudflare.com:3478?transport=udp',
+          'turns:turn.cloudflare.com:443?transport=tcp',
+        ],
+        username: 'short-lived-user',
+        credential: 'short-lived-password',
+      },
+    ]);
+    expect(request?.url).toBe(
+      'https://rtc.live.cloudflare.com/v1/turn/keys/key%2Fid/credentials/generate-ice-servers',
+    );
+    expect(request?.init).toMatchObject({
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer turn-key-secret',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ttl: 600 }),
+    });
+    expect(request?.init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('fails with a fixed error on provider failure without exposing secrets or body', async () => {
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async () => new Response('sensitive provider response', { status: 500 }),
+    });
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
+  });
+
+  it('fails with a fixed error when the request times out', async () => {
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('sensitive abort')), {
+            once: true,
+          });
+        }),
+    });
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
+  });
+
+  it.each([
+    { iceServers: [] },
+    { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'p' }] },
+    { iceServers: [{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'], username: 'u', credential: 'p' }] },
+    { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'], username: '', credential: 'p' }] },
+  ])('rejects malformed or incomplete provider responses', async (body) => {
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async () => Response.json(body),
+    });
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
+  });
+
+  it('rejects an oversized response without exposing response content', async () => {
+    const issuer = createCloudflareTurnIssuer({
+      keyId: 'key-id',
+      keySecret: 'sensitive-key',
+      fetch: async () =>
+        new Response('x'.repeat(65_537), { status: 201 }),
+    });
+    await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
   });
 });
