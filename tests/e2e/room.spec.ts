@@ -1,15 +1,128 @@
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+
+const diagnosticMode = process.env.E2E_DIAGNOSTICS === '1';
 
 async function instrument(context: BrowserContext) {
-  await context.addInitScript(() => {
+  await context.addInitScript((enableDiagnostics: boolean) => {
     const Original = window.RTCPeerConnection;
     const peers: RTCPeerConnection[] = [];
+    const diagnostics = {
+      wsEvents: { inbound: {} as Record<string, number>, outbound: {} as Record<string, number> },
+      peerCount: 0,
+      localOffers: 0,
+      remoteOffers: 0,
+      localAnswers: 0,
+      remoteAnswers: 0,
+      localCandidateCount: 0,
+      localCandidateTypes: {} as Record<string, number>,
+      peerStates: [] as string[],
+      iceStates: [] as string[],
+      gatheringStates: [] as string[],
+      iceErrors: [] as number[],
+    };
+    const allowed = new Set([
+      'turn', 'turn-unavailable', 'join-challenge', 'join-proof', 'socket-auth',
+      'authorize', 'join', 'proof', 'welcome', 'member', 'roster', 'offer', 'answer', 'signal', 'room-end',
+      'liveness-challenge', 'liveness-response',
+    ]);
+    const countType = (direction: 'inbound' | 'outbound', data: unknown) => {
+      if (typeof data !== 'string' || data.length > 256 * 1024) return;
+      try {
+        const type = JSON.parse(data)?.type;
+        if (typeof type === 'string' && allowed.has(type)) {
+          const counts = diagnostics.wsEvents[direction];
+          counts[type] = Math.min((counts[type] ?? 0) + 1, 1000);
+        }
+      } catch { /* Ignore non-JSON signaling data without retaining it. */ }
+    };
+    if (enableDiagnostics) {
+      const OriginalWebSocket = window.WebSocket;
+      window.WebSocket = class extends OriginalWebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          let isSignal = false;
+          try { isSignal = new URL(String(url), location.href).pathname === '/signal'; } catch { /* ignore */ }
+          if (isSignal) {
+            this.addEventListener('message', (event) => countType('inbound', event.data));
+            const originalSend = this.send.bind(this);
+            this.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
+              countType('outbound', typeof data === 'string' ? data : '');
+              originalSend(data);
+            };
+          }
+        }
+      };
+    }
     window.RTCPeerConnection = class extends Original {
       constructor(configuration?: RTCConfiguration) {
         super(configuration);
         peers.push(this);
+        diagnostics.peerCount = peers.length;
+        if (!enableDiagnostics) return;
+        const createOffer = this.createOffer.bind(this);
+        this.createOffer = ((...args: Parameters<RTCPeerConnection['createOffer']>) => {
+          diagnostics.localOffers = Math.min(diagnostics.localOffers + 1, 1000);
+          return createOffer(...args);
+        }) as RTCPeerConnection['createOffer'];
+        const createAnswer = this.createAnswer.bind(this);
+        this.createAnswer = ((...args: Parameters<RTCPeerConnection['createAnswer']>) => {
+          diagnostics.localAnswers = Math.min(diagnostics.localAnswers + 1, 1000);
+          return createAnswer(...args);
+        }) as RTCPeerConnection['createAnswer'];
+        const setRemoteDescription = this.setRemoteDescription.bind(this);
+        this.setRemoteDescription = ((description: RTCSessionDescriptionInit) => {
+          if (description.type === 'offer') diagnostics.remoteOffers = Math.min(diagnostics.remoteOffers + 1, 1000);
+          if (description.type === 'answer') diagnostics.remoteAnswers = Math.min(diagnostics.remoteAnswers + 1, 1000);
+          return setRemoteDescription(description);
+        }) as RTCPeerConnection['setRemoteDescription'];
+        this.addEventListener('icecandidate', (event) => {
+          if (!event.candidate) return;
+          diagnostics.localCandidateCount = Math.min(diagnostics.localCandidateCount + 1, 1000);
+          const type = event.candidate.type;
+          if (['host', 'srflx', 'prflx', 'relay'].includes(type)) {
+            diagnostics.localCandidateTypes[type] = Math.min((diagnostics.localCandidateTypes[type] ?? 0) + 1, 1000);
+          }
+        });
+        this.addEventListener('connectionstatechange', () => {
+          diagnostics.peerStates.push(this.connectionState);
+          diagnostics.peerStates = diagnostics.peerStates.slice(-20);
+        });
+        this.addEventListener('iceconnectionstatechange', () => {
+          diagnostics.iceStates.push(this.iceConnectionState);
+          diagnostics.iceStates = diagnostics.iceStates.slice(-20);
+        });
+        this.addEventListener('icegatheringstatechange', () => {
+          diagnostics.gatheringStates.push(this.iceGatheringState);
+          diagnostics.gatheringStates = diagnostics.gatheringStates.slice(-20);
+        });
+        this.addEventListener('icecandidateerror', (event) => {
+          diagnostics.iceErrors.push(event.errorCode);
+          diagnostics.iceErrors = diagnostics.iceErrors.slice(-20);
+        });
       }
     };
+    if (enableDiagnostics) Object.defineProperty(window, '__e2eDiagnostics', { value: async () => ({
+      ...diagnostics,
+      selected: await Promise.all(peers.map(async (peer) => {
+        const stats = await peer.getStats();
+        const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
+        const pair = transport && stats.get(transport.selectedCandidatePairId);
+        return {
+          localType: pair && stats.get(pair.localCandidateId)?.candidateType,
+          relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
+          remoteType: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+          dtlsState: transport?.dtlsState,
+        };
+      })),
+      ui: {
+        openerVisible: [...document.querySelectorAll('body *')].some((node) =>
+          node.textContent === 'Hello from the opener' && node.getClientRects().length > 0),
+        waitingVisible: [...document.querySelectorAll('body *')].some((node) =>
+          node.textContent === 'Waiting for someone to join' && node.getClientRects().length > 0),
+        unableToConnectVisible: [...document.querySelectorAll('body *')].some((node) =>
+          node.textContent === 'Unable to connect' && node.getClientRects().length > 0),
+      },
+    }) });
     Object.defineProperty(window, '__relaySummary', {
       value: async () => Promise.all(peers.map(async (peer) => {
         const stats = await peer.getStats();
@@ -23,17 +136,19 @@ async function instrument(context: BrowserContext) {
         };
       })),
     });
-  });
+  }, diagnosticMode);
 }
 
 test('creator and guest admit over relay and receive the opener', async ({ browser, baseURL }) => {
   const creator = await browser.newContext();
   const guest = await browser.newContext();
   let stage = 'instrumentation';
+  let first: Page | undefined;
+  let second: Page | undefined;
   try {
     await instrument(creator);
     await instrument(guest);
-    const first = await creator.newPage();
+    first = await creator.newPage();
     stage = 'creator entry and waiting';
     await first.goto(baseURL!);
     await first.getByLabel('Opening message').fill('Hello from the opener');
@@ -45,7 +160,7 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     const fragment = new URL(invite).hash;
     expect(fragment.length).toBeGreaterThan(1);
     await first.getByRole('button', { name: 'Close' }).click();
-    const second = await guest.newPage();
+    second = await guest.newPage();
     stage = 'guest admission and opener';
     try { await second.goto(`${baseURL}/${fragment}`); } catch { throw new Error('Guest navigation failed'); }
     await expect(second.getByText('Hello from the opener')).toBeVisible({ timeout: 30000 });
@@ -64,6 +179,11 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     }
   } catch {
     // Never report browser exception text, URLs, DOM snapshots or SDP.
+    if (diagnosticMode) {
+      const reports = await Promise.all([first, second].map(async (page) =>
+        page ? page.evaluate(async () => await (window as any).__e2eDiagnostics?.() ?? null) : null));
+      console.error('E2E bounded diagnostics:', JSON.stringify(reports));
+    }
     throw new Error(`E2E failed at: ${stage}`);
   } finally {
     await guest.close();

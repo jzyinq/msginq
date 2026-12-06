@@ -183,3 +183,31 @@ No production credentials, deployment, or production app changes were used.
   This exercises deliberate browser-side closure against local coturn, not
   arbitrary network failures, managed credential TTL/refresh or a live provider.
   No provider, deployment, or real credentials were used.
+
+## Task 7 hosted relay admission diagnostics
+
+- Added opt-in, test-only diagnostics for the `room.spec.ts` hosted relay probe.
+  Enable with `E2E_DIAGNOSTICS=1`; the runner passes this setting to Playwright.
+  Diagnostics are emitted only when the room test fails, and only include
+  bounded counts of allowlisted `/signal` event types by direction, RTCPeerConnection
+  count, local candidate count/types, local/remote offer/answer operation counts,
+  capped ICE/peer/gathering state transitions,
+  numeric ICE error codes, selected candidate/relay/DTLS states, and UI visibility
+  booleans. No raw frames, payloads, token/IDs/URLs, IPs, SDP, text, or raw errors
+  are retained or printed. Default runs do not install the diagnostic observers.
+- Provider grant (`turn`), admission message type counts (`join`, `join-challenge`,
+  `proof`, `authorize`), opaque signaling-envelope counts (`signal`), and
+  local/remote offer/answer API operation counts distinguish those phases from
+  ICE gathering, ICE connection, DTLS, and selected relay state. Signed
+  negotiation token contents are deliberately not decoded.
+- `TMPDIR=/tmp/opencode npm run test:e2e -- tests/e2e/room.spec.ts`: passed
+  with real local coturn (1 passed).
+- Diagnostic path was exercised locally by setting
+  `E2E_DIAGNOSTICS=1 E2E_EXPECT_RELAY_PROTOCOL=tls` against UDP-only local
+  coturn, intentionally causing the relay-protocol assertion to fail. The
+  emitted record showed challenge/proof/authorize, offer/answer operation counts
+  (including both candidate selections), relay candidates, UDP, connected ICE
+  and DTLS, and opener booleans; output contained no raw credential/frame/IP.
+  This expected failure validates reporting, not TLS support.
+- Web workspace check passed with zero errors and warnings; `git diff --check`
+  passed. The hosted probe was not run and no credentials were read.
