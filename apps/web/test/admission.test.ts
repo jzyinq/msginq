@@ -14,6 +14,38 @@ import {
 } from '../src/room/admission';
 
 describe('single-use invite admission', () => {
+  it('limits invitations to 256 unique lifetime labels', async () => {
+    const admission = createAdmission(await creatorOptions(await createIdentity(), {
+      generateLabel: () => 'Cedar',
+    }));
+    const invitations = Array.from({ length: 256 }, () => admission.createInvite());
+    expect(new Set(invitations.map((invite) => invite.label)).size).toBe(256);
+    expect(() => admission.createInvite()).toThrow(/capacity/i);
+  });
+
+  it('looks up invitation labels by their stable invitation ID', async () => {
+    const admission = createAdmission(await creatorOptions(await createIdentity()));
+    const created = admission.createInvite();
+    const material = await decodeInvite(new URL(created.url).hash);
+    if (!material) throw new Error('invite did not decode');
+    expect(admission.inviteLabel(material.inviteId)).toBe(created.label);
+    expect(admission.inviteLabel('unknown')).toBeUndefined();
+  });
+
+  it('rejects invalid welcome before commit and leaves the reservation retryable', async () => {
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const options = await creatorOptions(creator, { openingMessage: '\r' });
+    const admission = createAdmission(options);
+    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    if (!invite) throw new Error('invite did not decode');
+    const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
+    const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
+    await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).rejects.toThrow();
+    (options as { openingMessage: string }).openingMessage = 'valid';
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty('openingMessage', 'valid');
+  });
   it('keeps the reservation retryable when preparation rejects', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
@@ -189,6 +221,7 @@ describe('single-use invite admission', () => {
       creatorAdmission.commit(invite.inviteId, guest.keyId),
       creatorAdmission.commit(invite.inviteId, guest.keyId),
     ]);
+    expect(Object.isFrozen(welcome)).toBe(true);
     expect(retry).toEqual(welcome);
     expect(welcome.credential).toEqual(expect.any(String));
     expect(welcome.openingMessage).toBe('Welcome');

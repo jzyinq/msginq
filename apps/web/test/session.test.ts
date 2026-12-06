@@ -565,6 +565,44 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
 }
 
 describe('creator-controlled room sessions', () => {
+  it('clears creator room material on leave before a new entry', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.bindIdentity('creator-socket', identity);
+    hub.bindIdentity('guest-socket', identity);
+    const session = createRoomSession({
+      ...dependencies(identity, hub, new FakePeerNetwork(), () => 1000),
+      createIdentity: async () => identity,
+      openingMessage: 'private opener',
+    });
+    await session.enter(null);
+    session.invite();
+    expect(session.view().transcript[0]?.text).toBe('private opener');
+    await session.leave();
+    expect(session.view()).toMatchObject({ state: 'ended', transcript: [], people: [] });
+    expect(() => session.invite()).toThrow();
+    await session.enter(null);
+    expect(session.view().transcript).toEqual([]);
+    await session.leave();
+  });
+  it('rejects invalid opener before connecting, and clears it on leave', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.bindIdentity('creator-socket', identity);
+    const connect = vi.spyOn(hub, 'connect');
+    const session = createRoomSession({
+      ...dependencies(identity, hub, new FakePeerNetwork(), () => 1000),
+      createIdentity: async () => identity,
+      openingMessage: 'invalid\r',
+    });
+    await expect(session.enter(null)).rejects.toThrow(/opening message/i);
+    expect(connect).not.toHaveBeenCalled();
+    expect(session.view().state).toBe('idle');
+    await session.leave();
+    await session.enter(null);
+    expect(session.view().transcript).toEqual([]);
+    await session.leave();
+  });
   it('keeps an initial TURN failure visible when room-opened follows it', async () => {
     const identity = await createIdentity();
     const hub = new FakeSignalingHub();

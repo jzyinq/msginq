@@ -1,6 +1,7 @@
 import {
   createInvite as createInviteMaterial,
   encodeInvite,
+  parseData,
   proveInvite,
   signFrame,
   verifyFrame,
@@ -70,6 +71,7 @@ export interface AdmissionOptions {
 
 export interface Admission {
   createInvite(): { label: string; url: string };
+  inviteLabel(inviteId: string): string | undefined;
   acceptProof(proof: string): Promise<ReservationResult>;
   commit(
     inviteId: string,
@@ -213,6 +215,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
 
   const createInvite = (): { label: string; url: string } => {
     ensureCreator(options.role);
+    if (invites.size >= 256) throw new Error('Invitation capacity reached (256 per room).');
     const material = createInviteMaterial(roomId, options.identity.publicKey);
     const baseLabel = requireIdentifier(
       options.generateLabel?.() ?? defaultLabel(),
@@ -481,10 +484,11 @@ export function createAdmission(options: AdmissionOptions): Admission {
         reservationId: context.reservationId,
       };
       const credential = await signFrame(options.identity, member);
-      const welcome: Welcome = {
+      const welcome: Welcome = Object.freeze({
         credential,
         openingMessage: options.openingMessage ?? '',
-      };
+      });
+      parseData({ v: 1, type: 'welcome', roomId, ...welcome });
       const prepared = await prepare?.(welcome);
       if (!(await options.isSeatApproved(context)) ||
           !(await options.isAuthenticatedRelay(context)) ||
@@ -498,6 +502,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
 
   return {
     createInvite,
+    inviteLabel: (inviteId) => invites.get(inviteId)?.label,
     acceptProof,
     commit,
     acceptChallenge,

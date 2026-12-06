@@ -6,7 +6,7 @@
   import Conversation from './ui/Conversation.svelte';
   import People from './ui/People.svelte';
   import InviteDialog from './ui/InviteDialog.svelte';
-  import { entryFailure } from './ui/entry-state';
+  import { entryFailure, openingMessageError } from './ui/entry-state';
 
   let { fragment }: { fragment: string } = $props();
   let draft = $state('');
@@ -27,6 +27,7 @@
   let inviteOpen = $state(false);
   let invite = $state({ label: '', url: '' });
   let inviteError = $state('');
+  let openingError = $state('');
 
   function openInvite() {
     if (!session || inviteOpen) return;
@@ -34,8 +35,9 @@
       invite = session.invite();
       inviteError = '';
       inviteOpen = true;
-    } catch {
-      inviteError = 'Unable to create an invitation.';
+    } catch (error) {
+      inviteError = error instanceof Error && error.message === 'Invitation capacity reached (256 per room).'
+        ? error.message : 'Unable to create an invitation.';
     }
   }
 
@@ -51,6 +53,8 @@
   }
   async function enter(nextInvite: Invite | null) {
     if (entering || !mounted) return;
+    openingError = nextInvite ? '' : openingMessageError(draft);
+    if (openingError) return;
     entering = true;
     const owner = ++attempt;
     const previous = session;
@@ -76,6 +80,15 @@
         }
         if (next.state === 'no-conversation' || next.error === 'invite-used' || next.error === 'guest-key-used') {
           pendingInvite = null;
+        }
+        if (next.state === 'ended') {
+          if (admitted) draft = '';
+          messageDraft = '';
+          pendingInvite = null;
+          inviteOpen = false;
+          invite = { label: '', url: '' };
+          inviteError = '';
+          openingError = '';
         }
         // Guest enter may already have returned, and a failed creator entry
         // may remain pending. A new attempt will dispose this session.
@@ -152,6 +165,7 @@
           {#if !guestLaunch}
             <label for="retry-opening">Opening message <span>(optional)</span></label>
             <textarea id="retry-opening" bind:value={draft} rows="5"></textarea>
+            {#if openingError}<p role="alert">{openingError}</p>{/if}
           {/if}
           <button type="button" disabled={entering} onclick={() => void enter(pendingInvite)}>Try again</button>
         {/if}
@@ -164,6 +178,7 @@
           <form class="create-form" onsubmit={(event) => { event.preventDefault(); void enter(null); }}>
             <label for="opening">Opening message <span>(optional)</span></label>
             <textarea id="opening" bind:value={draft} rows="5" placeholder="What would you like to say?"></textarea>
+            {#if openingError}<p role="alert">{openingError}</p>{/if}
             <button class="primary" type="submit">Create conversation</button>
           </form>
         </section>
@@ -182,7 +197,7 @@
         </div>
         {#if session}<div class="room-grid"><Conversation {view} {session} bind:draft={messageDraft} /><People {view} /></div>{/if}
       </section>
-      {#if view.role === 'creator'}<InviteDialog open={inviteOpen} label={invite.label} url={invite.url} onClose={() => { inviteOpen = false; }} />{/if}
+      {#if view.role === 'creator'}<InviteDialog open={inviteOpen} label={invite.label} url={invite.url} onClose={() => { inviteOpen = false; invite = { label: '', url: '' }; }} />{/if}
     {/if}
   </main>
 </div>

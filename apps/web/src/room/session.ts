@@ -1,9 +1,9 @@
 import {
   createIdentity,
-  decodeInvite,
   keyId,
   signFrame,
   validateChatText,
+  validateOpeningMessage,
   verifyFrame,
   type DataFrame,
   type Identity,
@@ -257,7 +257,14 @@ function objectMessage(message: SignalingMessage, field: string): Record<string,
 }
 
 export function createRoomSession(
-  dependencies: SessionDependencies,
+  { openingMessage, ...dependencies }: SessionDependencies,
+): RoomSession {
+  return createRoomSessionInternal(dependencies, openingMessage ?? '');
+}
+
+function createRoomSessionInternal(
+  dependencies: Omit<SessionDependencies, 'openingMessage'>,
+  openingMessage: string,
 ): RoomSession {
   if (!dependencies.signaling || typeof dependencies.signaling.connect !== 'function') {
     invalid('signaling adapter is required');
@@ -368,7 +375,6 @@ export function createRoomSession(
     generation: number;
   }>();
   const liveness = new Map<string, LivenessState>();
-  const inviteLinks = new Map<string, string>();
   const welcomeByGuest = new Map<string, Welcome>();
   const welcomeSent = new Set<string>();
   const guestAuthenticationGeneration = new Map<string, number>();
@@ -564,6 +570,7 @@ export function createRoomSession(
   };
 
   const clearRoomState = (): void => {
+    openingMessage = '';
     for (const timer of typingExpiry.values()) clearTimeout(timer);
     typingExpiry.clear();
     if (typingThrottle) clearTimeout(typingThrottle);
@@ -607,7 +614,6 @@ export function createRoomSession(
     disconnectedAt.clear();
     pendingGuests.clear();
     reservations.clear();
-    inviteLinks.clear();
     welcomeByGuest.clear();
     welcomeSent.clear();
     guestAuthenticationGeneration.clear();
@@ -815,7 +821,7 @@ export function createRoomSession(
     ) {
       welcomeSent.add(participant.keyId);
       participant.presence = 'online';
-      const openingText = dependencies.openingMessage ?? welcome.openingMessage;
+      const openingText = openingMessage || welcome.openingMessage;
       if (openingText.length > 0) {
         const openingId = `opening:${participants.get(identity.keyId)?.memberId ?? identity.keyId}`;
         receipts.recordOpening(openingId);
@@ -825,7 +831,7 @@ export function createRoomSession(
       if (view.state === 'waiting' || view.state === 'joining') {
         addOpeningTranscript(
           participants.get(identity.keyId)?.memberId ?? identity.keyId,
-          dependencies.openingMessage ?? welcome.openingMessage,
+          openingMessage || welcome.openingMessage,
         );
       }
       setState('connected');
@@ -1605,19 +1611,7 @@ export function createRoomSession(
     }
     if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     if (actualKeyId !== guestKeyId) return;
-    let label: string | undefined;
-    for (const [url, candidateLabel] of inviteLinks) {
-      try {
-        const material = await decodeInvite(new URL(url).hash);
-        if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
-        if (material?.inviteId === inviteId) {
-          label = candidateLabel;
-          break;
-        }
-      } catch {
-        // A malformed local URL cannot authorize an introduction.
-      }
-    }
+    const label = admittedBy.inviteLabel(inviteId);
     const pending: PendingGuest = {
       inviteId,
       guestKeyId,
@@ -1988,7 +1982,7 @@ export function createRoomSession(
           identity,
           roomId,
           baseUrl: dependencies.baseUrl ?? defaultBaseUrl,
-          openingMessage: dependencies.openingMessage ?? '',
+          openingMessage,
           verifyProofContext: () => true,
           isSeatApproved: (context) => {
             const reservation = reservations.get(context.guestKeyId);
@@ -2024,7 +2018,7 @@ export function createRoomSession(
       }
       createMeshForRole();
       if (!resumed) {
-        addOpeningTranscript(identity.keyId, dependencies.openingMessage ?? '');
+        addOpeningTranscript(identity.keyId, openingMessage);
       } else {
         rebindPeers();
         needsPeerRebind = false;
@@ -2565,6 +2559,13 @@ export function createRoomSession(
     if (view.state !== 'idle' && view.state !== 'ended') {
       return Promise.reject(new Error('room session is already active'));
     }
+    if (!nextInvite) {
+      try {
+        validateOpeningMessage(openingMessage);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
     const epoch = ++roomEpoch;
     const ready = new Promise<void>((resolve, reject) => {
       enterResolve = resolve;
@@ -2705,9 +2706,7 @@ export function createRoomSession(
       if (role !== 'creator' || !admission) {
         throw new Error('only the creator can create invitations');
       }
-      const material = admission.createInvite();
-      inviteLinks.set(material.url, material.label);
-      return material;
+      return admission.createInvite();
     },
     leave,
     send,

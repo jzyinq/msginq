@@ -1,3 +1,4 @@
+import { validateOpeningMessage } from '@msginq/protocol';
 import type { RoomState } from '../room/session';
 
 export function entryFailure(state: RoomState, error?: string): { title: string; message: string; retry: boolean } {
@@ -14,4 +15,12 @@ export function entryFailure(state: RoomState, error?: string): { title: string;
     return { title: 'Connection service unavailable', message: 'A required connection service is unavailable. Please try again later.', retry: true };
   }
   return { title: 'Unable to connect', message: 'The conversation could not be reached. Please try again.', retry: true };
+}
+export function openingMessageError(value: string): string {
+  try {
+    validateOpeningMessage(value);
+    return '';
+  } catch {
+    return 'Opening message must be at most 8,192 UTF-8 bytes and contain no control characters except newlines.';
+  }
 }

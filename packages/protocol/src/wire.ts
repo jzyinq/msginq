@@ -86,6 +86,13 @@ export function validateChatText(value: unknown): string {
   if (encodeUtf8(text).byteLength === 0) invalid('empty chat text');
   return text;
 }
+export function validateOpeningMessage(value: unknown): string {
+  if (typeof value !== 'string' || encodeUtf8(value).byteLength > 8192 ||
+      /[\u0000-\u0009\u000b-\u001f\u007f]/u.test(value)) {
+    invalid('invalid welcome opening message');
+  }
+  return value;
+}
 export interface ReceiptFrame {
   readonly v: 1;
   readonly type: 'receipt';
@@ -266,7 +273,6 @@ const hs256Header = encodeBase64Url(encodeUtf8('{"alg":"HS256"}'));
 const maxCompactTokenBytes = 256 * 1024;
 const maxSdpBytes = 128 * 1024;
 const maxWelcomeCredentialBytes = 16 * 1024;
-const maxWelcomeMessageBytes = 8 * 1024;
 const maxControlCredentialBytes = 64 * 1024;
 const maxRosterMembers = 5;
 
@@ -421,19 +427,13 @@ function parseSignedFrame(input: unknown): SignedFrame {
         maxWelcomeCredentialBytes,
       );
       parseCompactJws(credential, 'ES256', 64);
-      if (
-        typeof input.openingMessage !== 'string' ||
-        encodeUtf8(input.openingMessage).byteLength > maxWelcomeMessageBytes ||
-        /[\u0000-\u001f\u007f]/u.test(input.openingMessage)
-      ) {
-        invalid('invalid welcome opening message');
-      }
+      const openingMessage = validateOpeningMessage(input.openingMessage);
       return {
         v: 1,
         type: 'welcome',
         roomId,
         credential,
-        openingMessage: input.openingMessage,
+        openingMessage,
       };
     }
     case 'roster': {

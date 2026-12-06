@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { entryFailure } from '../src/ui/entry-state';
+import { entryFailure, openingMessageError } from '../src/ui/entry-state';
 
 describe('entry failure messages', () => {
+  it('explains invalid opening text while allowing a corrected multiline draft', () => {
+    expect(openingMessageError('bad\r')).toMatch(/8,192|8192/);
+    expect(openingMessageError('é'.repeat(4096) + 'x')).toMatch(/8,192|8192/);
+    expect(openingMessageError('hello\nworld')).toBe('');
+  });
   it('treats both consumed invitation errors as used without retry', () => {
     for (const error of ['invite-used', 'guest-key-used']) {
       expect(entryFailure('error', error)).toEqual({ title: 'Invitation already used', message: 'This invite has already been used. Ask for a new invitation.', retry: false });

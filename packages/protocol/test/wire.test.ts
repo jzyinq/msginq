@@ -258,6 +258,12 @@ describe('wire protocol', () => {
     };
 
     expect(parseData(welcome)).toEqual(welcome);
+    expect(parseData({ ...welcome, openingMessage: 'first\nsecond' })).toMatchObject({ openingMessage: 'first\nsecond' });
+    expect(parseData({ ...welcome, openingMessage: 'é'.repeat(4096) })).toBeDefined();
+    expect(() => parseData({ ...welcome, openingMessage: 'é'.repeat(4096) + 'x' })).toThrow();
+    for (const control of ['\r', '\t', '\0', '\x7f']) {
+      expect(() => parseData({ ...welcome, openingMessage: control })).toThrow();
+    }
     expect(() =>
       parseData({
         ...welcome,
