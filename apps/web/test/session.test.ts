@@ -604,6 +604,23 @@ describe('creator-controlled room sessions', () => {
     await session.leave();
   });
 
+  it('rejects an initial TURN grant with an invalid validity duration', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', identity);
+    const session = createRoomSession({ ...dependencies(identity, hub, peers, () => 1000), iceServers: [] });
+    await session.enter(null);
+    hub.emit('creator-socket', {
+      type: 'turn', roomId: 'room-1',
+      servers: [{ urls: 'turn:relay.example.test' }],
+      validForMs: 600_001,
+    });
+    expect(session.view()).toMatchObject({ state: 'error', error: 'turn-unavailable' });
+    expect(peers.creatorPeers()).toHaveLength(0);
+    await session.leave();
+  });
+
   it('keeps established channels live on a TURN failure', async () => {
     const { creator, guest, hub, peers } = await connectedRoom();
     hub.emit('creator-socket', { type: 'turn-unavailable', roomId: 'room-1' });
@@ -662,6 +679,52 @@ describe('creator-controlled room sessions', () => {
       vi.useRealTimers();
     }
   });
+
+  it('rotates again for a later changed grant on the replacement signaling socket', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, hub } = await connectedRoom();
+      const grant = (credential: string) => ({
+        type: 'turn', roomId: 'room-1',
+        servers: [{ urls: 'turn:relay.example.test', username: 'test', credential }],
+        validForMs: 100_000,
+      });
+      hub.emit('creator-socket', grant('first'));
+      hub.emit('creator-socket', grant('second'));
+      await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(1));
+      hub.emit('socket-3', grant('second'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(1);
+      hub.emit('socket-3', grant('third'));
+      await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(2));
+      hub.emit('socket-4', grant('third'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(2);
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([0, -1, 1.5, 600_001, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid TURN grant validity %s without replacing a healthy grant',
+    async (validForMs) => {
+      const { creator, guest, hub, peers } = await connectedRoom();
+      const socket = hub.connection('creator-socket');
+      const resumeCount = hub.commands.filter((command) => command.type === 'resume').length;
+      socket.emit({
+        type: 'turn', roomId: 'room-1',
+        servers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'replacement' }],
+        validForMs,
+      });
+      expect(creator.view().state).toBe('connected');
+      expect(peers.creatorPeers()[0].ready).toBe(true);
+      expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(resumeCount);
+      await creator.leave();
+      await guest.leave();
+    },
+  );
   it('waits for each delayed TURN grant before creating peers and admits once', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();

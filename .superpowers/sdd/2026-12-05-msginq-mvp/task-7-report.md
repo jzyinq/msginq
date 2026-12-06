@@ -351,3 +351,25 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - No live provider, credentials, deployment, or fake transport was used. This
   validates managed renewal/rebind against the local authenticated coturn
   fixture; it is not evidence for hosted provider renewal or restrictive networks.
+
+## Task 7 review round 1a — renewal rotation and validity validation
+
+- Replaced the room-epoch rotation guard with a closure-local guard for each
+  current signaling socket. A socket rotates once when a changed grant arrives
+  with a healthy relay peer; an identical first/cached grant on its replacement
+  does not loop, while a later changed grant can rotate again in the same room.
+- `validForMs`, when present, is accepted only as a positive safe integer no
+  greater than the 600,000 ms TURN lifetime. Invalid initial grants fail
+  closed; an invalid refresh leaves the existing healthy grant and peers intact.
+  Legacy grants omitting the field remain accepted.
+- Local and hosted signaling durations are now floored and bounded to a
+  positive integer no greater than the TURN lifetime, including fractional
+  clock values and hosted issuance completing after a clock rollback.
+- RED: the second consecutive renewal regression failed before changing the
+  rotation guard: expected a second resume, received one.
+- Verification: `npm test` — 23 files / 204 tests passed;
+  `npm run check --workspace @msginq/web` — 0 errors / warnings;
+  `npm run build --workspace @msginq/web` — passed; strict standalone
+  TypeScript check of the touched web/signal implementation and tests — passed.
+  `git diff --check` — passed.
+- No live credentials, provider calls, deployment, or E2E infrastructure used.

@@ -301,7 +301,6 @@ export function createRoomSession(
   let signalingRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let signalingReconnectInFlight = false;
   let relayCredentialGrant: RTCIceServer[] | undefined;
-  let relayRotationEpoch: number | undefined;
   let clearDeferredSignaling: (() => void) | undefined;
   let mesh: Mesh | undefined;
   let iceServers = initialIceServers;
@@ -2329,6 +2328,7 @@ export function createRoomSession(
     let refreshRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     let grantExpiresAt: number | undefined;
+    let rotatedForGrant = false;
     const clearRefreshTimers = (): void => {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (refreshRetryTimer) clearTimeout(refreshRetryTimer);
@@ -2400,6 +2400,13 @@ export function createRoomSession(
       if (isMessageType(message, 'turn')) {
         if (invalidated || message.roomId !== roomId) return;
         try {
+          if (message.validForMs !== undefined &&
+              (typeof message.validForMs !== 'number' ||
+               !Number.isSafeInteger(message.validForMs) ||
+               message.validForMs <= 0 || message.validForMs > 600_000)) {
+            failGrant();
+            return;
+          }
           const nextIceServers = parseIceServers(message.servers);
           const previousGrant = relayCredentialGrant;
           const credentialsChanged = previousGrant !== undefined &&
@@ -2416,8 +2423,7 @@ export function createRoomSession(
           relayCredentialGrant = nextIceServers;
           iceServers = nextIceServers;
           negotiationsAllowed = true;
-          if (typeof message.validForMs === 'number' &&
-              Number.isFinite(message.validForMs) && message.validForMs > 0) {
+          if (typeof message.validForMs === 'number') {
             scheduleRefresh(message.validForMs);
           }
           if (
@@ -2425,9 +2431,9 @@ export function createRoomSession(
             view.state === 'connected' &&
             [...peers.values()].some((peer) =>
               peer.ready && peer.authenticated && peer.relayVerified && ownsPeer(peer)) &&
-            relayRotationEpoch !== epoch
+            !rotatedForGrant
           ) {
-            relayRotationEpoch = epoch;
+            rotatedForGrant = true;
             connection.close();
             return;
           }
@@ -2566,7 +2572,6 @@ export function createRoomSession(
     });
     roomTerminal = false;
     relayCredentialGrant = undefined;
-    relayRotationEpoch = undefined;
     view = {
       state: nextInvite ? 'joining' : 'creating',
       role: nextInvite ? 'guest' : 'creator',

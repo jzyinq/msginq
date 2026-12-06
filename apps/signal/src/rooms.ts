@@ -17,6 +17,9 @@ import {
   type TurnConfig,
 } from './turn';
 
+const boundedTurnValidity = (expiresAt: number, now: number): number =>
+  Math.max(1, Math.min(TURN_CREDENTIAL_LIFETIME_MS, Math.floor(expiresAt - now)));
+
 const pendingClaimLifetimeMs = 15_000;
 const reconnectHoldLifetimeMs = 30_000;
 const creatorLeaseLifetimeMs = 30_000;
@@ -2076,7 +2079,10 @@ class InMemoryRoomService implements RoomService {
       this.send(state.connection, copyMessage('turn', {
         roomId: room.roomId,
         servers: issueTurnConfig(this.turn, subject, now),
-        validForMs: TURN_CREDENTIAL_LIFETIME_MS - (now % 1000),
+        validForMs: boundedTurnValidity(
+          now - (now % 1000) + TURN_CREDENTIAL_LIFETIME_MS,
+          now,
+        ),
       }));
     } catch {
       this.sendError(state, 'turn-unavailable', room.roomId);
@@ -2118,7 +2124,7 @@ class InMemoryRoomService implements RoomService {
       this.send(connection, copyMessage('turn', {
         roomId: room.roomId,
         servers: entry.servers,
-        validForMs: Math.floor(entry.expiresAt - now),
+        validForMs: boundedTurnValidity(entry.expiresAt, now),
       }));
       return;
     }
@@ -2142,7 +2148,7 @@ class InMemoryRoomService implements RoomService {
         if (authorized()) this.send(connection, copyMessage('turn', {
           roomId: room.roomId,
           servers,
-          validForMs: Math.floor(request.expiresAt - this.currentTime()),
+          validForMs: boundedTurnValidity(request.expiresAt, this.currentTime()),
         }));
       }),
       () => this.enqueueMutation(() => {

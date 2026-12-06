@@ -285,6 +285,47 @@ describe('in-memory signaling rooms', () => {
     expect(messagesOf(socket, 'turn')[1].validForMs).toBe(599_877);
   });
 
+  it('bounds local and hosted validity to positive integer lifetimes', async () => {
+    let now = 2_123.75;
+    const localService = createRoomService({
+      now: () => now,
+      turn: { urls: 'turn:turn.example.test:3478', sharedSecret: 'shared-secret' },
+    });
+    const local = connection('fractional-local');
+    await authenticate(localService, local, await createIdentity(), 'open');
+    expect(messagesOf(local, 'turn')[0].validForMs).toBe(599_876);
+
+    now = 2_123.75;
+    const hostedService = createRoomService({
+      now: () => now,
+      turnIssuer: async () => [{ urls: 'turn:example.test', username: 'u', credential: 'p' }],
+    });
+    const hosted = connection('fractional-hosted');
+    await authenticate(hostedService, hosted, await createIdentity(), 'open');
+    await vi.waitFor(() => expect(messagesOf(hosted, 'turn')).toHaveLength(1));
+    expect(messagesOf(hosted, 'turn')[0].validForMs).toBe(600_000);
+    let resolve!: (servers: RTCIceServer[]) => void;
+    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    now = 3_000;
+    const delayedService = createRoomService({ now: () => now, turnIssuer: () => pending });
+    const delayed = connection('delayed-hosted');
+    await authenticate(delayedService, delayed, await createIdentity(), 'open');
+    now = 0;
+    resolve([{ urls: 'turn:example.test', username: 'u', credential: 'p' }]);
+    await vi.waitFor(() => expect(messagesOf(delayed, 'turn')).toHaveLength(1));
+    expect(messagesOf(delayed, 'turn')[0].validForMs).toBe(600_000);
+    const messages = [
+      ...messagesOf(local, 'turn'),
+      ...messagesOf(hosted, 'turn'),
+      ...messagesOf(delayed, 'turn'),
+    ];
+    for (const message of messages) {
+      expect(Number.isSafeInteger(message.validForMs)).toBe(true);
+      expect(message.validForMs).toBeGreaterThan(0);
+      expect(message.validForMs).toBeLessThanOrEqual(600_000);
+    }
+  });
+
   it('pending_claims_and_reconnect_reserve_five_guest_slots', async () => {
     let now = 10_000;
     const service = createRoomService({ now: () => now });
