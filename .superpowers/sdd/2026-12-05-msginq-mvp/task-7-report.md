@@ -458,3 +458,20 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - Physical Safari/mobile and target UDP-blocked VPN/proxy verification remain
   release gates. The local reconnect test deliberately interrupts real WS/RTC;
   it does not simulate an arbitrary external network loss. No public deployment.
+
+## Task 7 final review — one-shot invitation handoff
+
+- Replaced the module-level invitation string prop with a one-shot consumer.
+  Synchronous fragment capture and history scrub remain before mounting; the
+  first App mount consumes the value and clears the private mutable closure
+  before decode/autojoin begins. Subsequent calls return an empty string.
+- Added a focused consumer regression (RED: missing export; GREEN: 3 fragment
+  tests passed). The privacy E2E now uses `BrowserContext.cookies()` for each
+  context, covering HttpOnly cookies as well as script-readable cookies.
+- Verification: focused privacy E2E — 2 passed; full local E2E — 7 passed;
+  `npm test` — 23 files / 213 tests passed; web Svelte check — 0 errors /
+  warnings; web production build passed; `git diff --check` passed.
+- Source review confirms synchronous scrub-before-mount/signaling ordering and
+  unchanged autojoin/retry flow. This is a source-level reference-lifetime
+  correction, not a claim of JavaScript heap or physical memory erasure.
+- No live provider, credentials, deployment, or non-local network used.

@@ -8,7 +8,7 @@
   import InviteDialog from './ui/InviteDialog.svelte';
   import { entryFailure, openingMessageError } from './ui/entry-state';
 
-  let { fragment }: { fragment: string } = $props();
+  let { consumeFragment }: { consumeFragment: () => string } = $props();
   let draft = $state('');
   let messageDraft = $state('');
   let entering = $state(false);
@@ -112,13 +112,13 @@
   }
   onMount(() => {
     mounted = true;
+    const fragment = consumeFragment();
     try {
       const saved = localStorage.getItem('theme');
       if (saved === 'light' || saved === 'dark') setTheme(saved);
     } catch { /* storage is optional */ }
     if (fragment) {
       const captured = fragment;
-      fragment = '';
       guestLaunch = true;
       void (async () => {
         try {

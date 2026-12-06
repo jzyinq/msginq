@@ -76,18 +76,17 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await expect(bubble.locator('strong')).toHaveText('bold', { timeout: 30000 });
     await expect(bubble).toContainText('<img src="https://privacy-probe.invalid/pixel">');
     await expect(bubble.locator('img')).toHaveCount(0);
-    for (const page of [host, guest]) {
+    for (const [index, page] of [host, guest].entries()) {
       const storage = await page.evaluate(async () => ({
         local: Object.keys(localStorage), session: Object.keys(sessionStorage),
         databases: await indexedDB.databases(),
-        cookies: document.cookie,
         cacheNames: await caches.keys(),
         serviceWorkers: await navigator.serviceWorker.getRegistrations(),
       }));
       expect(storage.local.filter((key) => key !== 'theme')).toEqual([]);
       expect(storage.session).toEqual([]);
       expect(storage.databases).toEqual([]);
-      expect(storage.cookies).toBe('');
+      expect(await contexts[index].cookies()).toEqual([]);
       expect(storage.cacheNames).toEqual([]);
       expect(storage.serviceWorkers).toEqual([]);
     }

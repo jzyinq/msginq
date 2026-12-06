@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { takeFragment } from '../src/ui/fragment';
+import { createFragmentConsumer, takeFragment } from '../src/ui/fragment';
+
+describe('fragment consumer', () => {
+  it('hands off the captured fragment only once and clears its retained value', () => {
+    const consume = createFragmentConsumer('#invite-secret');
+    expect(consume()).toBe('#invite-secret');
+    expect(consume()).toBe('');
+  });
+});
 
 describe('takeFragment', () => {
   it('removes a fragment synchronously while preserving path and query', () => {
