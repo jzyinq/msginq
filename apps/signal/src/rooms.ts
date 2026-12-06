@@ -109,6 +109,7 @@ export interface RoomServiceOptions {
   readonly generateRoomId?: () => string;
   readonly verifyFrame?: FrameVerifier;
   readonly turn?: TurnConfig;
+  readonly turnIssuer?: () => Promise<RTCIceServer[]>;
   readonly pendingClaimLifetimeMs?: number;
   readonly reconnectHoldLifetimeMs?: number;
   readonly creatorLeaseLifetimeMs?: number;
@@ -200,6 +201,15 @@ interface RoomState {
   readonly inviteClaims: Map<string, GuestClaim>;
   readonly connectionIds: Set<string>;
   readonly pendingCreatorConnectionIds: Set<string>;
+  readonly turnIssuance: Map<string, TurnIssuance>;
+}
+
+interface TurnIssuance {
+  inFlight: boolean;
+  expiresAt: number;
+  retryAt: number;
+  servers?: RTCIceServer[];
+  claim?: GuestClaim;
 }
 
 interface RoomTombstone {
@@ -332,6 +342,8 @@ class InMemoryRoomService implements RoomService {
   private nextRoomSequence = 0;
 
   private readonly turn?: TurnConfig;
+  private readonly turnIssuer?: () => Promise<RTCIceServer[]>;
+  private activeTurnRequests = 0;
 
   private readonly pendingClaimLifetime: number;
 
@@ -364,6 +376,10 @@ class InMemoryRoomService implements RoomService {
     this.verify = options.verifyFrame ?? protocolVerifyFrame;
     this.roomIdPrefix = randomIdentifier();
     this.turn = options.turn;
+    if (options.turn && options.turnIssuer) {
+      throw new TypeError('TURN configurations are mutually exclusive');
+    }
+    this.turnIssuer = options.turnIssuer;
     this.pendingClaimLifetime = boundedDuration(
       options.pendingClaimLifetimeMs ?? pendingClaimLifetimeMs,
       'pending claim lifetime',
@@ -1123,6 +1139,7 @@ class InMemoryRoomService implements RoomService {
         inviteClaims: new Map(),
         connectionIds: new Set([state.connectionId]),
         pendingCreatorConnectionIds: new Set(),
+        turnIssuance: new Map(),
       };
       this.rooms.set(room.roomId, room);
       this.pendingRoomIds.delete(room.roomId);
@@ -2029,6 +2046,9 @@ class InMemoryRoomService implements RoomService {
     const now = this.currentTime();
     this.releaseClaim(room, claim, now);
     room.guestClaims.delete(claim.guestKeyId);
+    if (!room.turnIssuance.get(claim.guestKeyId)?.inFlight) {
+      room.turnIssuance.delete(claim.guestKeyId);
+    }
     room.connectionIds.delete(state.connectionId);
     state.authenticated = false;
     state.connected = false;
@@ -2038,9 +2058,14 @@ class InMemoryRoomService implements RoomService {
   }
 
   private sendTurn(state: SocketState, room: RoomState): void {
-    if (!this.turn || !state.keyId || !state.connected || !state.authenticated) {
+    if (!state.keyId || !state.connected || !state.authenticated) {
       return;
     }
+    if (this.turnIssuer) {
+      this.sendHostedTurn(state, room);
+      return;
+    }
+    if (!this.turn) return;
     try {
       const subject = `${room.roomId}.${state.connectionId}.${state.keyId}`;
       this.send(state.connection, copyMessage('turn', {
@@ -2050,6 +2075,73 @@ class InMemoryRoomService implements RoomService {
     } catch {
       this.sendError(state, 'turn-unavailable', room.roomId);
     }
+  }
+
+  private sendHostedTurn(state: SocketState, room: RoomState): void {
+    const key = state.keyId;
+    if (!key || !this.turnIssuer) return;
+    const claim = state.role === 'guest' ? room.guestClaims.get(key) : undefined;
+    const connection = state.connection;
+    const identityIsLive = (): boolean =>
+      this.rooms.get(room.roomId) === room &&
+      this.currentTime() < room.creatorLeaseExpiresAt &&
+      (state.role === 'creator'
+        ? key === room.creatorKeyId
+        : state.role === 'guest' && claim !== undefined &&
+          room.guestClaims.get(key) === claim &&
+          ((claim.status === 'active' && (claim.connectionId !== undefined ||
+            claim.reconnectUntil === 0 || this.currentTime() < claim.reconnectUntil)) ||
+            (claim.status === 'pending' && this.currentTime() < claim.expiresAt)));
+    const authorized = (): boolean =>
+      identityIsLive() &&
+      this.socketIsCurrent(state) && state.connection === connection &&
+      state.authenticated && state.roomId === room.roomId && state.keyId === key &&
+      room.connectionIds.has(state.connectionId) &&
+      (state.role === 'creator'
+        ? key === room.creatorKeyId && room.creatorConnectionId === state.connectionId
+        : state.role === 'guest' && claim !== undefined &&
+          claim.connectionId === state.connectionId);
+    if (!authorized()) return;
+    const now = this.currentTime();
+    let entry = room.turnIssuance.get(key);
+    if (entry && entry.claim !== claim && !entry.inFlight) {
+      room.turnIssuance.delete(key);
+      entry = undefined;
+    }
+    if (entry?.servers && entry.claim === claim && entry.expiresAt - now > 60_000) {
+      this.send(connection, copyMessage('turn', { roomId: room.roomId, servers: entry.servers }));
+      return;
+    }
+    if (entry?.inFlight || (entry && now < entry.retryAt) || this.activeTurnRequests >= 32) {
+      this.sendError(state, 'turn-unavailable', room.roomId);
+      return;
+    }
+    entry = { inFlight: true, expiresAt: now + 600_000, retryAt: 0, claim };
+    room.turnIssuance.set(key, entry);
+    this.activeTurnRequests++;
+    const request = entry;
+    void Promise.resolve().then(() => this.turnIssuer!()).then(
+      (servers) => this.enqueueMutation(() => {
+        request.inFlight = false;
+        this.activeTurnRequests--;
+        if (!identityIsLive() || this.currentTime() >= request.expiresAt) {
+          if (room.turnIssuance.get(key) === request) room.turnIssuance.delete(key);
+          return;
+        }
+        request.servers = servers;
+        if (authorized()) this.send(connection, copyMessage('turn', { roomId: room.roomId, servers }));
+      }),
+      () => this.enqueueMutation(() => {
+        request.inFlight = false;
+        this.activeTurnRequests--;
+        if (!identityIsLive()) {
+          if (room.turnIssuance.get(key) === request) room.turnIssuance.delete(key);
+          return;
+        }
+        request.retryAt = this.currentTime() + 5_000;
+        if (authorized()) this.sendError(state, 'turn-unavailable', room.roomId);
+      }),
+    );
   }
 
   private endRoom(
@@ -2089,6 +2181,7 @@ class InMemoryRoomService implements RoomService {
     room.pendingCreatorConnectionIds.clear();
     room.guestClaims.clear();
     room.inviteClaims.clear();
+    room.turnIssuance.clear();
     if (room.creatorConnectionId) {
       room.creatorConnectionId = undefined;
     }
@@ -2125,6 +2218,13 @@ class InMemoryRoomService implements RoomService {
         this.releaseClaim(room, claim, nowMs);
         room.guestClaims.delete(keyIdValue);
       }
+    }
+    for (const [key, entry] of room.turnIssuance) {
+      if (!entry.inFlight && (
+        (key !== room.creatorKeyId && room.guestClaims.get(key) !== entry.claim) ||
+        (!entry.servers && nowMs >= entry.retryAt) ||
+        (entry.servers && nowMs >= entry.expiresAt)
+      )) room.turnIssuance.delete(key);
     }
   }
 

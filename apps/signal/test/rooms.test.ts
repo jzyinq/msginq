@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createIdentity,
@@ -142,6 +142,102 @@ async function memberToken(
 }
 
 describe('in-memory signaling rooms', () => {
+  it('issues hosted TURN asynchronously without blocking other rooms', async () => {
+    let resolve!: (servers: RTCIceServer[]) => void;
+    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const issuer = () => pending;
+    const service = createRoomService({ now: () => 2_000, turnIssuer: issuer });
+    const creator = await createIdentity();
+    const socket = connection('hosted-creator');
+    const roomId = await authenticate(service, socket, creator, 'open');
+    await service.handle(socket, { type: 'heartbeat' });
+    expect(messagesOf(socket, 'heartbeat-ack')).toHaveLength(1);
+    const other = connection('other-creator');
+    await authenticate(service, other, await createIdentity(), 'open');
+    expect(messagesOf(socket, 'turn')).toHaveLength(0);
+    resolve([{ urls: 'turn:example.test', username: 'u', credential: 'p' }]);
+    await vi.waitFor(() => expect(messagesOf(socket, 'turn')).toHaveLength(1));
+    expect(messagesOf(socket, 'turn')[0].roomId).toBe(roomId);
+  });
+
+  it('caches hosted credentials and bounds failures without exposing provider errors', async () => {
+    let now = 2_000;
+    const servers = [{ urls: 'turn:example.test', username: 'u', credential: 'p' }];
+    const issuer = vi.fn().mockResolvedValueOnce(servers).mockRejectedValue(new Error('secret'));
+    const service = createRoomService({ now: () => now, turnIssuer: issuer, creatorLeaseLifetimeMs: 600_000 });
+    const socket = connection('cached-creator');
+    await authenticate(service, socket, await createIdentity(), 'open');
+    await vi.waitFor(() => expect(messagesOf(socket, 'turn')).toHaveLength(1));
+    await service.handle(socket, { type: 'refresh' });
+    expect(messagesOf(socket, 'turn')).toHaveLength(2);
+    expect(issuer).toHaveBeenCalledTimes(1);
+    now += 540_000;
+    await service.handle(socket, { type: 'refresh' });
+    await vi.waitFor(() => expect(messagesOf(socket, 'turn-unavailable')).toHaveLength(1));
+    await service.handle(socket, { type: 'refresh' });
+    expect(issuer).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(socket.sent)).not.toContain('secret');
+    now += 5_000;
+    await service.handle(socket, { type: 'refresh' });
+    await vi.waitFor(() => expect(issuer).toHaveBeenCalledTimes(3));
+  });
+
+  it('never sends a pending issuance to a replaced authenticated guest', async () => {
+    let resolve!: (servers: RTCIceServer[]) => void;
+    const deferred = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const servers = [{ urls: 'turn:example.test', username: 'u', credential: 'p' }];
+    const issuer = vi.fn().mockResolvedValueOnce(servers).mockReturnValueOnce(deferred).mockResolvedValue(servers);
+    const service = createRoomService({ now: () => 1_000, turnIssuer: issuer });
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const owner = connection('owner');
+    const roomId = await authenticate(service, owner, creator, 'open');
+    const prospect = connection('prospect');
+    await service.handle(prospect, { type: 'join', roomId, inviteId: 'invite-0', publicKey: guest.publicKey });
+    expect(issuer).toHaveBeenCalledTimes(1);
+    await service.handle(owner, { type: 'reserve', token: await reservationToken(creator, roomId, guest, 0) });
+    const first = connection('guest-first');
+    await authenticate(service, first, guest, 'join', roomId);
+    await service.handle(owner, { type: 'authorize', token: await memberToken(creator, roomId, guest, 0) });
+    const replacement = connection('guest-replacement');
+    await authenticate(service, replacement, guest, 'join', roomId);
+    expect(messagesOf(replacement, 'turn-unavailable')).toHaveLength(1);
+    resolve(servers);
+    await vi.waitFor(() => expect(issuer).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(messagesOf(first, 'turn')).toHaveLength(0);
+    expect(messagesOf(replacement, 'turn')).toHaveLength(0);
+    await service.handle(replacement, { type: 'refresh' });
+    await vi.waitFor(() => expect(messagesOf(replacement, 'turn')).toHaveLength(1));
+  });
+
+  it('rejects simultaneous local and hosted TURN configuration', () => {
+    expect(() => createRoomService({
+      turn: { urls: 'turn:example.test', sharedSecret: 'x' },
+      turnIssuer: async () => [],
+    })).toThrow();
+  });
+
+  it('caps provider calls globally and drops results after disconnect', async () => {
+    let resolve!: (servers: RTCIceServer[]) => void;
+    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const issuer = vi.fn(() => pending);
+    const service = createRoomService({ now: () => 1_000, turnIssuer: issuer });
+    const sockets: TestConnection[] = [];
+    for (let i = 0; i < 33; i++) {
+      const socket = connection(`creator-${i}`);
+      sockets.push(socket);
+      await authenticate(service, socket, await createIdentity(), 'open');
+    }
+    expect(issuer).toHaveBeenCalledTimes(32);
+    expect(messagesOf(sockets[32], 'turn-unavailable')).toHaveLength(1);
+    service.disconnect(sockets[0].id);
+    resolve([{ urls: 'turn:example.test', username: 'u', credential: 'p' }]);
+    await vi.waitFor(() => expect(messagesOf(sockets[1], 'turn')).toHaveLength(1));
+    expect(messagesOf(sockets[0], 'turn')).toHaveLength(0);
+    await service.handle(sockets[32], { type: 'refresh' });
+    await vi.waitFor(() => expect(messagesOf(sockets[32], 'turn')).toHaveLength(1));
+  });
   it('server_allocates_room_id', async () => {
     const service = createRoomService({ now: () => 1_000 });
     const creator = await createIdentity();

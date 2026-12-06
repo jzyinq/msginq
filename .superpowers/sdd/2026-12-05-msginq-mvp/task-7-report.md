@@ -68,3 +68,24 @@ No production credentials, deployment, or production app changes were used.
   liveness plus a reconnect grace period. With a 65-second assertion timeout,
   both guests ended and the old invites were refused. No production code was
   changed. Reconnect, negative TURN, privacy, and Cloudflare remain separate.
+
+## Task 7 hosted relay slice b — RoomService issuer integration
+
+- Interface: `createRoomService({ turnIssuer: () => Promise<RTCIceServer[]> })`
+  accepts the issuer exported by `createCloudflareTurnIssuer`; it is mutually
+  exclusive with the existing synchronous `turn` coturn fixture. Existing
+  `turn` and `turn-unavailable` signal messages are unchanged.
+- Issuance is outside the mutation queue and completion is serialized and
+  revalidated. It is limited to 32 simultaneous provider calls and one per
+  room/key, with no queue. Successful results are cached for 600 seconds
+  from request start and reused only with more than 60 seconds remaining;
+  failures have a five-second cooldown. Replacement sockets receive no stale
+  completion; they can request a cached result after authentication.
+- RED: `npx vitest run apps/signal/test/rooms.test.ts -t 'issues hosted TURN asynchronously'`
+  failed: expected one `turn` message, received zero.
+- GREEN: `npm test` passed 22 files / 175 tests; strict standalone
+  `npx tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler apps/signal/src/rooms.ts apps/signal/test/rooms.test.ts`
+  passed. Web check passed with zero errors and warnings; web build passed.
+- Self-reviewed the scoped diff. No live provider, credentials, deployment,
+  browser changes, or production environment loader were used. E2E was not
+  run in this slice because its relay fixture launches infrastructure.
