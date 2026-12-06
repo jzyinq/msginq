@@ -16,6 +16,26 @@ Verification:
 
 Next: install/configure Svelte 5, Vite, Tailwind and Bits UI with web check script; build a safe interpolated renderer and browser-test it, including noreferrer links and image/HTML payloads; integration-test viewport/focus behavior in a real browser; implement fragment clearing before networking, RoomSession-backed create/join/error/room screens, people/invites/typing/receipts, creator end, and separately persisted system-default theme; then run the brief's complete verification and review. Formatting currently provides text and links only, not the complete rich-text UI. No claim is made that Task 6 is complete.
 
+## Slice b — app scaffolding and entry shell
+
+Added static Svelte 5/Vite/Tailwind/Bits UI tooling and a RoomSession-backed entry shell. The fragment is removed synchronously before mounting; decoding precedes session networking. Theme preference is the only localStorage value. The room body deliberately does not pretend conversation controls are implemented. The next slice can replace the room-body branch with components receiving the current `view: RoomView` and `session: RoomSession`; the creator invite dialog contract remains `{open, label, url, onClose}`. Same-origin `/signal` is used; TURN and full room UI remain later work.
+
+Verification on slice b:
+- `npm exec -- vitest run apps/web/test/fragment.test.ts`: initially failed on missing module; after implementation 1 file and 2 tests passed.
+- `npm run check --workspace @msginq/web`: 0 errors, 0 warnings.
+- `npm run build --workspace @msginq/web`: exit 0, static Vite build.
+- `npm test`: 19 files, 152 tests passed.
+- `git diff --check`: exit 0.
+- No real TURN or browser integration test run; both remain future work.
+
+## Slice c — conversation and people foundation (partial)
+
+Added RoomSession-backed conversation rendering and composer, visible people and presence, creator-only invite labels, receipt details, typing and viewport observation. Inline strong, emphasis and code are data tokens rendered with Svelte interpolation; links retain no-referrer attributes. Draft remains on failed send and is held by App across room-state changes; leave requires confirmation. No timestamp is invented.
+
+TDD: the new inline formatting test failed before implementation and passed afterward. Verification: web tests 9 files / 99 tests; full suite 19 files / 153 tests; Svelte check 0 errors and 0 warnings; Vite build passed; git diff --check passed. Headless Chrome against local Vite rendered the welcome screen; no room/browser integration or TURN was tested.
+
+Self-review: this is not the complete Task 6 interface. Next implement the creator-only Bits UI single-use invite dialog and copy action, add the basic emoji and formatting toolbar, and exercise the conversation, draft protection, receipts and visibility in browser/component tests with a controlled RoomSession. Review responsive room layout against the reference and run the complete verification again. Current component interactions beyond formatting have not received focused automated tests. No invite list, reactions, or new storage were added.
+
 ## Slice d — invite and composer controls
 
 Added a creator-only Bits UI single-use invite dialog, with one invite generated per opening, selectable link and copy feedback; existing guest labels remain in People. Added plain-text formatting and emoji toolbar with selection-aware insertion. No invite list, rich HTML, external assets, additional storage, service or TURN configuration was added.
