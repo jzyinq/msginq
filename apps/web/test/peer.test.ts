@@ -99,6 +99,8 @@ class FakePeerConnection {
 
   public localDescription: RTCSessionDescriptionInit | null = null;
 
+  public localSdp = relaySdp;
+
   public ondatachannel: ((event: RTCDataChannelEvent) => void) | null = null;
 
   public onconnectionstatechange: (() => void) | null = null;
@@ -138,8 +140,9 @@ class FakePeerConnection {
   public async setLocalDescription(
     description: RTCSessionDescriptionInit,
   ): Promise<void> {
-    this.localDescription = description;
-    this.localDescriptions.push(description);
+    const snapshot = { ...description, sdp: this.localSdp };
+    this.localDescription = snapshot;
+    this.localDescriptions.push(snapshot);
   }
 
   public async setRemoteDescription(
@@ -954,6 +957,78 @@ describe('authenticated relay-only peers', () => {
       peer.close();
       expect(connection.onicegatheringstatechange).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('signs the validated relay snapshot when gathering reaches its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      let local = await createIdentity();
+      let remote = await createIdentity();
+      if (local.keyId > remote.keyId) [local, remote] = [remote, local];
+      const connection = new FakePeerConnection({
+        iceTransportPolicy: 'relay',
+        iceServers: [{ urls: 'turn:relay.example' }],
+      });
+      connection.iceGatheringState = 'gathering';
+      let sentOffer: RoutedSignal | undefined;
+      const peer = createPeer(
+        peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+          identity: local,
+          autoStart: true,
+          gatherTimeoutMs: 4_000,
+          onSignal: (signal) => { sentOffer = signal; },
+        }),
+      );
+      await vi.waitFor(() => expect(connection.localDescription).toBeDefined());
+      await vi.waitFor(() =>
+        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
+      );
+      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.waitFor(() => expect(sentOffer).toBeDefined());
+      expect(sentOffer?.frame.type).toBe('offer');
+      if (sentOffer?.frame.type === 'offer') {
+        expect(sentOffer.frame.sdp).toBe(relaySdp);
+      }
+      peer.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails closed at the gathering deadline when the snapshot has no relay candidate', async () => {
+    vi.useFakeTimers();
+    try {
+      let local = await createIdentity();
+      let remote = await createIdentity();
+      if (local.keyId > remote.keyId) [local, remote] = [remote, local];
+      const connection = new FakePeerConnection({
+        iceTransportPolicy: 'relay',
+        iceServers: [{ urls: 'turn:relay.example' }],
+      });
+      connection.iceGatheringState = 'gathering';
+      connection.localSdp = relaySdp.replace(
+        'a=candidate:1 1 UDP 1 192.0.2.1 50000 typ relay\r\n',
+        '',
+      );
+      let signCalled = false;
+      const peer = createPeer(
+        peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+          identity: local,
+          autoStart: true,
+          gatherTimeoutMs: 4_000,
+          signSignal: async () => { signCalled = true; return 'unused'; },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
+      );
+      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.waitFor(() => expect(connection.iceGatheringState).toBe('gathering'));
+      expect(signCalled).toBe(false);
+      peer.close();
     } finally {
       vi.useRealTimers();
     }

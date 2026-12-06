@@ -12,7 +12,7 @@ import {
 } from '@msginq/protocol';
 
 const defaultChannelLabel = 'room';
-const defaultGatherTimeoutMs = 15_000;
+const defaultGatherTimeoutMs = 4_000;
 
 type NegotiationFrame = OfferFrame | AnswerFrame;
 export type PeerRole = 'creator' | 'guest';
@@ -894,7 +894,7 @@ export function createPeer(options: PeerOptions): PeerSession {
       gatheringCancellations.add(cancel);
       connection.onicegatheringstatechange = handler;
       timer = setTimeout(() => {
-        finish(new Error('ICE gathering timed out'));
+        finish();
       }, gatherTimeoutMs);
     });
   };

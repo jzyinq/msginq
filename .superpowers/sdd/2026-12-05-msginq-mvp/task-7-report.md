@@ -211,3 +211,13 @@ No production credentials, deployment, or production app changes were used.
   This expected failure validates reporting, not TLS support.
 - Web workspace check passed with zero errors and warnings; `git diff --check`
   passed. The hosted probe was not run and no credentials were read.
+
+## Task 7 hosted failure fix
+
+- Reduced the default non-trickle ICE gathering deadline from 15s to 4s.
+- At deadline, negotiation validates and signs only the current local SDP snapshot. Existing strict relay-only candidate, ICE, and fingerprint checks remain authoritative; an invalid/no-candidate snapshot fails closed. Later candidates are not forwarded or used to mutate the signed frame.
+- Preserved early-complete behavior, configurable timeout, and close/cancellation cleanup.
+- Added controlled-RTC PeerSession coverage for signing/forwarding a relay snapshot before gathering completes and refusing a snapshot with no candidate.
+- No live provider or real credentials used.
+
+Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm run check --workspace @msginq/web` (0 errors, 0 warnings).
