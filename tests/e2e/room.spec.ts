@@ -162,7 +162,7 @@ async function instrument(context: BrowserContext) {
       })),
       ui: {
         openerVisible: [...document.querySelectorAll('body *')].some((node) =>
-          node.textContent === 'Hello from the opener' && node.getClientRects().length > 0),
+          node.textContent?.startsWith('Hello from the opener') && node.getClientRects().length > 0),
         waitingVisible: [...document.querySelectorAll('body *')].some((node) =>
           node.textContent === 'Waiting for someone to join' && node.getClientRects().length > 0),
         unableToConnectVisible: [...document.querySelectorAll('body *')].some((node) =>
@@ -197,7 +197,8 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     first = await creator.newPage();
     stage = 'creator entry and waiting';
     await first.goto(baseURL!);
-    await first.getByLabel('Opening message').fill('Hello from the opener');
+    const opener = 'Hello from the opener\nSecond line 🌱';
+    await first.getByLabel('Opening message').fill(opener);
     await first.getByRole('button', { name: 'Create conversation' }).click();
     await expect(first.getByText('Waiting for someone to join')).toBeVisible();
     stage = 'invite extraction';
@@ -209,7 +210,9 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     second = await guest.newPage();
     stage = 'guest admission and opener';
     try { await second.goto(`${baseURL}/${fragment}`); } catch { throw new Error('Guest navigation failed'); }
-    await expect(second.getByText('Hello from the opener')).toBeVisible({ timeout: 30000 });
+    const bubble = second.locator('.bubble').filter({ hasText: 'Hello from the opener' });
+    await expect(bubble).toBeVisible({ timeout: 30000 });
+    expect(await bubble.textContent()).toBe(opener);
     stage = 'selected relay candidate pairs';
     for (const page of [first, second]) {
       await expect.poll(async () => page.evaluate(async () =>

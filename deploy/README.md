@@ -59,10 +59,10 @@ environment file or a general-purpose API token. Set:
 - `SIGNAL_ORIGIN=https://<exact-app-host>` (the browser Origin, with no path)
 - `TURN_KEY_ID=<Cloudflare TURN key ID>`
 - `TURN_KEY_API_TOKEN=<secret for the TURN key identified by TURN_KEY_ID>`
+- `PORT=8787` (optional)
 
 Despite its compatibility name, `TURN_KEY_API_TOKEN` is the TURN key's secret,
 not a general or scoped Cloudflare API token.
-- `PORT=8787` (optional)
 
 Production requires both TURN values and an HTTPS origin. Local coturn and
 Cloudflare provider settings are mutually exclusive. Startup rejects missing,
@@ -87,6 +87,17 @@ exact Origin check remains enabled.
 - Confirm generated pages and assets make no remote asset, preview, or
   analytics requests. `connect-src` permits same-origin WSS; all other
   connections are blocked by CSP.
-- Validate Safari/mobile operation and UDP-blocked networks separately before
-  public launch. Those browser/network and real-provider checks are not part of
-  this configuration-only slice.
+
+## Release checks on target browsers and networks
+
+- On desktop Safari and physical mobile devices, open a fresh invite, confirm
+  the opener and two-way chat, then switch away and back to verify that an
+  incoming message is delivered before it is marked viewed.
+- Repeat admission and chat on the target VPN or proxy with UDP blocked. In
+  WebRTC diagnostics, verify both candidates in the selected pair are relay
+  candidates and the local TURN transport uses TLS on port 443. Check again
+  after a same-tab reconnect. A TLS-only fixture run on an unrestricted
+  network does not cover proxy behavior.
+- Record browser/OS versions, network type, and relay candidate/transport
+  types. Leave out candidate addresses, credentials, invite URLs, and message
+  content.

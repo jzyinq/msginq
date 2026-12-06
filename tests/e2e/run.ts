@@ -69,7 +69,7 @@ try {
       '--label', `com.docker.compose.project=${name}`,
       '--network', 'host', '-v', `${process.cwd()}/deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro`,
       'coturn/coturn:4.6.3',
-      '-n', '--config=/etc/coturn/turnserver.conf',
+      '-c', '/etc/coturn/turnserver.conf',
       `--listening-port=${turnPort}`, '--min-port=49152', '--max-port=65535',
       '--realm=msginq-e2e.invalid', '--use-auth-secret', `--static-auth-secret=${secret}`,
       '--allow-loopback-peers', '--no-cli', '--no-tls', '--no-dtls',

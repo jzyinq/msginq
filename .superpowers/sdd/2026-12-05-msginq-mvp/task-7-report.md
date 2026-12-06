@@ -418,3 +418,43 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - `git diff --check` and scoped diff review run; Caddy binary unavailable for
   `caddy validate`. No E2E fixture, live provider, real env file, publish, or
   deployment was run.
+
+## Privacy and receipt coverage
+
+- `ea8a56f` checks cookies, Cache Storage, service workers, and the guest's
+  app-controlled current URL and history state. It does not claim that the
+  browser's own history was scrubbed.
+- The two-guest test disables Playwright's focus emulation on one guest and
+  switches tabs. It asserts Delivered while the guest is unfocused and Viewed
+  after real focus returns. It need not become hidden to qualify as unfocused.
+- The first full run had six local admission failures. `-n` disabled loading
+  coturn configuration and the follow-up use of `--config=...` was unsupported
+  by coturn 4.6.3. Replacing both with `-c <path>` loaded the loopback config.
+  The focused privacy/two-guest suite subsequently passed all four cases.
+
+## Final defensive fix wave and controller verification
+
+- `a7aa9d3` validates the opener before room entry and the complete Welcome
+  before committing admission. The opener accepts LF and up to 8,192 UTF-8
+  bytes; ordinary chat validation is unchanged.
+- Terminal cleanup drops opener, draft, and invite popup references. The creator
+  retains up to 256 invite records for the room lifetime, preserving used-invite
+  detection. Labels are looked up by invite ID without retaining duplicate URLs.
+- Focused RED tests covered multiline rejection, invalid Welcome commit, missing
+  creator-entry validation, invite capacity/lookup, and opener retention. After
+  the changes, the focused suite passed 93 tests; the controller reran all 212
+  unit tests, Svelte diagnostics, and root and web TypeScript checks successfully.
+- Real Chromium/coturn suite: 7/7, including new multiline opener, native
+  focus-driven receipts, privacy assertions and active grant renewal. One
+  earlier run after the coturn fix failed at creator shutdown; that case then
+  passed three focused repeats and the final full run. Some runs logged Vite
+  WebSocket resets during teardown without failing.
+- Live Cloudflare smoke on the final production code admitted guests and
+  delivered a multiline opener with relay/relay routes: regular mode 3/3,
+  TLS/443-only mode 3/3. Only the test parent loaded the server credentials.
+- Dummy Compose validation and networkless Caddy syntax validation passed. A
+  private Docker-network smoke with no published ports verified static HTTPS
+  routing, security headers, `/healthz`, and a same-origin WebSocket upgrade.
+- Physical Safari/mobile and target UDP-blocked VPN/proxy verification remain
+  release gates. The local reconnect test deliberately interrupts real WS/RTC;
+  it does not simulate an arbitrary external network loss. No public deployment.

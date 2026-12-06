@@ -107,12 +107,16 @@ test('two guests exchange messages and old invites end with the creator', async 
     await expect.poll(() => b.evaluate(() => document.hasFocus())).toBe(true);
     stage = 'foreground viewed receipt';
     await expect(message.getByText(`${aliasB}: Viewed`, { exact: true })).toBeVisible({ timeout: 30000 });
-    stage = 'creator shutdown';
+    stage = 'creator confirms shutdown';
     host.once('dialog', (dialog) => dialog.accept());
     await host.getByRole('button', { name: 'End conversation' }).click();
+    stage = 'first guest observes closure';
     await expect(a.getByRole('heading', { name: 'Conversation ended' })).toBeVisible();
+    stage = 'second guest observes closure';
     await expect(b.getByRole('heading', { name: 'Conversation ended' })).toBeVisible();
+    stage = 'creator reloads after closure';
     await host.reload();
+    stage = 'old invites report no conversation';
     for (const link of [aLink, bLink]) {
       const old = await creator.newPage();
       await old.goto(`${baseURL}/${link}`);
