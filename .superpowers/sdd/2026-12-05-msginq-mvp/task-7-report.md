@@ -165,3 +165,21 @@ No production credentials, deployment, or production app changes were used.
 - `npm test`: 23 files, 191 tests passed. No provider, deployment, real
   credentials, or non-local network was used. Reconnect remains a later slice;
   these local checks do not replace security review or real-network testing.
+
+## Task 7 slice f — same-tab local reconnect
+
+- Added constructor instrumentation confined to the E2E contexts. After real
+  admission over coturn, the guest closes its `/signal` WebSocket and RTC peer
+  without navigation; the test observes the closed and newly connected RTC
+  generations on both endpoints, a new open signaling socket, relay-only
+  configuration and selected relay/relay candidate types. It checks unchanged
+  participant aliases, a single opener, and chat delivery in both directions.
+  No fresh invite or reload is used and no candidate addresses are logged.
+- `TMPDIR=/tmp/opencode npm run test:e2e -- reconnect.spec.ts`: 1 passed
+  (2.2s); `TMPDIR=/tmp/opencode npm run test:e2e`: 6 passed (58.0s).
+  Vite logged loopback WebSocket ECONNRESET during cleanup; the existing
+  headless background visibility/focus transition was not asserted.
+- `npm test`: 23 files and 191 tests passed. No product fix was needed.
+  This exercises deliberate browser-side closure against local coturn, not
+  arbitrary network failures, managed credential TTL/refresh or a live provider.
+  No provider, deployment, or real credentials were used.

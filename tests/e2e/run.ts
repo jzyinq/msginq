@@ -61,7 +61,7 @@ try {
   });
   if (interrupted) throw new Error('Fixture interrupted');
   outputDir = await mkdtemp(join(process.env.TMPDIR || tmpdir(), 'msginq-e2e-'));
-  child = spawn('npx', ['playwright', 'test'], {
+  child = spawn('npx', ['playwright', 'test', ...process.argv.slice(2)], {
     stdio: 'inherit',
     env: { ...process.env, E2E_BASE_URL: `http://127.0.0.1:${webPort}`, E2E_OUTPUT_DIR: outputDir },
   });
