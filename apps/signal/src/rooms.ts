@@ -11,7 +11,11 @@ import {
   verifyFrame as protocolVerifyFrame,
 } from '@msginq/protocol';
 
-import { issueTurnConfig, type TurnConfig } from './turn';
+import {
+  issueTurnConfig,
+  TURN_CREDENTIAL_LIFETIME_MS,
+  type TurnConfig,
+} from './turn';
 
 const pendingClaimLifetimeMs = 15_000;
 const reconnectHoldLifetimeMs = 30_000;
@@ -2067,10 +2071,12 @@ class InMemoryRoomService implements RoomService {
     }
     if (!this.turn) return;
     try {
+      const now = this.currentTime();
       const subject = `${room.roomId}.${state.connectionId}.${state.keyId}`;
       this.send(state.connection, copyMessage('turn', {
         roomId: room.roomId,
-        servers: issueTurnConfig(this.turn, subject, this.currentTime()),
+        servers: issueTurnConfig(this.turn, subject, now),
+        validForMs: TURN_CREDENTIAL_LIFETIME_MS - (now % 1000),
       }));
     } catch {
       this.sendError(state, 'turn-unavailable', room.roomId);
@@ -2109,14 +2115,18 @@ class InMemoryRoomService implements RoomService {
       entry = undefined;
     }
     if (entry?.servers && entry.claim === claim && entry.expiresAt - now > 60_000) {
-      this.send(connection, copyMessage('turn', { roomId: room.roomId, servers: entry.servers }));
+      this.send(connection, copyMessage('turn', {
+        roomId: room.roomId,
+        servers: entry.servers,
+        validForMs: Math.floor(entry.expiresAt - now),
+      }));
       return;
     }
     if (entry?.inFlight || (entry && now < entry.retryAt) || this.activeTurnRequests >= 32) {
       this.sendError(state, 'turn-unavailable', room.roomId);
       return;
     }
-    entry = { inFlight: true, expiresAt: now + 600_000, retryAt: 0, claim };
+    entry = { inFlight: true, expiresAt: now + TURN_CREDENTIAL_LIFETIME_MS, retryAt: 0, claim };
     room.turnIssuance.set(key, entry);
     this.activeTurnRequests++;
     const request = entry;
@@ -2129,7 +2139,11 @@ class InMemoryRoomService implements RoomService {
           return;
         }
         request.servers = servers;
-        if (authorized()) this.send(connection, copyMessage('turn', { roomId: room.roomId, servers }));
+        if (authorized()) this.send(connection, copyMessage('turn', {
+          roomId: room.roomId,
+          servers,
+          validForMs: Math.floor(request.expiresAt - this.currentTime()),
+        }));
       }),
       () => this.enqueueMutation(() => {
         request.inFlight = false;

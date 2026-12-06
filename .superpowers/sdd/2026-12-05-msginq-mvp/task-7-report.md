@@ -242,3 +242,28 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - GREEN: `npm exec -- vitest run apps/web/test/peer.test.ts -t 'delivers a pinned Welcome received while relay readiness is pending'` — 1 passed.
 - Verification: `npm exec -- vitest run apps/web/test/peer.test.ts` — 29 passed; `npm test` — 23 files and 194 tests passed; `npm run check --workspace @msginq/web` — 0 errors / warnings; strict standalone TypeScript check of peer implementation and focused test — exit 0.
 - Hosted controller rerun remains with the parent session. No live credentials or provider access used here.
+
+## Task 7 credential refresh slice g1 — server grant validity
+
+- Added server-generated integer `validForMs` to TURN replies. Local grants
+  report the ten-minute lifetime minus the current subsecond fraction, matching
+  coturn's floor-to-seconds expiry. Hosted issuance and cached replay report the
+  remaining duration against the server-side request expiry; replay does not
+  restart the full duration. TTL values share the exported TURN lifetime.
+- Kept hosted provider work outside the mutation queue and retained existing
+  authorization checks before any response, including stale-connection
+  completion drops. The existing authenticated `{ type: "refresh" }` path
+  remains unchanged.
+- Documented the wire shape and duration semantics in the design spec for
+  future browser renewal. Updated hosted fixed-clock/cache-replay and exact
+  local validity tests.
+- RED: focused room suite failed because `validForMs` was undefined for hosted
+  and local TURN replies (2 failures).
+- GREEN: `npm exec -- vitest run apps/signal/test/rooms.test.ts` — 21 passed;
+  `npm test` — 23 files / 194 tests passed;
+  `npx tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution Bundler apps/signal/src/rooms.ts apps/signal/src/turn.ts apps/signal/test/rooms.test.ts` — exit 0;
+  `git diff --check` — exit 0.
+- A later full-suite run hit one intermittent existing
+  `peer.test.ts` readiness-race failure (193/194); the immediate full-suite
+  rerun passed all 194 tests, with strict TypeScript and diff check also passing.
+- No browser changes, live credentials, provider calls, or external actions.

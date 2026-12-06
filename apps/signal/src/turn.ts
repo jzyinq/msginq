@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 
-const credentialLifetimeSeconds = 10 * 60;
+export const TURN_CREDENTIAL_LIFETIME_SECONDS = 10 * 60;
+export const TURN_CREDENTIAL_LIFETIME_MS = TURN_CREDENTIAL_LIFETIME_SECONDS * 1000;
 const encoder = new TextEncoder();
 
 export interface TurnConfig {
@@ -85,7 +86,7 @@ export function issueTurnConfig(
   const urls = normalizeUrls(config.urls);
   const sharedSecret = normalizeSecret(config);
   const normalizedSubject = normalizeSubject(subject);
-  const expiry = Math.floor(nowMs / 1000) + credentialLifetimeSeconds;
+  const expiry = Math.floor(nowMs / 1000) + TURN_CREDENTIAL_LIFETIME_SECONDS;
   const username = `${expiry}:${normalizedSubject}`;
   const credential = createHmac('sha1', sharedSecret)
     .update(username, 'utf8')
@@ -99,8 +100,6 @@ export function issueTurnConfig(
     },
   ];
 }
-
-export const TURN_CREDENTIAL_LIFETIME_SECONDS = credentialLifetimeSeconds;
 
 const cloudflareCredentialEndpoint =
   'https://rtc.live.cloudflare.com/v1/turn/keys/';
@@ -233,7 +232,7 @@ export function createCloudflareTurnIssuer(
             Authorization: `Bearer ${options.keySecret}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ ttl: credentialLifetimeSeconds }),
+          body: JSON.stringify({ ttl: TURN_CREDENTIAL_LIFETIME_SECONDS }),
           signal: controller.signal,
         },
       );

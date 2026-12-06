@@ -168,8 +168,11 @@ describe('in-memory signaling rooms', () => {
     const socket = connection('cached-creator');
     await authenticate(service, socket, await createIdentity(), 'open');
     await vi.waitFor(() => expect(messagesOf(socket, 'turn')).toHaveLength(1));
+    expect(messagesOf(socket, 'turn')[0].validForMs).toBe(600_000);
+    now += 1_234;
     await service.handle(socket, { type: 'refresh' });
     expect(messagesOf(socket, 'turn')).toHaveLength(2);
+    expect(messagesOf(socket, 'turn')[1].validForMs).toBe(598_766);
     expect(issuer).toHaveBeenCalledTimes(1);
     now += 540_000;
     await service.handle(socket, { type: 'refresh' });
@@ -260,7 +263,7 @@ describe('in-memory signaling rooms', () => {
 
   it('binds TURN refresh credentials to the authenticated room and socket', async () => {
     const service = createRoomService({
-      now: () => 2_000,
+      now: () => 2_123,
       turn: {
         urls: 'turn:turn.example.test:3478',
         sharedSecret: 'shared-secret',
@@ -272,12 +275,14 @@ describe('in-memory signaling rooms', () => {
     const turn = messagesOf(socket, 'turn').at(-1);
     expect(turn).toBeTruthy();
     expect(turn?.roomId).toBe(roomId);
+    expect(turn?.validForMs).toBe(599_877);
     expect((turn?.servers as Array<{ username: string }>)[0]?.username).toContain(
       `:${roomId}.${socket.id}.${creator.keyId}`,
     );
 
     await service.handle(socket, { type: 'refresh' });
     expect(messagesOf(socket, 'turn')).toHaveLength(2);
+    expect(messagesOf(socket, 'turn')[1].validForMs).toBe(599_877);
   });
 
   it('pending_claims_and_reconnect_reserve_five_guest_slots', async () => {
