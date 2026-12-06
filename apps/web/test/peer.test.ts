@@ -1492,9 +1492,11 @@ describe('authenticated relay-only peers', () => {
       sdp: relaySdp,
     };
     await peer.acceptSignal(await routedOffer(creator, offer));
-    connection.ondatachannel?.({
-      channel: connection.channel,
-    } as unknown as RTCDataChannelEvent);
+    if (!connection.channel.onopen) {
+      connection.ondatachannel?.({
+        channel: connection.channel,
+      } as unknown as RTCDataChannelEvent);
+    }
     connection.relaySelected = true;
     connection.channel.open();
     await statsRequested;

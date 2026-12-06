@@ -282,3 +282,21 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - A TURN message with positive finite optional `validForMs` starts a timer for `validForMs - 45_000` when over 45 seconds, otherwise half its lifetime. This avoids an immediate loop for short grants.
 - Authenticated signaling connection sends `{ type: 'refresh' }`; transient unavailability/send failure retries after 5 seconds while the grant remains valid. Expiry disables new negotiations. Existing injected ICE config and responses without `validForMs` remain supported.
 - Timers are scoped to the current signaling generation and cleared on invalidation. Existing peer allocations are not renewed or restarted (g3).
+
+## Task 7 regression stabilization
+
+- Fixed the readiness-race test setup to dispatch `ondatachannel` only when
+  the fake channel is not already wired (`!connection.channel.onopen`).
+  This handles either identity ordering: an offerer may have its channel
+  wired during peer creation, and redispatching that same channel closes it.
+  The pending `getStats()` hold and early pinned Welcome assertions are intact.
+- Focused test: `npm exec -- vitest run apps/web/test/peer.test.ts -t 'delivers a pinned Welcome received while relay readiness is pending'`
+  — 1 passed.
+- Peer tests: `npm exec -- vitest run apps/web/test/peer.test.ts` — 29 passed.
+- Full suite, run twice: `npm test` — 23 files / 195 tests passed each run.
+- `npm run check --workspace @msginq/web` — 0 errors, 0 warnings.
+- Strict standalone TypeScript check of `apps/web/src/rtc/peer.ts` and
+  `apps/web/test/peer.test.ts` — passed.
+- An initial TypeScript invocation used the wrong source path
+  (`apps/web/src/room/peer.ts`) and failed with TS6053; corrected invocation
+  above passed. `git diff --check` passed.
