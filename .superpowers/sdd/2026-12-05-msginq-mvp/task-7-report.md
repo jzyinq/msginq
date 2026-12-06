@@ -114,3 +114,30 @@ No production credentials, deployment, or production app changes were used.
 - Self-reviewed the scoped diff. No live provider, credentials, deployment, or
   environment loader was used. E2E was not run: its fixture launches
   infrastructure. Expiry and refresh remain later slices.
+
+## Task 7 hosted relay slice d — runtime configuration and runbook
+
+- Added `npm run start:signal` and `apps/signal/src/main.ts`; the Node service
+  binds `127.0.0.1` by default, serves no web assets, and reports only generic
+  startup errors.
+- `signalOptionsFromEnv` rejects missing, partial, malformed, or mixed provider
+  configuration. Production requires a parseable exact HTTPS Origin plus both
+  `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`; provider issuance uses the existing
+  server-side Cloudflare issuer as RoomService's `turnIssuer`. Local coturn
+  requires distinct `TURN_LOCAL_URLS` and `TURN_LOCAL_SHARED_SECRET` settings.
+  The local browser Origin defaults to `http://localhost:5173`.
+- Added `deploy/Caddyfile` and `deploy/README.md`: TLS static hosting from a
+  separate read-only web dist mount, same-origin `/signal` reverse proxy,
+  CSP/referrer policy, no configured request logs, and local secret loading
+  guidance. This slice does not publish or deploy.
+- RED: initial focused test run failed because `apps/signal/src/runtime.ts`
+  did not exist. GREEN: `npm exec -- vitest run apps/signal/test/runtime.test.ts`
+  passed 10 tests, including incomplete/mixed configurations and safe errors.
+- Verification: `npm test` passed 23 files / 191 tests;
+  `npm run check --workspace @msginq/web` reported 0 errors / warnings;
+  `npm run build --workspace @msginq/web` passed;
+  strict standalone TypeScript check of runtime, entrypoint, and focused tests
+  passed; `git diff --check` passed.
+- No real credential file was read, no Cloudflare calls were made, and no
+  deployment or publish occurred. Browser grant refresh, negative/reconnect/
+  privacy E2E and real-provider probes remain later work.
