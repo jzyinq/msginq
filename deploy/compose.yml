@@ -1,0 +1,46 @@
+services:
+  signal:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: ["node", "--import", "tsx", "apps/signal/src/main.ts"]
+    environment:
+      SIGNAL_ENV: production
+      SIGNAL_ORIGIN: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      SIGNAL_HOST: 0.0.0.0
+      PORT: "8787"
+      TURN_KEY_ID: ${TURN_KEY_ID:?Set TURN_KEY_ID}
+      TURN_KEY_API_TOKEN: ${TURN_KEY_API_TOKEN:?Set TURN_KEY_API_TOKEN to the TURN key secret}
+    volumes:
+      - ../apps/signal:/app/apps/signal:ro
+      - ../packages/protocol:/app/packages/protocol:ro
+      - ../node_modules:/app/node_modules:ro
+    networks:
+      - private
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../apps/web/dist:/srv/msginq/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - private
+    depends_on:
+      - signal
+    restart: unless-stopped
+
+networks:
+  private:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

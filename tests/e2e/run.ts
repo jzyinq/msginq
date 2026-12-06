@@ -48,9 +48,9 @@ try {
   const webPort = await freePort();
   if (hosted) {
     const keyId = process.env.TURN_KEY_ID;
-    const apiToken = process.env.TURN_KEY_API_TOKEN;
-    if (!keyId || !apiToken) throw new Error('Hosted TURN credentials are not configured');
-    const issue = createCloudflareTurnIssuer({ keyId, keySecret: apiToken });
+    const keySecret = process.env.TURN_KEY_API_TOKEN;
+    if (!keyId || !keySecret) throw new Error('Hosted TURN credentials are not configured');
+    const issue = createCloudflareTurnIssuer({ keyId, keySecret });
     signal = createSignalServer({ origin: `http://127.0.0.1:${webPort}`, turnIssuer: async () => {
       const servers = await issue();
       if (!tlsOnly) return servers;
@@ -67,8 +67,9 @@ try {
     const run = spawnSync('docker', [
       'run', '-d', '--rm', '--name', name, '--label', `msginq.e2e=${name}`,
       '--label', `com.docker.compose.project=${name}`,
-      '--network', 'host', 'coturn/coturn:4.6.3',
-      '-n', '--listening-ip=127.0.0.1', '--relay-ip=127.0.0.1',
+      '--network', 'host', '-v', `${process.cwd()}/deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro`,
+      'coturn/coturn:4.6.3',
+      '-n', '--config=/etc/coturn/turnserver.conf',
       `--listening-port=${turnPort}`, '--min-port=49152', '--max-port=65535',
       '--realm=msginq-e2e.invalid', '--use-auth-secret', `--static-auth-secret=${secret}`,
       '--allow-loopback-peers', '--no-cli', '--no-tls', '--no-dtls',

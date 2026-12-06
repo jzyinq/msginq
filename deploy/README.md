@@ -1,12 +1,38 @@
-# Hosted signal configuration (Task 7 slice D)
+# Hosted signal configuration
 
-This slice supplies configuration and an operational runbook; it does not
-deploy or publish the app. Build the web workspace and serve only
-`apps/web/dist` from Caddy as a read-only mount. Run the Node signal process
-separately, without access to the static volume. The Caddyfile terminates HTTPS,
-routes same-origin `/signal` WebSocket upgrades to Node, and does not enable
-request logging. Do not add access logs, tracing, analytics, preview services,
-or request-body capture on either workload.
+The Compose file runs Caddy and the Node signal service. It does not publish or
+deploy the app. Caddy alone publishes ports 80/443, terminates HTTPS, and serves
+the read-only `apps/web/dist` mount. Node has no published port and cannot see
+the web assets; its source and dependencies are read-only mounts. Only Node
+receives the Cloudflare TURN key secret. The explicit Caddy `/signal` and
+`/healthz` handlers precede the static fallback. Request logging is disabled.
+Do not add access logs, tracing, analytics, preview services, or request-body
+capture on either workload.
+
+## Compose setup
+
+This reproducible bind-mount setup targets Linux x86_64 with Docker Engine and
+Compose v2, and Node.js 22 on the host. Run from the repository root:
+
+```sh
+npm ci
+npm run build --workspace @msginq/web
+export APP_DOMAIN=chat.example.com
+export TURN_KEY_ID=...
+export TURN_KEY_API_TOKEN=...
+docker compose -f deploy/compose.yml config -q
+docker compose -f deploy/compose.yml up -d
+```
+
+`TURN_KEY_API_TOKEN` is a compatibility name: its value is the **TURN key's
+secret**, created for and paired with `TURN_KEY_ID` in the Cloudflare TURN
+dashboard. It is not a general or scoped Cloudflare API token. Supply secrets
+through the shell or a deployment secret manager; Compose interpolation may
+also read the standard `.env`, so never place real credentials in commands,
+reports, or source control. The manifest contains no build context, and its
+bind mounts do not expose repository `.env*` files to either container.
+Rebuild `apps/web/dist` after web changes and restart Caddy as needed. This
+manifest is not a production image build or a deployment workflow.
 
 ## Local invocation
 
@@ -32,7 +58,10 @@ environment file or a general-purpose API token. Set:
 - `SIGNAL_ENV=production`
 - `SIGNAL_ORIGIN=https://<exact-app-host>` (the browser Origin, with no path)
 - `TURN_KEY_ID=<Cloudflare TURN key ID>`
-- `TURN_KEY_API_TOKEN=<scoped Cloudflare TURN API token>`
+- `TURN_KEY_API_TOKEN=<secret for the TURN key identified by TURN_KEY_ID>`
+
+Despite its compatibility name, `TURN_KEY_API_TOKEN` is the TURN key's secret,
+not a general or scoped Cloudflare API token.
 - `PORT=8787` (optional)
 
 Production requires both TURN values and an HTTPS origin. Local coturn and
@@ -43,10 +72,9 @@ room flow requests them; never copy credentials into logs.
 
 Set `APP_DOMAIN` to the same hostname as `SIGNAL_ORIGIN` in Caddy's environment.
 Expose only Caddy publicly. Keep the web build mount read-only and separate from
-the signal process. For a container-private network, set `SIGNAL_HOST=0.0.0.0`
-on the signal container and attach it only to that private network; do not
-publish port 8787. The default runtime binds loopback, and the exact Origin
-check remains enabled.
+the signal process. The Compose service sets `SIGNAL_HOST=0.0.0.0` and does not
+publish port 8787; Caddy proxies to it over the Compose bridge network. The
+exact Origin check remains enabled.
 
 ## Operations and privacy checks
 

@@ -391,3 +391,30 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
   TypeScript check of `apps/signal/src/turn.ts` and `apps/signal/test/turn.test.ts`
   passed; `git diff --check` passed.
 - No live provider, credentials, deployment, or external infrastructure used.
+
+## Task 7 review round 1c — Compose and local coturn fixtures
+
+- Added `deploy/compose.yml` for a Node 22 signal service and Caddy. Only Caddy
+  publishes HTTP/S; Caddy alone mounts web dist read-only; signal source,
+  protocol source, and installed dependencies are read-only. Only signal gets
+  the Cloudflare TURN key environment variables. No Dockerfile/build context
+  includes repository files or secrets.
+- Caddy now has explicit exclusive `/signal` and `/healthz` `handle` routes
+  before static fallback. Existing CSP/security headers remain; request logging
+  stays disabled.
+- Added fixture-only `deploy/turnserver.conf` with loopback listener/relay
+  settings and reused it from E2E. The fixture still sets randomized listener
+  port, relay port range, and secret on invocation.
+- Documented Linux x86_64 / Docker Engine / Compose v2 and host Node 22
+  provisioning (`npm ci`, web build), Compose usage, and clarified that
+  `TURN_KEY_API_TOKEN` means the TURN key's secret paired with `TURN_KEY_ID`,
+  not a general/scoped Cloudflare API token. Renamed misleading local
+  `apiToken` variables to `keySecret`.
+- Verification: dummy-only
+  `APP_DOMAIN=example.invalid TURN_KEY_ID=dummy-key-id
+  TURN_KEY_API_TOKEN=dummy-turn-key-secret docker compose --env-file /dev/null
+  -f deploy/compose.yml config -q` passed; `npm test` passed 23 files / 206
+  tests; web check reported 0 errors / warnings; web build passed.
+- `git diff --check` and scoped diff review run; Caddy binary unavailable for
+  `caddy validate`. No E2E fixture, live provider, real env file, publish, or
+  deployment was run.

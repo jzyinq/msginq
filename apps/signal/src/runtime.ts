@@ -14,9 +14,9 @@ export function signalOptionsFromEnv(
   const localUrls = env.TURN_LOCAL_URLS;
   const localSecret = env.TURN_LOCAL_SHARED_SECRET;
   const keyId = env.TURN_KEY_ID;
-  const apiToken = env.TURN_KEY_API_TOKEN;
+  const keySecret = env.TURN_KEY_API_TOKEN;
   const hasLocal = localUrls !== undefined || localSecret !== undefined;
-  const hasCloudflare = keyId !== undefined || apiToken !== undefined;
+  const hasCloudflare = keyId !== undefined || keySecret !== undefined;
   const origin = production ? env.SIGNAL_ORIGIN : env.SIGNAL_ORIGIN ?? 'http://localhost:5173';
   const port = env.PORT === undefined ? 8787 : Number(env.PORT);
   const host = env.SIGNAL_HOST ?? '127.0.0.1';
@@ -39,7 +39,7 @@ export function signalOptionsFromEnv(
     hasLocal === hasCloudflare ||
     (production && (!hasCloudflare || hasLocal)) ||
     (hasLocal && (!localUrls || !localSecret)) ||
-    (hasCloudflare && (!keyId || !apiToken))
+    (hasCloudflare && (!keyId || !keySecret))
   ) {
     throw new Error('Invalid signal configuration');
   }
@@ -54,7 +54,7 @@ export function signalOptionsFromEnv(
         : {
             turnIssuer: createCloudflareTurnIssuer({
               keyId: keyId!,
-              keySecret: apiToken!,
+              keySecret: keySecret!,
             }),
           }),
     },

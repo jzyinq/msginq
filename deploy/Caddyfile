@@ -10,9 +10,16 @@
 		-Server
 	}
 
-	@signal path /signal
-	reverse_proxy @signal signal:8787
+	handle /signal {
+		reverse_proxy signal:8787
+	}
 
-	try_files {path} /index.html
-	file_server
+	handle /healthz {
+		reverse_proxy signal:8787
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
 }
