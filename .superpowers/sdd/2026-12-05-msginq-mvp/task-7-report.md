@@ -327,3 +327,27 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
   cleanup invalidates reconnect through the existing epoch/generation guards.
 - Failed renewal, or a changed grant without an active peer, does not initiate a
   rotation. No credentials are logged, and no direct ICE path was added.
+
+## Task 7 credential refresh slice g4 — active local coturn renewal
+
+- Added a deterministic browser renewal regression in `tests/e2e/reconnect.spec.ts`.
+  Only the guest context shortens its first received TURN grant's advertised
+  `validForMs` to 2.5 seconds using a context-local WebSocket message seam, after
+  which native signaling and the real coturn transport remain in use. The
+  creator's grant and local fixture credentials/policy are unchanged.
+- The test observes the guest's new connected peer generation and subsequent
+  creator peer generation, both using relay policy and selected relay/relay
+  candidates. It verifies both signaling sockets remain open, aliases and the
+  one opener remain stable, and messages resume in each direction. No addresses,
+  credentials, or signaling payloads are logged. No production code changed.
+- Focused verification: `TMPDIR=/tmp/opencode npm run test:e2e -- reconnect.spec.ts`
+  — 2 passed (4.6s), including existing deliberate reconnect coverage.
+- Full local E2E: `TMPDIR=/tmp/opencode npm run test:e2e` — 7 passed (1.0m).
+  Fixture cleanup logged two Vite WebSocket `ECONNRESET` messages during
+  teardown. Headless Chrome could not expose native background visibility/focus;
+  that pre-existing transition was not asserted.
+- Units: `npm test` — 23 files and 196 tests passed. Web check — 0 errors and
+  0 warnings. Web build passed. `git diff --check` passed.
+- No live provider, credentials, deployment, or fake transport was used. This
+  validates managed renewal/rebind against the local authenticated coturn
+  fixture; it is not evidence for hosted provider renewal or restrictive networks.
