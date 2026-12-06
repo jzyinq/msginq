@@ -300,3 +300,30 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
 - An initial TypeScript invocation used the wrong source path
   (`apps/web/src/room/peer.ts`) and failed with TS6053; corrected invocation
   above passed. `git diff --check` passed.
+
+## Task 7 credential refresh slice g3 — relay credential rotation
+
+### RED
+- Added a fake-clock/signaling regression covering identical cached grants,
+  rotation after genuinely changed credentials with a ready peer, transcript
+  preservation, and an identical grant on the replacement socket.
+- `npm exec -- vitest run apps/web/test/session.test.ts -t 'rotates signaling once'`
+  failed as expected: no `resume` command was sent after the changed grant.
+
+### GREEN
+- The focused regression passed.
+- `npm test`: 23 files and 196 tests passed.
+- `npm run check --workspace @msginq/web`: 0 errors and 0 warnings.
+- Strict standalone TypeScript check of `apps/web/src/room/session.ts` and
+  `apps/web/test/session.test.ts` passed.
+
+### Interfaces and behavior
+- No interface or wire changes. Validated TURN servers are compared in memory;
+  the initial grant establishes the baseline and identical grants do not rotate.
+- On the current signaling connection, a changed grant rotates once per room
+  epoch only when the room is connected and at least one current peer is ready,
+  authenticated, and relay-verified. It uses existing signaling close/reconnect
+  and creator resume/rebind; replacement-socket regrant does not loop. Terminal
+  cleanup invalidates reconnect through the existing epoch/generation guards.
+- Failed renewal, or a changed grant without an active peer, does not initiate a
+  rotation. No credentials are logged, and no direct ICE path was added.

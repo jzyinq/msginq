@@ -634,6 +634,34 @@ describe('creator-controlled room sessions', () => {
       vi.useRealTimers();
     }
   });
+
+  it('rotates signaling once for changed relay credentials without losing room data', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, hub, peers } = await connectedRoom();
+      const socket = hub.connection('creator-socket');
+      const grant = (credential: string) => ({
+        type: 'turn', roomId: 'room-1',
+        servers: [{ urls: 'turn:relay.example.test', username: 'test', credential }],
+        validForMs: 100_000,
+      });
+      socket.emit(grant('old'));
+      socket.emit(grant('old'));
+      expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(0);
+      const transcript = creator.view().transcript;
+      socket.emit(grant('new'));
+      await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(1));
+      hub.emit('socket-3', grant('new'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(hub.commands.filter((command) => command.type === 'resume')).toHaveLength(1);
+      expect(creator.view().transcript).toEqual(transcript);
+      expect(peers.creatorPeers()[0].ready).toBe(true);
+      await creator.leave();
+      await guest.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('waits for each delayed TURN grant before creating peers and admits once', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();
