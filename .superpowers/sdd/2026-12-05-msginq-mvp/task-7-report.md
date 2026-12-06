@@ -267,3 +267,18 @@ Verification: focused peer tests (28 passed); full unit suite (192 passed); `npm
   `peer.test.ts` readiness-race failure (193/194); the immediate full-suite
   rerun passed all 194 tests, with strict TypeScript and diff check also passing.
 - No browser changes, live credentials, provider calls, or external actions.
+# Task 7 credential refresh slice g2
+
+## RED
+- Added fake-clock test for proactive refresh at 45 seconds before a 100-second grant, transient `turn-unavailable` preserving the connected composer, and a 5-second retry.
+- `cd apps/web && npx vitest run test/session.test.ts` initially failed as expected: no `refresh` command was sent.
+
+## GREEN
+- `cd apps/web && npx vitest run test/session.test.ts`: 56 passed.
+- `npm run check --workspace @msginq/web`: passed, 0 errors and 0 warnings.
+- `npm test`: 194 passed, 1 unrelated failure at `apps/web/test/peer.test.ts:1523` (`delivers a pinned Welcome received while relay readiness is pending`).
+
+## Interfaces and behavior
+- A TURN message with positive finite optional `validForMs` starts a timer for `validForMs - 45_000` when over 45 seconds, otherwise half its lifetime. This avoids an immediate loop for short grants.
+- Authenticated signaling connection sends `{ type: 'refresh' }`; transient unavailability/send failure retries after 5 seconds while the grant remains valid. Expiry disables new negotiations. Existing injected ICE config and responses without `validForMs` remain supported.
+- Timers are scoped to the current signaling generation and cleared on invalidation. Existing peer allocations are not renewed or restarted (g3).

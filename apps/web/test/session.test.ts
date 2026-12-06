@@ -613,6 +613,27 @@ describe('creator-controlled room sessions', () => {
     await creator.leave();
     await guest.leave();
   });
+
+  it('requests a replacement TURN grant before expiry and keeps chat on refresh failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, hub } = await connectedRoom();
+      const socket = hub.connection('creator-socket');
+      socket.emit({ type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test' }], validForMs: 100_000 });
+      await vi.advanceTimersByTimeAsync(54_999);
+      expect(socket.sent.some((command) => command.type === 'refresh')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.sent.some((command) => command.type === 'refresh')).toBe(true);
+      socket.emit({ type: 'turn-unavailable', roomId: 'room-1' });
+      expect(creator.view().state).toBe('connected');
+      expect(creator.view().composerAvailable).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(socket.sent.filter((command) => command.type === 'refresh')).toHaveLength(2);
+      await creator.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('waits for each delayed TURN grant before creating peers and admits once', async () => {
     const creatorIdentity = await createIdentity();
     const guestIdentity = await createIdentity();

@@ -2318,10 +2318,46 @@ export function createRoomSession(
       invalidated = true;
       deferred.length = 0;
       negotiationsAllowed = false;
+      clearRefreshTimers();
     };
     const current = (): boolean =>
       epoch === roomEpoch && generation === signalingGeneration &&
       signaling === connection && !roomTerminal;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let grantExpiresAt: number | undefined;
+    const clearRefreshTimers = (): void => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (refreshRetryTimer) clearTimeout(refreshRetryTimer);
+      if (expiryTimer) clearTimeout(expiryTimer);
+      refreshTimer = undefined;
+      refreshRetryTimer = undefined;
+      expiryTimer = undefined;
+    };
+    const requestRefresh = (): void => {
+      if (!current() || grantExpiresAt === undefined) return;
+      if (currentTime() >= grantExpiresAt) {
+        negotiationsAllowed = false;
+        return;
+      }
+      void connection.send({ type: 'refresh' }).catch(() => {
+        if (!current()) return;
+        refreshRetryTimer = setTimeout(requestRefresh, 5_000);
+      });
+    };
+    const scheduleRefresh = (validForMs: number): void => {
+      clearRefreshTimers();
+      grantExpiresAt = currentTime() + validForMs;
+      // Refresh 45s early for long grants; for short grants, refresh halfway through.
+      const delay = validForMs > 45_000 ? validForMs - 45_000 : validForMs / 2;
+      refreshTimer = setTimeout(requestRefresh, Math.max(1, delay));
+      expiryTimer = setTimeout(() => {
+        if (current() && grantExpiresAt !== undefined && currentTime() >= grantExpiresAt) {
+          negotiationsAllowed = false;
+        }
+      }, validForMs);
+    };
     const failGrant = (): void => {
       clearDeferredSignaling?.();
       if (view.state !== 'connected') {
@@ -2349,6 +2385,13 @@ export function createRoomSession(
     const unsubscribeMessages = connection.subscribe((message) => {
       if (!current()) return;
       if (isMessageType(message, 'turn-unavailable') && message.roomId === roomId) {
+        if (grantExpiresAt !== undefined && currentTime() < grantExpiresAt) {
+          if (refreshTimer) clearTimeout(refreshTimer);
+          refreshTimer = undefined;
+          if (refreshRetryTimer) clearTimeout(refreshRetryTimer);
+          refreshRetryTimer = setTimeout(requestRefresh, 5_000);
+          return;
+        }
         failGrant();
         return;
       }
@@ -2357,6 +2400,10 @@ export function createRoomSession(
         try {
           iceServers = parseIceServers(message.servers);
           negotiationsAllowed = true;
+          if (typeof message.validForMs === 'number' &&
+              Number.isFinite(message.validForMs) && message.validForMs > 0) {
+            scheduleRefresh(message.validForMs);
+          }
         } catch {
           failGrant();
           return;
