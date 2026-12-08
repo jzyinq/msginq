@@ -1,3 +1,5 @@
+import { maxMessageOrder } from '@msginq/protocol';
+
 const maxAssignments = 4096;
 
 export interface AudienceAssignment {
@@ -10,8 +12,9 @@ export interface AudienceAssignment {
 export function createAudienceAssignments() {
   const authors = new Map<string, Map<string, AudienceAssignment>>();
   let count = 0;
+  let lastOrder = 0;
   return {
-    assign(authorKeyId: string, messageId: string, recipients: readonly string[]): AudienceAssignment {
+    assign(authorKeyId: string, messageId: string, recipients: readonly string[], after = 0): AudienceAssignment {
       const existing = authors.get(authorKeyId)?.get(messageId);
       if (existing) return existing;
       if (count >= maxAssignments) throw new Error('audience-capacity');
@@ -21,13 +24,15 @@ export function createAudienceAssignments() {
         authors.set(authorKeyId, messages);
       }
       count++;
-      const assignment = Object.freeze({ recipients: Object.freeze([...recipients]), order: count });
+      lastOrder = Math.min(Math.max(lastOrder, after) + 1, maxMessageOrder);
+      const assignment = Object.freeze({ recipients: Object.freeze([...recipients]), order: lastOrder });
       messages.set(messageId, assignment);
       return assignment;
     },
     clear(): void {
       authors.clear();
       count = 0;
+      lastOrder = 0;
     },
   };
 }

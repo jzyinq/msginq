@@ -14,8 +14,10 @@ it('names the most important connection problem', () => {
   expect(connectionTrouble(view({ people: [person('Moss', 'online'), person('Wren', 'offline', true)] }))).toBe('');
   expect(connectionTrouble(view({ people: [person('Moss', 'pending'), person('Wren', 'offline')] })))
     .toBe('Connecting to Moss and Wren. Messages will arrive once connected.');
-  expect(connectionTrouble(view({ serverOnline: false }))).toContain('Server connection lost');
-  expect(connectionTrouble(view({ state: 'reconnecting', serverOnline: false }))).toContain('the host');
+  expect(connectionTrouble(view({ serverOnline: false }))).toContain('offline');
+  const away = { away: true, presence: 'offline', left: false };
+  expect(connectionTrouble(view({ people: [{ ...away, memberId: 'a', alias: 'Moss', role: 'guest' }] }))).toBe('');
+  expect(connectionTrouble(view({ people: [{ ...away, memberId: 'h', alias: 'Host', role: 'creator' }] }))).toContain('The host is away.');
 });
 
 it('writes a readable report', () => {

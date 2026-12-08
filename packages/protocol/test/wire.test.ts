@@ -260,11 +260,25 @@ describe('wire protocol', () => {
     expect(parseData(welcome)).toEqual(welcome);
     expect(parseData({ ...welcome, openingMessage: 'first\nsecond' })).toMatchObject({ openingMessage: 'first\nsecond' });
     expect(parseData({ ...welcome, openingMessage: 'é'.repeat(4096) })).toBeDefined();
-    const chat = { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'message-1', toMemberId: 'member-1', order: 1 };
-    expect(parseData({ ...chat, text: 'first\n\tsecond' })).toMatchObject({ text: 'first\n\tsecond' });
+    const chat = {
+      v: 1 as const, type: 'chat' as const, roomId: 'room-1', messageId: 'message-1',
+      authorMemberId: 'member-1', recipients: ['member-2'], order: 1,
+    };
+    const signed = await signFrame(creator, { ...chat, text: 'first\n\tsecond' });
+    expect(await verifyFrame(signed, creator.publicKey)).toMatchObject({ text: 'first\n\tsecond' });
     for (const text of ['', '\r', '\0', '\x7f', 'x'.repeat(8193)]) {
-      expect(() => parseData({ ...chat, text })).toThrow();
+      await expect(signFrame(creator, { ...chat, text })).rejects.toThrow();
     }
+    for (const order of [-1, 1.5, 1_000_001]) {
+      await expect(signFrame(creator, { ...chat, order, text: 'x' })).rejects.toThrow();
+    }
+    const longest = await signFrame(creator, { ...chat, text: '"'.repeat(8192) });
+    const message = { v: 1, type: 'chat-message', roomId: 'room-1', token: longest };
+    expect(parseData(message)).toEqual(message);
+    const relayed = { ...message, author: { credential: welcome.credential, publicKey: guest.publicKey } };
+    expect(parseData(relayed)).toEqual(relayed);
+    expect(() => parseData({ ...relayed, author: { credential: 'x', publicKey: guest.publicKey } })).toThrow();
+    expect(() => parseSignal(message)).toThrow();
     expect(() => parseData({ ...welcome, openingMessage: 'é'.repeat(4096) + 'x' })).toThrow();
     for (const control of ['\r', '\0', '\x7f']) {
       expect(() => parseData({ ...welcome, openingMessage: control })).toThrow();
@@ -422,7 +436,7 @@ describe('wire protocol', () => {
       { v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm1' },
       { v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm1', recipients: ['a', 'b'], order: 1 },
       { v: 1, type: 'audience-rejected', roomId: 'room-1', messageId: 'm1', reason: 'audience-capacity' },
-      { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm1', toMemberId: 'b', order: 1, text: 'hello' },
+      { v: 1, type: 'sync-request', roomId: 'room-1', known: ['m1'] },
       { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm1', authorMemberId: 'a', status: 'viewed' },
       { v: 1, type: 'typing', roomId: 'room-1', typing: true },
     ];
@@ -435,11 +449,8 @@ describe('wire protocol', () => {
     expect(() => parseData({ ...frames[2], reason: 'other' })).toThrow();
     expect(() => parseData({ ...frames[2], extra: true })).toThrow();
     expect(() => parseData({ ...frames[3], authorMemberId: 'spoofed' })).toThrow();
-    for (const order of [0, 1.5, '1', undefined]) {
-      expect(() => parseData({ ...frames[1], order })).toThrow();
-      expect(() => parseData({ ...frames[3], order })).toThrow();
-    }
-    expect(() => parseData({ ...frames[3], text: 'é'.repeat(4097) })).toThrow();
+    for (const order of [-1, 1.5, '1', undefined]) expect(() => parseData({ ...frames[1], order })).toThrow();
+    expect(() => parseData({ ...frames[3], known: Array(1001).fill('m') })).toThrow();
     expect(() => parseData({ ...frames[5], authorMemberId: 'spoofed' })).toThrow();
   });
 });

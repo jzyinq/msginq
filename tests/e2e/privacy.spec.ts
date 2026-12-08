@@ -72,13 +72,15 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await expect(bubble.locator('img')).toHaveCount(0);
     for (const [index, page] of [host, guest].entries()) {
       const storage = await page.evaluate(async () => ({
-        local: Object.keys(localStorage), session: Object.keys(sessionStorage),
+        local: Object.keys(localStorage), session: { ...sessionStorage },
         databases: await indexedDB.databases(),
         cacheNames: await caches.keys(),
         serviceWorkers: await navigator.serviceWorker.getRegistrations(),
       }));
       expect(storage.local).toEqual([]);
-      expect(storage.session).toEqual([]);
+      // The tab keeps its key and membership to survive a refresh, never messages.
+      expect(Object.keys(storage.session)).toEqual(['room']);
+      expect(storage.session.room.includes('SYNTHETIC')).toBe(false);
       expect(storage.databases).toEqual([]);
       expect(await contexts[index].cookies()).toEqual([]);
       expect(storage.cacheNames).toEqual([]);
@@ -91,6 +93,7 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await leaveRoom(guest);
     await expect(guest.getByRole('heading', { name: 'You’ve left.' })).toBeVisible();
     expect(await guest.evaluate(() => location.href)).toBe(`${baseURL}/`);
+    expect(await guest.evaluate(() => sessionStorage.length)).toBe(0);
     expect(await guest.locator('body').innerText()).not.toContain('SYNTHETIC');
     expect(frames).toBeGreaterThan(0);
     expect(leaked).toBe(false);

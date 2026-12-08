@@ -1,20 +1,23 @@
-import type { RoomDiagnostics, RoomView } from '../room/session';
+import type { RoomDiagnostics, RoomPerson, RoomView } from '../room/session';
 
 /** Says what is wrong with the room's connections, or nothing when all is well. */
 export function connectionTrouble(view: RoomView | null): string {
   if (!view || !['waiting', 'connected', 'reconnecting'].includes(view.state)) return '';
-  if (view.role === 'guest' && view.state === 'reconnecting') return 'Reconnecting to the host…';
-  if (!view.serverOnline) return 'Server connection lost. Reconnecting…';
-  const missing = view.people
-    .filter((person) => person.memberId !== view.selfId && !person.left && person.presence !== 'online')
-    .map((person) => person.alias);
-  if (!missing.length) return '';
-  const names = missing.length < 3 ? missing.join(' and ') : `${missing.length} people`;
-  return `Connecting to ${names}. Messages will arrive once connected.`;
+  if (!view.serverOnline) return 'You’re offline. Reconnecting…';
+  const apart = view.people
+    .filter((person) => person.memberId !== view.selfId && !person.left && person.presence !== 'online');
+  // Absent people are normal on phones, but only the host can let others in.
+  const missing = apart.filter((person) => !person.away).map((person) => person.alias);
+  if (missing.length) {
+    const names = missing.length < 3 ? missing.join(' and ') : `${missing.length} people`;
+    return `Connecting to ${names}. Messages will arrive once connected.`;
+  }
+  return apart.some((person) => person.role === 'creator')
+    ? 'The host is away. You can keep chatting, but nobody new can join.' : '';
 }
 
-export function presenceLabel(presence: 'online' | 'offline' | 'pending'): string {
-  return presence === 'online' ? '' : presence === 'pending' ? 'connecting…' : 'reconnecting…';
+export function presenceLabel({ presence, away }: Pick<RoomPerson, 'presence' | 'away'>): string {
+  return presence === 'online' ? '' : away ? 'away' : presence === 'pending' ? 'connecting…' : 'reconnecting…';
 }
 
 /** A plain-text report that is safe to share: no keys, addresses, or messages. */

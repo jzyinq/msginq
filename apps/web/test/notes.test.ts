@@ -9,7 +9,7 @@ const view = (role: 'creator' | 'guest', people: [string, boolean][], message?: 
 }) as unknown as RoomView;
 
 it('notes who joins and leaves, after the message they followed', () => {
-  const update = createPresenceNotes(() => 0);
+  const update = createPresenceNotes(false, () => 0);
   expect(update(view('creator', []))).toEqual([]);
   update(view('creator', [['Moss', false]], 'm1'));
   update(view('creator', [['Moss', false]], 'm2'));
@@ -20,7 +20,7 @@ it('notes who joins and leaves, after the message they followed', () => {
 
 it('does not announce people a new guest finds in the room', () => {
   let now = 0;
-  const update = createPresenceNotes(() => now);
+  const update = createPresenceNotes(false, () => now);
   update(view('guest', [['Host', false]]));
   expect(update(view('guest', [['Host', false], ['Moss', false], ['Fern', true]]))).toEqual([]);
   now = 5_000;

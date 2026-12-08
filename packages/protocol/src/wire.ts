@@ -74,18 +74,54 @@ export interface AudienceRejectedFrame {
   readonly messageId: string;
   readonly reason: 'audience-capacity';
 }
+/**
+ * A message signed by its author, so that anyone in the room can pass it on to
+ * the people it was written for.
+ */
+export interface ChatFrame {
+  readonly v: 1;
+  readonly type: 'chat';
+  readonly roomId: string;
+  readonly messageId: string;
+  readonly authorMemberId: string;
+  /** Member IDs. Empty only for the opening message, which is for everyone. */
+  readonly recipients: readonly string[];
+  readonly order: number;
+  readonly text: string;
+}
 export interface ChatMessageFrame {
   readonly v: 1;
   readonly type: 'chat-message';
   readonly roomId: string;
-  readonly messageId: string;
-  readonly toMemberId: string;
-  readonly order: number;
-  readonly text: string;
+  /** The signed chat frame. */
+  readonly token: string;
+  /** The author's creator-signed membership. Absent for the creator. */
+  readonly author?: { readonly credential: string; readonly publicKey: JsonWebKey };
+}
+/** Asks for messages the sender is entitled to but does not have. */
+export interface SyncRequestFrame {
+  readonly v: 1;
+  readonly type: 'sync-request';
+  readonly roomId: string;
+  readonly known: readonly string[];
+}
+export interface SyncDoneFrame {
+  readonly v: 1;
+  readonly type: 'sync-done';
+  readonly roomId: string;
+}
+
+export const maxMessageOrder = 1_000_000;
+export const maxSyncKnown = 1_000;
+function requireRecipients(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > maxRosterMembers) invalid('invalid audience recipients');
+  const recipients = value.map((id) => requireIdentifier(id, 'recipient member ID'));
+  if (new Set(recipients).size !== recipients.length) invalid('duplicate audience recipient');
+  return recipients;
 }
 
 function requireMessageOrder(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) invalid('invalid message order');
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > maxMessageOrder) invalid('invalid message order');
   return value;
 }
 
@@ -236,6 +272,7 @@ export interface SocketAuthFrame {
 }
 
 export type SignedFrame =
+  | ChatFrame
   | JoinChallengeFrame
   | SeatReservationFrame
   | MemberFrame
@@ -262,6 +299,8 @@ export type DataFrame =
   | AudienceAssignmentFrame
   | AudienceRejectedFrame
   | ChatMessageFrame
+  | SyncRequestFrame
+  | SyncDoneFrame
   | ReceiptFrame
   | TypingFrame
   | MemberFrame
@@ -629,6 +668,19 @@ function parseSignedFrame(input: unknown): SignedFrame {
         creatorKeyId: requireKeyId(input.creatorKeyId, 'creator key ID'),
       };
     }
+    case 'chat': {
+      const { roomId } = commonFrame(input, 'chat', ['messageId', 'authorMemberId', 'recipients', 'order', 'text']);
+      return {
+        v: 1,
+        type: 'chat',
+        roomId,
+        messageId: requireIdentifier(input.messageId, 'message ID'),
+        authorMemberId: requireIdentifier(input.authorMemberId, 'author member ID'),
+        recipients: requireRecipients(input.recipients),
+        order: requireMessageOrder(input.order),
+        text: validateChatText(input.text),
+      };
+    }
     case 'socket-auth': {
       const { roomId } = commonFrame(input, 'socket-auth', [
         'connectionId',
@@ -657,10 +709,11 @@ function parseSignedFrame(input: unknown): SignedFrame {
 export function parseSignal(input: unknown): SignalFrame {
   if (isRecord(input) && (
     input.type === 'audience-request' || input.type === 'audience-assignment' || input.type === 'audience-rejected' ||
-    input.type === 'chat-message' || input.type === 'receipt' || input.type === 'typing'
+    input.type === 'chat-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing'
   )) return invalid('data-channel frame in signaling input');
   const frame = parseSignedFrame(input);
   if (
+    frame.type === 'chat' ||
     frame.type === 'member' ||
     frame.type === 'welcome' ||
     frame.type === 'roster' ||
@@ -776,12 +829,32 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
 export function parseData(input: unknown): DataFrame {
   if (isRecord(input) && typeof input.type === 'string') {
     const type = input.type;
-    if (['audience-request', 'audience-assignment', 'audience-rejected', 'chat-message', 'receipt', 'typing'].includes(type)) {
+    if (type === 'chat-message') {
+      const hasAuthor = Object.prototype.hasOwnProperty.call(input, 'author');
+      const { roomId } = commonFrame(input, type, hasAuthor ? ['token', 'author'] : ['token']);
+      const token = requireText(input.token, 'chat token', maxControlCredentialBytes);
+      parseCompactJws(token, 'ES256', 64);
+      if (!hasAuthor) return { v: 1, type, roomId, token };
+      if (!isRecord(input.author)) invalid('invalid chat author');
+      requireExactKeys(input.author, ['credential', 'publicKey']);
+      const credential = requireText(input.author.credential, 'author credential', maxWelcomeCredentialBytes);
+      parseCompactJws(credential, 'ES256', 64);
+      return { v: 1, type, roomId, token, author: { credential, publicKey: validatePublicJwk(input.author.publicKey) } };
+    }
+    if (type === 'sync-request') {
+      const { roomId } = commonFrame(input, type, ['known']);
+      if (!Array.isArray(input.known) || input.known.length > maxSyncKnown) invalid('invalid known messages');
+      return { v: 1, type, roomId, known: input.known.map((id) => requireIdentifier(id, 'message ID')) };
+    }
+    if (type === 'sync-done') {
+      const { roomId } = commonFrame(input, type, []);
+      return { v: 1, type, roomId };
+    }
+    if (['audience-request', 'audience-assignment', 'audience-rejected', 'receipt', 'typing'].includes(type)) {
       const { roomId } = commonFrame(input, type, type === 'typing'
         ? ['typing'] : type === 'audience-assignment'
           ? ['messageId', 'recipients', 'order'] : type === 'audience-rejected'
-            ? ['messageId', 'reason'] : type === 'chat-message'
-            ? ['messageId', 'toMemberId', 'order', 'text'] : type === 'receipt'
+            ? ['messageId', 'reason'] : type === 'receipt'
               ? ['messageId', 'authorMemberId', 'status'] : ['messageId']);
       if (type === 'typing') {
         if (typeof input.typing !== 'boolean') invalid('invalid typing state');
@@ -794,14 +867,7 @@ export function parseData(input: unknown): DataFrame {
         return { v: 1, type, roomId, messageId, reason: 'audience-capacity' };
       }
       if (type === 'audience-assignment') {
-        if (!Array.isArray(input.recipients) || input.recipients.length > maxRosterMembers) invalid('invalid audience recipients');
-        const recipients = input.recipients.map((id) => requireIdentifier(id, 'recipient member ID'));
-        if (new Set(recipients).size !== recipients.length) invalid('duplicate audience recipient');
-        return { v: 1, type, roomId, messageId, recipients, order: requireMessageOrder(input.order) };
-      }
-      if (type === 'chat-message') {
-        const text = validateChatText(input.text);
-        return { v: 1, type, roomId, messageId, toMemberId: requireIdentifier(input.toMemberId, 'recipient member ID'), order: requireMessageOrder(input.order), text };
+        return { v: 1, type, roomId, messageId, recipients: requireRecipients(input.recipients), order: requireMessageOrder(input.order) };
       }
       if (type === 'receipt') {
         if (input.status !== 'delivered' && input.status !== 'viewed') invalid('invalid receipt status');

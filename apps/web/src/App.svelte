@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeInvite, type Invite } from '@msginq/protocol';
-  import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView } from './room/session';
+  import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColor } from './ui/avatar';
   import { copyText } from './ui/clipboard';
@@ -11,12 +11,13 @@
   import { entryFailure, type EntryFailure } from './ui/entry-state';
   import { createPresenceNotes, type PresenceNote } from './ui/notes';
   import RoomMenu from './ui/RoomMenu.svelte';
+  import { claimRoom, loadRoom, saveRoom } from './ui/saved-room';
 
   // home: nothing opened yet, or the creator's own room. A room is opened on
   // the first copy or message, so that visits alone create nothing.
   type Screen = 'home' | 'joining' | 'joined' | 'failed' | 'over';
 
-  let screen = $state<Screen>(location.hash ? 'joining' : 'home');
+  let screen = $state<Screen>(location.hash || loadRoom() ? 'joining' : 'home');
   let session = $state.raw<RoomSession | null>(null);
   let view = $state.raw<RoomView | null>(null);
   let notes = $state.raw<readonly PresenceNote[]>([]);
@@ -33,6 +34,8 @@
   // Connections take a moment to come up, so only lasting trouble is shown.
   let trouble = $state('');
   let lastDetails: RoomDiagnostics | undefined;
+  let returning = $state(loadRoom() !== null);
+  let hostAway = $state(false);
   let invite = $state.raw<Invite | null>(null);
   let inviteHash = '';
   let attempt = 0;
@@ -49,9 +52,8 @@
   // Once someone has joined, a message needs someone there to receive it.
   const deserted = $derived(alone && view !== null && !view.composerAvailable && notes.length > 0);
   const hint = $derived(
-    view?.state === 'reconnecting' ? 'Reconnecting…'
-      : deserted ? 'Everyone has left'
-        : alone ? 'Leave a first message…' : 'Message');
+    deserted ? 'Everyone has left'
+      : alone ? 'Leave a first message…' : 'Message');
 
   const currentTrouble = $derived(inRoom ? connectionTrouble(view) : '');
   const troubled = $derived(currentTrouble !== '');
@@ -90,7 +92,7 @@
     roomReady = undefined;
     view = null;
     notes = [];
-    started = copied = opening = menuOpen = false;
+    started = copied = opening = menuOpen = hostAway = false;
     link = '';
   }
 
@@ -109,16 +111,24 @@
     screen = 'home';
   }
 
-  function connect(onChange: (next: RoomView) => void): RoomSession {
+  function connect(onChange: (next: RoomView) => void, restored = false): RoomSession {
     disposeSession();
     const owner = attempt;
+    let claimed = restored;
     const url = new URL('/signal', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const created = createRoomSession({
       signaling: createWebSocketSignaling({ url: url.href }),
       baseUrl: new URL('/', location.href).href,
+      onSave: (saved) => {
+        if (saved && !claimed) {
+          claimed = true;
+          void claimRoom(saved);
+        }
+        saveRoom(saved, saved?.role === 'guest' ? inviteHash : '');
+      },
     });
-    const trackPresence = createPresenceNotes();
+    const trackPresence = createPresenceNotes(restored);
     session = created;
     unsubscribe = created.subscribe((next) => {
       if (owner !== attempt) return;
@@ -133,14 +143,56 @@
 
   const broken = (next: RoomView) => ['offline', 'error', 'full', 'no-conversation'].includes(next.state);
 
+  function hostChanged(next: RoomView) {
+    if (next.state === 'ended' || next.state === 'no-conversation') finish('ended');
+    else if (broken(next)) finish('lost');
+  }
+
+  function guestChanged(current: RoomView) {
+    if (current.state === 'connected') screen = 'joined';
+    hostAway = current.error === 'host-away';
+    if (screen === 'joined') {
+      if (current.error === 'connection-lost') finish('lost');
+      else if (current.state === 'ended' || current.state === 'no-conversation') finish('ended');
+      else if (broken(current)) finish('lost');
+    } else if (current.state === 'ended' || broken(current)) {
+      fail(entryFailure(current.state, current.error));
+    }
+  }
+
+  /** Returns to the room this tab was in before a refresh. */
+  async function returnToRoom(saved: SavedRoom, hash: string): Promise<boolean> {
+    const owner = attempt;
+    const next = hash ? await decodeInvite(hash) : null;
+    if (!await claimRoom(saved) || owner !== attempt) return false;
+    const host = saved.role === 'creator';
+    if (hash) keepHash(hash);
+    invite = next;
+    const room = connect(host ? hostChanged : guestChanged, true);
+    try {
+      await room.restore(saved, next);
+    } catch {
+      disposeSession();
+      return false;
+    }
+    if (session !== room) return true;
+    if (host) {
+      roomReady = Promise.resolve(room);
+      link = saved.link ?? '';
+      started = copied = true;
+      screen = 'home';
+    } else {
+      screen = 'joined';
+    }
+    return true;
+  }
+
   function openRoom(): Promise<RoomSession> {
     roomReady ??= (async () => {
       let admitted = false;
       const created = connect((next) => {
         if (next.state === 'waiting') admitted = true;
-        if (!admitted) return;
-        if (next.state === 'ended') finish('ended');
-        else if (broken(next)) finish('lost');
+        if (admitted) hostChanged(next);
       });
       opening = true;
       const owner = attempt;
@@ -196,25 +248,21 @@
     screen = 'failed';
   }
 
-  const joinTimeoutMs = 30_000;
+  // Long enough for the server to notice that the host's phone has gone quiet.
+  const joinTimeoutMs = 35_000;
 
   async function join(next: Invite) {
     invite = next;
     screen = 'joining';
-    const room = connect((current) => {
-      if (current.state === 'connected') screen = 'joined';
-      if (screen === 'joined') {
-        if (current.error === 'connection-lost') finish('lost');
-        else if (current.state === 'ended' || current.state === 'no-conversation') finish('ended');
-        else if (broken(current)) finish('lost');
-      } else if (current.state === 'ended' || broken(current)) {
-        fail(entryFailure(current.state, current.error));
-      }
-    });
+    const room = connect(guestChanged);
     const owner = attempt;
-    setTimeout(() => {
-      if (owner === attempt && screen === 'joining') fail(entryFailure('offline'));
-    }, joinTimeoutMs);
+    let remaining = joinTimeoutMs;
+    const timer = setInterval(() => {
+      if (owner !== attempt || screen !== 'joining') clearInterval(timer);
+      // Waiting for an absent host is fine. Getting no answer is not.
+      else if (hostAway) remaining = joinTimeoutMs;
+      else if ((remaining -= 1_000) <= 0) fail(entryFailure('offline'));
+    }, 1_000);
     try {
       await room.enter(next);
     } catch {
@@ -254,19 +302,31 @@
   }
 
   onMount(() => {
-    if (location.hash) void openHash(location.hash);
+    void (async () => {
+      const stored = loadRoom();
+      const hash = location.hash;
+      if (stored && (!hash || hash === stored.hash)) {
+        screen = 'joining';
+        returning = true;
+        const returned = await returnToRoom(stored.room, stored.hash);
+        returning = false;
+        if (returned) return;
+      }
+      saveRoom(null, '');
+      if (hash) void openHash(hash);
+      else screen = 'home';
+    })();
     const listeners = new AbortController();
     const { signal } = listeners;
     window.addEventListener('hashchange', hashChanged, { signal });
-    window.addEventListener('pagehide', () => session?.abandon(), { signal });
-    // A page restored from the back/forward cache has already said goodbye.
+    window.addEventListener('pagehide', () => session?.closing(), { signal });
+    // Firefox drops messages sent any later than this.
+    window.addEventListener('beforeunload', () => session?.closing(), { signal });
+    // Phones pause pages in the background, and the connections die unnoticed.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) session?.wake(); }, { signal });
+    window.addEventListener('online', () => session?.wake(), { signal });
+    // A page restored from the back/forward cache has lost its connections.
     window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); }, { signal });
-    window.addEventListener('beforeunload', (event) => {
-      // Only the creator is asked to confirm, because closing ends the room.
-      if (creator && others.length) event.preventDefault();
-      // Firefox drops messages sent any later than this.
-      else session?.abandon();
-    }, { signal });
     window.addEventListener('pointerdown', (event) => {
       if (menuOpen && !menuArea?.contains(event.target as Node)) menuOpen = false;
     }, { signal });
@@ -309,8 +369,8 @@
   {#if screen === 'joining'}
     <main class="center" role="status">
       <span class="ring"></span>
-      <h1>Taking you in</h1>
-      <p>No account, no name needed.</p>
+      <h1>{returning ? 'Back to your room' : hostAway ? 'Waiting for the host' : 'Taking you in'}</h1>
+      <p>{returning ? 'One moment.' : hostAway ? 'They’ve stepped away. You’ll join as soon as they’re back.' : 'No account, no name needed.'}</p>
     </main>
   {:else if screen === 'failed' && failure}
     <main class="center rise" role="alert">

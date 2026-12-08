@@ -1,5 +1,7 @@
 const webSocketOpen = 1;
 const maxMessageBytes = 256 * 1024;
+// Browsers can wait minutes on a network that is gone.
+const connectTimeoutMs = 10_000;
 
 export interface WebSocketLike {
   readonly readyState: number;
@@ -76,6 +78,7 @@ export function createWebSocketSignaling(
         let opened = false;
         let settled = false;
 
+        const timer = setTimeout(() => socket.onerror?.(), connectTimeoutMs);
         const connection: SignalingConnection = {
           async send(command): Promise<void> {
             if (!isRecord(command)) {
@@ -108,6 +111,7 @@ export function createWebSocketSignaling(
         };
 
         socket.onopen = () => {
+          clearTimeout(timer);
           if (settled) return;
           settled = true;
           opened = true;
@@ -128,6 +132,7 @@ export function createWebSocketSignaling(
           for (const listener of [...listeners]) listener(parsed);
         };
         socket.onclose = () => {
+          clearTimeout(timer);
           if (!settled) {
             settled = true;
             reject(new Error('signaling socket closed before opening'));

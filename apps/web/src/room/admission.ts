@@ -45,6 +45,8 @@ export interface AdmissionOptions {
   readonly baseUrl?: string;
   /** Read at each commit, so a guest receives the message as it is then. */
   readonly openingMessage?: string;
+  /** Creator-side only: the link and guests of a room resumed after a reload. */
+  readonly restored?: { readonly link: Invite; readonly guestKeyIds: readonly string[] };
   readonly now?: () => number;
   readonly challengeLifetimeMs?: number;
   readonly generateAlias?: () => string;
@@ -197,9 +199,9 @@ export function createAdmission(options: AdmissionOptions): Admission {
     roomId = options.invite.roomId;
   }
 
-  let link: Invite | undefined;
+  let link: Invite | undefined = options.restored?.link;
   const claims = new Map<string, InviteState>();
-  const committedGuestKeys = new Set<string>();
+  const committedGuestKeys = new Set<string>(options.restored?.guestKeyIds);
   const usedChallengeIds = new Set<string>();
   const challengeAttempts = new Map<string, Promise<string>>();
   const serial = { mutation: Promise.resolve() };
@@ -228,7 +230,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
       }
     }
     if (committedGuestKeys.size >= maxJoinsPerRoom ||
-        claims.size - committedGuestKeys.size >= maxOpenClaims) {
+        [...claims.values()].filter((claim) => !claim.committedGuestKeyId).length >= maxOpenClaims) {
       throw new Error('too many join attempts');
     }
     const state: InviteState = { invite: link };

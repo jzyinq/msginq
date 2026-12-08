@@ -165,7 +165,7 @@ test('a late message takes its place and is pointed out', async ({ browser, base
       (window as any).__hold = true;
       const original = RTCDataChannel.prototype.send as (data: any) => void;
       RTCDataChannel.prototype.send = function (data: any) {
-        if (!(window as any).__hold || !String(data).includes('held back')) original.call(this, data);
+        if (!(window as any).__hold || !String(data).includes('"chat-message"')) original.call(this, data);
       };
     });
     const pages = await roomOfFour(contexts, baseURL!);

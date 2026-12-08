@@ -19,7 +19,7 @@
         <span class="dot" style:background={person.memberId === selfId ? 'var(--acc)' : avatarColor(person.memberId)}></span>
         <span class="name">{person.alias}</span>
         {#if person.memberId === selfId && person.alias !== 'You'}<small>you</small>{/if}
-        {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person.presence)}</small>{/if}
+        {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person)}</small>{/if}
       </li>
     {/each}
   </ul>

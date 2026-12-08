@@ -96,7 +96,7 @@
     {#if missed.length}<button class="missed" type="button" onclick={showMissed}>↑ {missed.length === 1 ? 'An earlier message' : `${missed.length} earlier messages`} just arrived</button>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} />
-    <p class="promise">End-to-end encrypted. Nothing is saved, anywhere.</p>
+    <p class="promise">End-to-end encrypted. Messages are never saved.</p>
   </div>
 </footer>
 

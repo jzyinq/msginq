@@ -3,11 +3,15 @@ export {
   createIdentity,
   decodeInvite,
   encodeInvite,
+  exportIdentity,
+  importIdentity,
   keyId,
 } from './invite';
 export type { Identity, Invite } from './invite';
 
 export {
+  maxMessageOrder,
+  maxSyncKnown,
   parseData,
   parseSignal,
   proveInvite,
@@ -21,7 +25,10 @@ export type {
   AudienceRequestFrame,
   AudienceAssignmentFrame,
   AudienceRejectedFrame,
+  ChatFrame,
   ChatMessageFrame,
+  SyncDoneFrame,
+  SyncRequestFrame,
   ReceiptFrame,
   TypingFrame,
   AnswerFrame,

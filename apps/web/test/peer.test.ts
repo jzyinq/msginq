@@ -226,7 +226,8 @@ function peerOptions(
 
 const applicationFrames: DataFrame[] = [
   { v: 1, type: 'typing', roomId: 'room-1', typing: true },
-  { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm', toMemberId: 'member-1', order: 1, text: 'hello' },
+  { v: 1, type: 'chat-message', roomId: 'room-1', token: `eyJhbGciOiJFUzI1NiJ9.e30.${'A'.repeat(86)}` },
+  { v: 1, type: 'sync-request', roomId: 'room-1', known: ['m'] },
   { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm', authorMemberId: 'member-1', status: 'delivered' },
 ];
 

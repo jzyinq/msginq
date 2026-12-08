@@ -34,7 +34,8 @@ function connection(id: string): TestConnection {
 }
 
 function lastMessage(connection: TestConnection): Record<string, unknown> {
-  const message = connection.sent.at(-1);
+  // Presence lists follow other replies and have tests of their own.
+  const message = connection.sent.filter((item) => (item as { type?: string }).type !== 'presence').at(-1);
   expect(message).toBeTruthy();
   expect(typeof message).toBe('object');
   return message as Record<string, unknown>;
@@ -369,7 +370,7 @@ describe('in-memory signaling rooms', () => {
     }
 
     service.disconnect(guestSockets[0].id);
-    now += 179_000;
+    now += 1_799_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ guestSlots: 5 });
 
@@ -400,7 +401,7 @@ describe('in-memory signaling rooms', () => {
       roomId,
     });
 
-    now += 180_001;
+    now += 1_800_001;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ status: 'ended' });
 
@@ -485,14 +486,15 @@ describe('in-memory signaling rooms', () => {
     expect(messagesOf(creatorSocket, 'heartbeat')).toHaveLength(1);
     await service.handle(creatorSocket, { type: 'heartbeat' });
 
-    now += 179_000;
+    now += 1_799_000;
     service.sweep(now);
+    // The socket is given up after four missed heartbeats, the room is not.
     expect(service.snapshot(roomId)).toMatchObject({
       status: 'open',
-      creatorReachable: true,
+      creatorReachable: false,
     });
 
-    now += 181_000;
+    now += 1_801_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ status: 'ended' });
   });
@@ -504,7 +506,7 @@ describe('in-memory signaling rooms', () => {
     const creatorSocket = connection('creator-1');
     const roomId = await authenticate(service, creatorSocket, creator, 'open');
 
-    now += 180_001;
+    now += 1_800_001;
     await service.handle(creatorSocket, { type: 'refresh' });
     expect(lastMessage(creatorSocket)).toMatchObject({
       type: 'room-ended',
@@ -522,7 +524,7 @@ describe('in-memory signaling rooms', () => {
     const guest = await createIdentity();
     const reservation = await reservationToken(creator, roomId, guest, 0);
 
-    now += 180_001;
+    now += 1_800_001;
     await service.handle(creatorSocket, { type: 'reserve', token: reservation });
     expect(lastMessage(creatorSocket)).toMatchObject({
       type: 'room-ended',
@@ -611,11 +613,69 @@ describe('in-memory signaling rooms', () => {
     });
   });
 
-  it('expires uncommitted claims after fifteen seconds and released reconnect slots after three minutes', async () => {
+  it('keeps admitted guests connected and informed while the creator is away', async () => {
+    let now = 90_000;
+    const service = createRoomService({ now: () => now });
+    const creator = await createIdentity();
+    const creatorSocket = connection('creator-1');
+    const roomId = await authenticate(service, creatorSocket, creator, 'open');
+    const guest = await createIdentity();
+    await service.handle(creatorSocket, { type: 'reserve', token: await reservationToken(creator, roomId, guest, 0) });
+    const guestSocket = connection('guest-1');
+    await authenticate(service, guestSocket, guest, 'join', roomId);
+    expect(messagesOf(guestSocket, 'presence')).toHaveLength(0);
+    await service.handle(creatorSocket, { type: 'authorize', token: await memberToken(creator, roomId, guest, 0) });
+    const members = (socket: TestConnection) => messagesOf(socket, 'presence').at(-1)?.members;
+    expect(members(guestSocket)).toEqual([
+      { keyId: creator.keyId, connectionId: 'creator-1', admitted: true },
+      { keyId: guest.keyId, connectionId: 'guest-1', admitted: true },
+    ]);
+
+    service.disconnect(creatorSocket.id);
+    expect(members(guestSocket)).toMatchObject([{ connectionId: null }, { connectionId: 'guest-1' }]);
+    const returning = connection('guest-2');
+    await authenticate(service, returning, guest, 'join', roomId);
+    expect(messagesOf(returning, 'guest-admitted')).toHaveLength(1);
+    const newcomer = connection('newcomer');
+    const stranger = await createIdentity();
+    await service.handle(newcomer, { type: 'join', roomId, inviteId: 'other', publicKey: stranger.publicKey });
+    expect(lastMessage(newcomer)).toMatchObject({ type: 'creator-unavailable' });
+
+    const resumed = connection('creator-2');
+    await authenticate(service, resumed, creator, 'resume', roomId);
+    expect(members(resumed)).toMatchObject([{ connectionId: 'creator-2' }, { connectionId: 'guest-2' }]);
+    // A refresh can overtake the closing of the old socket.
+    const replacement = connection('creator-3');
+    await authenticate(service, replacement, creator, 'resume', roomId);
+    expect(members(returning)).toMatchObject([{ connectionId: 'creator-3' }, { connectionId: 'guest-2' }]);
+  });
+
+  it('gives up the place of a closed page soon, unless the page is still there', async () => {
+    let now = 95_000;
+    const service = createRoomService({ now: () => now });
+    const creator = await createIdentity();
+    const first = connection('creator-1');
+    const roomId = await authenticate(service, first, creator, 'open');
+    await service.handle(first, { type: 'closing' });
+    await service.handle(first, { type: 'heartbeat' });
+    service.disconnect(first.id);
+    now += 60_000;
+    service.sweep(now);
+    expect(service.snapshot(roomId)).toMatchObject({ status: 'open' });
+    const second = connection('creator-2');
+    await authenticate(service, second, creator, 'resume', roomId);
+    await service.handle(second, { type: 'closing' });
+    service.disconnect(second.id);
+    now += 30_000;
+    service.sweep(now);
+    expect(service.snapshot(roomId)).toMatchObject({ status: 'ended' });
+  });
+
+  it('expires uncommitted claims after fifteen seconds and released reconnect slots after thirty', async () => {
     let now = 110_000;
     const service = createRoomService({
       now: () => now,
-      creatorLeaseLifetimeMs: 300_000,
+      creatorLeaseLifetimeMs: 3_600_000,
     });
     const creator = await createIdentity();
     const creatorSocket = connection('creator-1');
@@ -652,7 +712,8 @@ describe('in-memory signaling rooms', () => {
     const admission = await memberToken(creator, roomId, guest, 0);
     await service.handle(creatorSocket, { type: 'authorize', token: admission });
     service.disconnect(guestSocket.id);
-    now += 180_000;
+    now += 1_800_000;
+    await service.handle(creatorSocket, { type: 'heartbeat' });
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({
       guestSlots: 0,

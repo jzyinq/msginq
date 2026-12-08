@@ -340,7 +340,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
     });
     expect(count(guestSocket, 'guest-admitted')).toBe(0);
 
-    now += 180_001;
+    now += 1_800_001;
     await service.handle(creatorSocket, { type: 'heartbeat' });
     expect(service.snapshot(roomId)).toMatchObject({
       status: 'ended',
@@ -512,6 +512,7 @@ describe('Task 2 round 1 network budgets', () => {
     const first = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
       origin: 'http://chat.example.test',
     });
+    const firstClosed = new Promise<void>((resolve) => { first.once('close', () => resolve()); });
     await new Promise<void>((resolve, reject) => {
       first.once('open', () => resolve());
       first.once('error', reject);
@@ -526,16 +527,11 @@ describe('Task 2 round 1 network budgets', () => {
     first.send('{');
     first.send('{');
     first.send('{');
-    await new Promise<void>((resolve) => {
-      first.once('close', () => resolve());
-    });
+    await firstClosed;
     expect(first.readyState).toBe(WebSocket.CLOSED);
 
     const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
       origin: 'http://chat.example.test',
-    });
-    await new Promise<void>((resolve) => {
-      third.once('open', () => resolve());
     });
     await new Promise<void>((resolve) => {
       third.once('close', () => resolve());

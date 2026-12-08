@@ -11,14 +11,14 @@ export interface PresenceNote {
 const settlingMs = 3_000;
 
 /** Turns changes in who is present into "joined" and "left" lines. */
-export function createPresenceNotes(now: () => number = Date.now): (view: RoomView) => readonly PresenceNote[] {
+export function createPresenceNotes(restored = false, now: () => number = Date.now): (view: RoomView) => readonly PresenceNote[] {
   const present = new Map<string, boolean>();
   let notes: readonly PresenceNote[] = [];
   let enteredAt: number | undefined;
   return (view) => {
-    if (view.state !== 'waiting' && view.state !== 'connected') return notes;
+    if (!['waiting', 'connected', 'reconnecting'].includes(view.state)) return notes;
     enteredAt ??= now();
-    const settling = view.role === 'guest' && now() - enteredAt < settlingMs;
+    const settling = (restored || view.role === 'guest') && now() - enteredAt < settlingMs;
     for (const person of view.people) {
       if (person.memberId === view.selfId) continue;
       const before = present.get(person.memberId);

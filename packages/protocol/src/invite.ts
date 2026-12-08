@@ -396,6 +396,19 @@ export async function createIdentity(): Promise<Identity> {
   };
 }
 
+/** Serializes an identity so that a tab can continue with it after a reload. */
+export function exportIdentity(identity: Identity): Promise<JsonWebKey> {
+  return getCrypto().subtle.exportKey('jwk', identity.privateKey);
+}
+
+export async function importIdentity(input: JsonWebKey): Promise<Identity> {
+  const privateKey = await getCrypto().subtle.importKey(
+    'jwk', input, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'],
+  );
+  const publicKey = validatePublicJwk({ kty: input.kty, crv: input.crv, x: input.x, y: input.y });
+  return { privateKey, publicKey, keyId: await keyId(publicKey) };
+}
+
 function validateInvite(input: unknown): {
   roomId: string;
   creatorKey: JsonWebKey;

@@ -112,32 +112,3 @@ test('two guests exchange messages and old invites end with the creator', async 
     await creator.close();
   }
 });
-
-test('creator refresh ends a room with both guests connected', async ({ browser, baseURL }) => {
-  test.setTimeout(100_000);
-  const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext()));
-  let stage = 'setup';
-  try {
-    const [host, a, b] = await Promise.all(contexts.map((context) => context.newPage()));
-    const link = new URL(await openRoom(host, baseURL!, 'Refresh opener')).hash;
-    await a.goto(`${baseURL}/${link}`);
-    await expect(a.getByText('Refresh opener')).toBeVisible({ timeout: 30000 });
-    await b.goto(`${baseURL}/${link}`);
-    await expect(b.getByText('Refresh opener')).toBeVisible({ timeout: 30000 });
-    stage = 'refresh with connected guests';
-    await host.reload();
-    await expect(a.getByRole('heading', { name: 'All gone.' })).toBeVisible({ timeout: 65000 });
-    await expect(b.getByRole('heading', { name: 'All gone.' })).toBeVisible({ timeout: 65000 });
-    stage = 'old invites after refresh';
-    {
-      const old = await contexts[0].newPage();
-      await old.goto(`${baseURL}/${link}`);
-      await expect(old.getByRole('heading', { name: 'This room is gone' })).toBeVisible();
-      await old.close();
-    }
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
-  } finally {
-    await Promise.all(contexts.map((context) => context.close()));
-  }
-});

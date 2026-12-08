@@ -21,9 +21,14 @@ const boundedTurnValidity = (expiresAt: number, now: number): number =>
   Math.max(1, Math.min(TURN_CREDENTIAL_LIFETIME_MS, Math.floor(expiresAt - now)));
 
 const pendingClaimLifetimeMs = 15_000;
-// The web client gives up on an absent person after the same time.
-const reconnectHoldLifetimeMs = 3 * 60_000;
-const creatorLeaseLifetimeMs = 3 * 60_000;
+// Phones pause tabs in the background, so absent people keep their place for a
+// while. The web client gives up after the same time.
+const reconnectHoldLifetimeMs = 30 * 60_000;
+const creatorLeaseLifetimeMs = 30 * 60_000;
+// A page that said it was closing is back this soon if it was only refreshed.
+const closingHoldLifetimeMs = 30_000;
+// A paused phone leaves its socket open but stops answering heartbeats.
+const missedHeartbeats = 4;
 const heartbeatIntervalMs = 5_000;
 const maxSignalBytes = 256 * 1024;
 const maxOpaqueProofBytes = 64 * 1024;
@@ -106,6 +111,9 @@ export type SignalCommand =
       readonly type: 'refresh';
     }
   | {
+      readonly type: 'closing';
+    }
+  | {
       readonly type: 'leave';
     };
 
@@ -121,6 +129,7 @@ export interface RoomServiceOptions {
   readonly pendingClaimLifetimeMs?: number;
   readonly reconnectHoldLifetimeMs?: number;
   readonly creatorLeaseLifetimeMs?: number;
+  readonly closingHoldLifetimeMs?: number;
   readonly heartbeatIntervalMs?: number;
   readonly maxGuests?: number;
   readonly maxConnectionsPerRoom?: number;
@@ -176,6 +185,8 @@ interface SocketState {
   challenge?: SocketChallenge;
   introduction?: GuestIntroduction;
   connected: boolean;
+  /** The page is being closed or refreshed. */
+  closing: boolean;
   lastSeenAt: number;
   lastHeartbeatAt: number;
   rateWindowStartedAt: number;
@@ -210,6 +221,8 @@ interface RoomState {
   readonly connectionIds: Set<string>;
   readonly pendingCreatorConnectionIds: Set<string>;
   readonly turnIssuance: Map<string, TurnIssuance>;
+  /** The presence list last sent, to send only changes. */
+  presence: string;
 }
 
 interface TurnIssuance {
@@ -359,6 +372,8 @@ class InMemoryRoomService implements RoomService {
 
   private readonly creatorLeaseLifetime: number;
 
+  private readonly closingHoldLifetime: number;
+
   private readonly heartbeatInterval: number;
 
   private readonly maxGuests: number;
@@ -399,6 +414,10 @@ class InMemoryRoomService implements RoomService {
     this.creatorLeaseLifetime = boundedDuration(
       options.creatorLeaseLifetimeMs ?? creatorLeaseLifetimeMs,
       'creator lease lifetime',
+    );
+    this.closingHoldLifetime = boundedDuration(
+      options.closingHoldLifetimeMs ?? closingHoldLifetimeMs,
+      'closing hold lifetime',
     );
     this.heartbeatInterval = boundedDuration(
       options.heartbeatIntervalMs ?? heartbeatIntervalMs,
@@ -490,6 +509,10 @@ class InMemoryRoomService implements RoomService {
           case 'refresh':
             this.refresh(state, input);
             return;
+          case 'closing':
+            requireExactKeys(input as unknown as Record<string, unknown>, ['type']);
+            state.closing = true;
+            return;
           case 'leave':
             this.leave(state, input);
             return;
@@ -497,6 +520,7 @@ class InMemoryRoomService implements RoomService {
             this.sendError(state, 'unsupported-command');
         }
       });
+      this.announcePresence(state.roomId);
     } catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) {
         this.sendError(state, 'invalid-frame');
@@ -538,7 +562,16 @@ class InMemoryRoomService implements RoomService {
       if (now >= room.creatorLeaseExpiresAt) {
         this.endRoom(room, 'creator-unreachable', now);
       } else {
-        room.creatorLeaseExpiresAt = now + this.creatorLeaseLifetime;
+        room.creatorLeaseExpiresAt = now +
+          (state.closing ? this.closingHoldLifetime : this.creatorLeaseLifetime);
+        // People on their way in must wait until the creator is back.
+        for (const other of this.sockets.values()) {
+          if (other.roomId === room.roomId && other.role === 'guest' && other.connected &&
+              room.guestClaims.get(other.keyId ?? '')?.status !== 'active') {
+            this.sendError(other, 'creator-unavailable', room.roomId);
+          }
+        }
+        this.announcePresence(room.roomId);
       }
       return;
     }
@@ -549,8 +582,33 @@ class InMemoryRoomService implements RoomService {
         claim.connectionId = undefined;
         if (claim.status === 'active') {
           claim.reconnectUntil =
-            this.currentTime() + this.reconnectHoldLifetime;
+            this.currentTime() +
+            (state.closing ? this.closingHoldLifetime : this.reconnectHoldLifetime);
         }
+        this.announcePresence(room.roomId);
+      }
+    }
+  }
+
+  /** Tells admitted people who holds a place and how to reach them. */
+  private announcePresence(roomId: string | undefined): void {
+    const room = roomId ? this.rooms.get(roomId) : undefined;
+    if (!room) return;
+    const reachable = (connectionId: string | undefined): string | null =>
+      connectionId && this.sockets.get(connectionId)?.authenticated ? connectionId : null;
+    const members = [
+      { keyId: room.creatorKeyId, connectionId: reachable(room.creatorConnectionId), admitted: true },
+      ...[...room.guestClaims.values()].map((claim) => ({
+        keyId: claim.guestKeyId, connectionId: reachable(claim.connectionId), admitted: claim.status === 'active',
+      })),
+    ];
+    const presence = JSON.stringify(members);
+    if (presence === room.presence) return;
+    room.presence = presence;
+    for (const { connectionId, admitted } of members) {
+      const member = connectionId ? this.sockets.get(connectionId) : undefined;
+      if (member && admitted) {
+        this.send(member.connection, copyMessage('presence', { roomId: room.roomId, members }));
       }
     }
   }
@@ -562,7 +620,15 @@ class InMemoryRoomService implements RoomService {
 
     this.purgeHousekeeping(nowMs);
 
-    for (const state of this.sockets.values()) {
+    for (const state of [...this.sockets.values()]) {
+      if (
+        state.connected && state.authenticated &&
+        nowMs - state.lastSeenAt > this.heartbeatInterval * missedHeartbeats
+      ) {
+        this.disconnect(state.connectionId);
+        this.close(state, 4004, 'no heartbeat');
+        continue;
+      }
       if (
         state.connected &&
         state.authenticated &&
@@ -619,6 +685,7 @@ class InMemoryRoomService implements RoomService {
       if (room.creatorConnectionId === undefined) {
         room.accepting = false;
       }
+      this.announcePresence(room.roomId);
     }
   }
 
@@ -676,6 +743,7 @@ class InMemoryRoomService implements RoomService {
       connection,
       authenticated: false,
       connected: true,
+      closing: false,
       lastSeenAt: now,
       lastHeartbeatAt: now,
       rateWindowStartedAt: now,
@@ -816,10 +884,6 @@ class InMemoryRoomService implements RoomService {
     if (!this.roomLeaseIsLive(room, now, state)) {
       return;
     }
-    if (room.creatorConnectionId !== undefined) {
-      this.sendError(state, 'creator-already-connected', room.roomId);
-      return;
-    }
     let resumeKeyId: string;
     try {
       resumeKeyId = await keyId(input.publicKey as JsonWebKey);
@@ -892,14 +956,6 @@ class InMemoryRoomService implements RoomService {
     if (!this.roomLeaseIsLive(room, now, state)) {
       return;
     }
-    if (
-      !room.accepting ||
-      room.creatorConnectionId === undefined ||
-      !this.connectedAuthenticatedCreator(room)
-    ) {
-      this.sendError(state, 'creator-unavailable', roomId);
-      return;
-    }
     this.expireClaims(room, now);
     let guestKeyId: string;
     try {
@@ -914,7 +970,9 @@ class InMemoryRoomService implements RoomService {
     if (!this.roomLeaseIsLive(room, this.currentTime(), state)) {
       return;
     }
-    if (!this.connectedAuthenticatedCreator(room)) {
+    // Only the creator can let someone in, but those already in may come back.
+    if (room.guestClaims.get(guestKeyId)?.status !== 'active' &&
+        (!room.accepting || !this.connectedAuthenticatedCreator(room))) {
       this.sendError(state, 'creator-unavailable', room.roomId);
       return;
     }
@@ -1148,6 +1206,7 @@ class InMemoryRoomService implements RoomService {
         connectionIds: new Set([state.connectionId]),
         pendingCreatorConnectionIds: new Set(),
         turnIssuance: new Map(),
+        presence: '',
       };
       this.rooms.set(room.roomId, room);
       this.pendingRoomIds.delete(room.roomId);
@@ -1168,8 +1227,7 @@ class InMemoryRoomService implements RoomService {
         room.creatorKeyId !== frame.keyId ||
         room.status !== 'open' ||
         (challenge.action === 'resume' &&
-          (room.creatorConnectionId !== undefined ||
-            !room.pendingCreatorConnectionIds.has(state.connectionId)))
+          !room.pendingCreatorConnectionIds.has(state.connectionId))
       ) {
         state.authenticated = false;
         this.consumeChallenge(state, challenge);
@@ -1180,6 +1238,17 @@ class InMemoryRoomService implements RoomService {
         return;
       }
       if (challenge.action === 'resume') {
+        // The old socket can outlive a refresh or a dropped network.
+        const previous = room.creatorConnectionId
+          ? this.sockets.get(room.creatorConnectionId)
+          : undefined;
+        if (previous && previous !== state) {
+          room.connectionIds.delete(previous.connectionId);
+          previous.authenticated = false;
+          previous.connected = false;
+          this.close(previous, 4001, 'connection replaced');
+          this.sockets.delete(previous.connectionId);
+        }
         const countedConnections = this.countConnections(room);
         room.pendingCreatorConnectionIds.delete(state.connectionId);
         if (countedConnections > this.maxConnections) {
@@ -1228,7 +1297,8 @@ class InMemoryRoomService implements RoomService {
       state.authenticated = false;
       return;
     }
-    if (!this.connectedAuthenticatedCreator(room)) {
+    if (room.guestClaims.get(challenge.keyId)?.status !== 'active' &&
+        !this.connectedAuthenticatedCreator(room)) {
       state.authenticated = false;
       this.sendError(state, 'creator-unavailable', room.roomId);
       return;
@@ -1648,6 +1718,7 @@ class InMemoryRoomService implements RoomService {
     try {
       const verified = await this.verify(token, state.publicKey);
       if (
+        verified.type === 'chat' ||
         verified.type === 'member' ||
         verified.type === 'welcome' ||
         verified.type === 'socket-auth' ||
@@ -1949,6 +2020,8 @@ class InMemoryRoomService implements RoomService {
     }
     const now = this.currentTime();
     state.lastSeenAt = now;
+    // Still here, so the page was not closed after all.
+    state.closing = false;
     if (
       state.role === 'creator' &&
       room.creatorConnectionId === state.connectionId

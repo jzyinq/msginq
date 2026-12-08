@@ -709,6 +709,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (provisionalGuest && promotedMemberId === undefined) return false;
     if ((frame.type === 'audience-request' || frame.type === 'audience-assignment' ||
       frame.type === 'audience-rejected' || frame.type === 'chat-message' ||
+      frame.type === 'sync-request' || frame.type === 'sync-done' ||
       frame.type === 'typing' || frame.type === 'receipt') && !localAdmitted) return false;
     if (frame.type === 'audience-request') {
       return options.localRole === 'creator' && options.remoteRole === 'guest';
@@ -716,7 +717,8 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected') {
       return options.localRole === 'guest' && options.remoteRole === 'creator';
     }
-    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'receipt') {
+    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'receipt' ||
+        frame.type === 'sync-request' || frame.type === 'sync-done') {
       return true;
     }
     if (frame.type === 'room-end') {
@@ -1196,6 +1198,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (provisionalGuest && promotedMemberId === undefined) return false;
     if ((parsed.type === 'audience-request' || parsed.type === 'audience-assignment' ||
       parsed.type === 'audience-rejected' || parsed.type === 'chat-message' ||
+      parsed.type === 'sync-request' || parsed.type === 'sync-done' ||
       parsed.type === 'typing' || parsed.type === 'receipt') &&
       !localAdmitted) return false;
     if (parsed.type === 'audience-request' &&
