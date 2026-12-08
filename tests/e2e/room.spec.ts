@@ -204,6 +204,7 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     stage = 'invite extraction';
     await first.getByRole('button', { name: 'New single-use invite' }).click();
     const invite = await first.getByLabel('Invite link').inputValue();
+    expect(new URL(invite).origin).toBe(new URL(baseURL!).origin);
     const fragment = new URL(invite).hash;
     expect(fragment.length).toBeGreaterThan(1);
     await first.getByRole('button', { name: 'Close' }).click();

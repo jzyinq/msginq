@@ -67,7 +67,11 @@
     try {
       const url = new URL('/signal', window.location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-      const current = createRoomSession({ signaling: createWebSocketSignaling({ url: url.href }), openingMessage: nextInvite ? '' : draft });
+      const current = createRoomSession({
+        signaling: createWebSocketSignaling({ url: url.href }),
+        baseUrl: new URL('/', window.location.href).href,
+        openingMessage: nextInvite ? '' : draft,
+      });
       session = current;
       unsubscribe = current.subscribe((next) => {
         if (!mounted || owner !== attempt) return;

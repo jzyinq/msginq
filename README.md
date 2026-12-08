@@ -7,59 +7,26 @@ through TURN, keeping participants' IP addresses private from each other.
 
 ## Local development
 
-Use Node.js 22.12 or later, npm, OpenSSL, and Docker Engine on Linux. Run the
-commands from the repository root.
+Use Node.js 22.12 or later, npm, and Docker Engine on Linux. From the repository
+root, run:
 
 ```sh
-npm ci
+npm run dev
 ```
 
-In the first terminal, start a loopback-only coturn relay and the signaling
-server. Use a fresh shell without Cloudflare TURN credentials exported.
+This installs dependencies if they are missing or out of date, then starts a
+coturn relay that is not exposed to your network, the signaling server, and Vite, and opens
+[http://localhost:5173](http://localhost:5173) in your browser. The web app
+reloads as you edit; editing signaling code restarts that server.
 
-```sh
-export TURN_LOCAL_SHARED_SECRET="$(openssl rand -hex 32)"
-export TURN_LOCAL_URLS='turn:127.0.0.1:3478?transport=udp'
+To try a conversation, create one, copy a fresh invite, and open the link in a
+private window or another browser on the same machine. Press Ctrl+C to stop
+everything, or run `npm run dev:stop` from another terminal. The stop command
+also cleans up after a crashed run.
 
-docker run --detach --rm --name msginq-dev-turn --network host \
-  --mount "type=bind,src=$PWD/deploy/turnserver.conf,dst=/etc/coturn/turnserver.conf,readonly" \
-  coturn/coturn:4.6.3 \
-  -c /etc/coturn/turnserver.conf --listening-port=3478 \
-  --min-port=49152 --max-port=65535 --realm=msginq-dev.invalid \
-  --use-auth-secret --static-auth-secret="$TURN_LOCAL_SHARED_SECRET" \
-  --allow-loopback-peers --no-cli --no-tls --no-dtls --no-multicast-peers
-
-npm run start:signal
-```
-
-In the second terminal, start Vite with a same-origin WebSocket proxy. The
-signaling service listens on `127.0.0.1:8787` and accepts `http://localhost:5173`
-as its default browser origin.
-
-```sh
-node --input-type=module <<'JS'
-import { createServer } from 'vite';
-
-const server = await createServer({
-  root: 'apps/web',
-  server: {
-    host: 'localhost',
-    port: 5173,
-    strictPort: true,
-    proxy: { '/signal': { target: 'ws://127.0.0.1:8787', ws: true } },
-  },
-});
-await server.listen();
-server.printUrls();
-JS
-```
-
-Open [http://localhost:5173](http://localhost:5173), create a conversation, and
-copy a fresh invite. Generated links use `https://msg.inq.pm`; replace that
-origin with `http://localhost:5173` and keep the portion starting with `#`
-unchanged. Open the resulting link in another browser profile or private window
-on the same machine. Stop the servers with Ctrl+C and stop coturn with
-`docker stop msginq-dev-turn`. The loopback TURN configuration is local-only.
+Set `WEB_PORT` to use another port, or `BROWSER=none` to skip opening a browser. Signaling and coturn pick free ports. The
+script always uses local TURN and ignores any Cloudflare credentials in your
+shell.
 
 ### Tests
 
@@ -97,8 +64,7 @@ Caddy terminates HTTPS, serves the read-only web build, and proxies `/signal`
 and `/healthz` to Node. Keep Node's port private and the long-lived TURN key
 server-side. After the health check, open the site and try a two-browser
 conversation; a healthy signaling process alone doesn't prove relay connectivity.
-If you use a different hostname, replace the origin in copied invite URLs with
-your HTTPS origin and leave the fragment unchanged.
+Invite links use the origin the app is served from.
 
 See the [deployment runbook](deploy/README.md) for configuration, privacy
 checks, and the Safari/mobile and restrictive-network checks required before
