@@ -42,30 +42,14 @@ services. It uses Google Chrome at `/usr/bin/google-chrome` by default; set
 
 ## Production
 
-Use a Linux x86_64 host with Node.js 22 (22.12+), npm, Docker Engine, and
-Compose v2. Point a DNS name at the host and allow inbound TCP 80 and 443 for
-Caddy. UDP 443 is optional for HTTP/3. Create a
-[Cloudflare Realtime TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/)
-and supply `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` through the deployment
-environment or secret manager. `TURN_KEY_API_TOKEN` means the **secret paired
-with that TURN key**, not a general Cloudflare API token.
+[msg.inq.pm](https://msg.inq.pm) runs on a small VPS behind a Cloudflare Tunnel,
+with Cloudflare Realtime TURN as the relay. To deploy what is in your working
+copy:
 
 ```sh
-npm ci
-npm run build --workspace @msginq/web
-export APP_DOMAIN=msg.inq.pm  # hostname only, without https://
-
-docker compose -f deploy/compose.yml config -q
-docker compose -f deploy/compose.yml up -d
-curl -fsS "https://$APP_DOMAIN/healthz"
+npm run deploy
 ```
 
-Caddy terminates HTTPS, serves the read-only web build, and proxies `/signal`
-and `/healthz` to Node. Keep Node's port private and the long-lived TURN key
-server-side. After the health check, open the site and try a two-browser
-conversation; a healthy signaling process alone doesn't prove relay connectivity.
-Invite links use the origin the app is served from.
-
-See the [deployment runbook](deploy/README.md) for configuration, privacy
-checks, and the Safari/mobile and restrictive-network checks required before
-public launch.
+Restarting the signaling server ends every open room, so the script restarts it
+only when its code changed. See the [deployment runbook](deploy/README.md) for
+first-time setup, rollback, and privacy checks.

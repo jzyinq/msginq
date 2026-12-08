@@ -109,6 +109,8 @@ class FakePeerConnection {
 
   public onicegatheringstatechange: ((event: Event) => void) | null = null;
 
+  public onicecandidate: ((event: RTCPeerConnectionIceEvent) => void) | null = null;
+
   public relaySelected = false;
 
   public constructor(configuration: RTCConfiguration) {
@@ -957,6 +959,49 @@ describe('authenticated relay-only peers', () => {
       peer.close();
       expect(connection.onicegatheringstatechange).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends the offer soon after the first relay candidate', async () => {
+    vi.useFakeTimers();
+    try {
+      let local = await createIdentity();
+      let remote = await createIdentity();
+      if (local.keyId > remote.keyId) [local, remote] = [remote, local];
+      const connection = new FakePeerConnection({
+        iceTransportPolicy: 'relay',
+        iceServers: [{ urls: 'turn:relay.example' }],
+      });
+      connection.iceGatheringState = 'gathering';
+      let sentOffer: RoutedSignal | undefined;
+      const peer = createPeer(
+        peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+          identity: local,
+          autoStart: true,
+          gatherTimeoutMs: 4_000,
+          onSignal: (signal) => { sentOffer = signal; },
+        }),
+      );
+      await vi.waitFor(() => expect(connection.localDescription).toBeDefined());
+      await vi.waitFor(() =>
+        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
+      );
+      const candidate = (type: string) => connection.onicecandidate?.({
+        candidate: { candidate: `candidate:1 1 udp 1 192.0.2.1 5000 typ ${type} raddr 0.0.0.0` },
+      } as RTCPeerConnectionIceEvent);
+      candidate('host');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentOffer).toBeUndefined();
+      candidate('relay');
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.waitFor(() => expect(sentOffer).toBeDefined());
+      expect(sentOffer?.frame.type).toBe('offer');
+      if (sentOffer?.frame.type === 'offer') {
+        expect(sentOffer.frame.sdp).toBe(relaySdp);
+      }
+      peer.close();
     } finally {
       vi.useRealTimers();
     }

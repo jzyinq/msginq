@@ -1,46 +1,46 @@
+# Runs on the server from the folder that scripts/deploy.mjs uploads.
+name: msginq
+
+x-service: &service
+  restart: unless-stopped
+  networks: [private]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 1m, max-file: "2" }
+
 services:
   signal:
-    image: node:22-bookworm-slim
-    working_dir: /app
-    command: ["node", "--import", "tsx", "apps/signal/src/main.ts"]
+    <<: *service
+    image: node:22-alpine
+    user: node
+    init: true
+    command: ["node", "/app/signal.mjs"]
     environment:
       SIGNAL_ENV: production
       SIGNAL_ORIGIN: https://${APP_DOMAIN:?Set APP_DOMAIN}
       SIGNAL_HOST: 0.0.0.0
       PORT: "8787"
-      TURN_KEY_ID: ${TURN_KEY_ID:?Set TURN_KEY_ID}
-      TURN_KEY_API_TOKEN: ${TURN_KEY_API_TOKEN:?Set TURN_KEY_API_TOKEN to the TURN key secret}
+    env_file: secrets/turn.env
     volumes:
-      - ../apps/signal:/app/apps/signal:ro
-      - ../packages/protocol:/app/packages/protocol:ro
-      - ../node_modules:/app/node_modules:ro
-    networks:
-      - private
-    restart: unless-stopped
+      - ./signal:/app:ro
+    mem_limit: 384m
 
   caddy:
-    image: caddy:2
+    <<: *service
+    image: caddy:2-alpine
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+    cap_add: [NET_BIND_SERVICE]
+    # Only for cloudflared, which runs on the host. Not reachable from outside.
+    ports: ["127.0.0.1:8080:80"]
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ../apps/web/dist:/srv/msginq/web:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks:
-      - private
-    depends_on:
-      - signal
-    restart: unless-stopped
+      - ./caddy:/etc/caddy:ro
+      - ./web:/srv/msginq/web:ro
+    tmpfs: [/data, /config]
+    mem_limit: 128m
 
 networks:
   private:
-    driver: bridge
-
-volumes:
-  caddy_data:
-  caddy_config:

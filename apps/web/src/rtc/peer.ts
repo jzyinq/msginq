@@ -13,6 +13,7 @@ import {
 
 const defaultChannelLabel = 'room';
 const defaultGatherTimeoutMs = 4_000;
+const relayGraceMs = 500;
 
 type NegotiationFrame = OfferFrame | AnswerFrame;
 export type PeerRole = 'creator' | 'guest';
@@ -934,6 +935,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (connection.iceGatheringState === 'complete') return;
     await new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let relayTimer: ReturnType<typeof setTimeout> | undefined;
       const previous = connection.onicegatheringstatechange;
       let settled = false;
       let cancel: () => void;
@@ -941,6 +943,8 @@ export function createPeer(options: PeerOptions): PeerSession {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        if (relayTimer) clearTimeout(relayTimer);
+        connection.onicecandidate = null;
         gatheringCancellations.delete(cancel);
         if (connection.onicegatheringstatechange === handler) {
           connection.onicegatheringstatechange = previous;
@@ -955,6 +959,13 @@ export function createPeer(options: PeerOptions): PeerSession {
       cancel = () => finish(new Error('peer is closed'));
       gatheringCancellations.add(cancel);
       connection.onicegatheringstatechange = handler;
+      // One relay route is enough to connect. Browsers can spend many seconds
+      // on unreachable ones, such as IPv6, so give the rest only a moment.
+      connection.onicecandidate = ({ candidate }) => {
+        if (candidate && / typ relay(?: |$)/u.test(candidate.candidate)) {
+          relayTimer ??= setTimeout(() => finish(), relayGraceMs);
+        }
+      };
       timer = setTimeout(() => {
         finish();
       }, gatherTimeoutMs);

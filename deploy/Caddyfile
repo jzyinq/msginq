@@ -1,10 +1,25 @@
-{$APP_DOMAIN} {
+{
+	auto_https off
+	admin off
+	# Error logs would include visitors' addresses.
+	log default {
+		level ERROR
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
+# Cloudflare terminates HTTPS and reaches Caddy through the tunnel.
+http://{$APP_DOMAIN} {
 	root * /srv/msginq/web
 	encode zstd gzip
+
+	@insecure header X-Forwarded-Proto http
+	redir @insecure https://{$APP_DOMAIN}{uri} 308
 
 	header {
 		Content-Security-Policy "default-src 'self'; base-uri 'none'; connect-src 'self' wss://{$APP_DOMAIN}; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self'; upgrade-insecure-requests"
 		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		-Server
@@ -18,7 +33,17 @@
 		reverse_proxy signal:8787
 	}
 
+	# Built files have content hashes in their names. A missing one must be a
+	# plain 404, not a cacheable copy of the page.
+	handle /assets/* {
+		@exists file
+		header @exists Cache-Control "public, max-age=31536000, immutable, no-transform"
+		file_server
+	}
+
+	# no-transform stops Cloudflare from rewriting the page or adding scripts.
 	handle {
+		header Cache-Control "no-cache, no-transform"
 		try_files {path} /index.html
 		file_server
 	}

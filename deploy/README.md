@@ -1,38 +1,67 @@
-# Hosted signal configuration
+# Deployment runbook
 
-The Compose file runs Caddy and the Node signal service. It does not publish or
-deploy the app. Caddy alone publishes ports 80/443, terminates HTTPS, and serves
-the read-only `apps/web/dist` mount. Node has no published port and cannot see
-the web assets; its source and dependencies are read-only mounts. Only Node
-receives the Cloudflare TURN key secret. The explicit Caddy `/signal` and
-`/healthz` handlers precede the static fallback. Request logging is disabled.
-Do not add access logs, tracing, analytics, preview services, or request-body
-capture on either workload.
+| Part | Where it runs |
+|---|---|
+| HTTPS | Cloudflare, which reaches the server through a tunnel |
+| `cloudflared` | On the server itself, as a system service |
+| Caddy: web app, security headers, `/signal` and `/healthz` proxy | Docker, on `127.0.0.1:8080` only |
+| Signaling | Docker, reachable only by Caddy |
+| TURN relay | Cloudflare Realtime TURN |
 
-## Compose setup
+No web port is open to the internet. Cloudflare sees visitors' addresses and
+delivers the app's code, but cannot read messages or the secret part of invite
+links.
 
-This reproducible bind-mount setup targets Linux x86_64 with Docker Engine and
-Compose v2, and Node.js 22 on the host. Run from the repository root:
+## Deploying
 
-```sh
-npm ci
-npm run build --workspace @msginq/web
-export APP_DOMAIN=chat.example.com
-export TURN_KEY_ID=...
-export TURN_KEY_API_TOKEN=...
-docker compose -f deploy/compose.yml config -q
-docker compose -f deploy/compose.yml up -d
-```
+`npm run deploy` builds everything locally, uploads it to `~/msginq` on the
+server, starts the services, and waits for `/healthz`. It deploys your working
+copy, so commit and test first.
 
-`TURN_KEY_API_TOKEN` is a compatibility name: its value is the **TURN key's
-secret**, created for and paired with `TURN_KEY_ID` in the Cloudflare TURN
-dashboard. It is not a general or scoped Cloudflare API token. Supply secrets
-through the shell or a deployment secret manager; Compose interpolation may
-also read the standard `.env`, so never place real credentials in commands,
-reports, or source control. The manifest contains no build context, and its
-bind mounts do not expose repository `.env*` files to either container.
-Rebuild `apps/web/dist` after web changes and restart Caddy as needed. This
-manifest is not a production image build or a deployment workflow.
+- Restarting signaling **ends every open room**. The script does it only when the
+  signaling code changed, and Compose does it when its settings changed.
+- A web-only deploy keeps rooms open. Tabs use the new version after a reload. If
+  the message format changed, old and new tabs cannot talk to each other.
+
+To roll back, check out an earlier commit, run `npm ci`, and deploy again.
+
+## First-time setup
+
+1. Create `.env.deploy` in the repository root. Git ignores it.
+
+   ```sh
+   DEPLOY_HOST=user@server
+   DEPLOY_PORT=22
+   APP_DOMAIN=msg.inq.pm
+   ```
+
+   The server needs Docker with Compose, `rsync`, and a user in the `docker`
+   group who can log in with an SSH key.
+2. In Cloudflare, create a tunnel and run its `cloudflared service install`
+   command on the server. Add the public hostname with type `HTTP` and URL
+   `127.0.0.1:8080`. Cloudflare creates the DNS record.
+3. Run `npm run deploy`, then enter the TURN key with the command it prints. The
+   key ID and secret are stored in `~/msginq/secrets/turn.env`. Use the secret
+   that belongs to the TURN key, not a general Cloudflare API token.
+4. Run `npm run deploy` again to start the services.
+
+To replace the TURN key, run `configure.sh` on the server again, then
+`docker compose up -d` in `~/msginq`. This ends open rooms.
+
+## Server upkeep
+
+- Update the container images with `docker compose pull && docker compose up -d`
+  in `~/msginq`. This can end open rooms.
+- `docker compose ps` and `docker compose logs` show the state of the services.
+
+## Privacy
+
+- Do not add access logs, analytics, or request tracing. Caddy's request errors
+  are left out of its log because they contain visitors' addresses.
+- `Cache-Control: no-transform` stops Cloudflare from rewriting pages or adding
+  scripts, and the Content Security Policy blocks any that are added.
+- Signaling accepts connections only from the exact app origin, and production
+  mode accepts only Cloudflare TURN.
 
 ## Local invocation
 
@@ -49,44 +78,6 @@ For coturn development, set `TURN_LOCAL_URLS` (comma-separated TURN URLs) and
 `TURN_LOCAL_SHARED_SECRET` instead. Do not set these alongside Cloudflare
 settings. The listener binds to `127.0.0.1` by default; local origin defaults to
 `http://localhost:5173`.
-
-## Hosted configuration
-
-Inject secrets through the deployment secret manager; do not use a committed
-environment file or a general-purpose API token. Set:
-
-- `SIGNAL_ENV=production`
-- `SIGNAL_ORIGIN=https://<exact-app-host>` (the browser Origin, with no path)
-- `TURN_KEY_ID=<Cloudflare TURN key ID>`
-- `TURN_KEY_API_TOKEN=<secret for the TURN key identified by TURN_KEY_ID>`
-- `PORT=8787` (optional)
-
-Despite its compatibility name, `TURN_KEY_API_TOKEN` is the TURN key's secret,
-not a general or scoped Cloudflare API token.
-
-Production requires both TURN values and an HTTPS origin. Local coturn and
-Cloudflare provider settings are mutually exclusive. Startup rejects missing,
-partial, malformed, or mixed provider configuration with a generic message.
-The Cloudflare issuer requests short-lived credentials only when an authorized
-room flow requests them; never copy credentials into logs.
-
-Set `APP_DOMAIN` to the same hostname as `SIGNAL_ORIGIN` in Caddy's environment.
-Expose only Caddy publicly. Keep the web build mount read-only and separate from
-the signal process. The Compose service sets `SIGNAL_HOST=0.0.0.0` and does not
-publish port 8787; Caddy proxies to it over the Compose bridge network. The
-exact Origin check remains enabled.
-
-## Operations and privacy checks
-
-- Monitor Cloudflare TURN usage and service health through provider/admin
-  dashboards without capturing TURN passwords, room IDs, signaling frames, or
-  request URLs containing session identifiers.
-- Check `/healthz` for liveness. It returns only a generic status.
-- Verify the browser connects to `wss://<exact-app-host>/signal` and that an
-  unrelated Origin is rejected. Caddy must preserve the WebSocket upgrade.
-- Confirm generated pages and assets make no remote asset, preview, or
-  analytics requests. `connect-src` permits same-origin WSS; all other
-  connections are blocked by CSP.
 
 ## Release checks on target browsers and networks
 

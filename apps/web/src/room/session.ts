@@ -373,6 +373,7 @@ function createRoomSessionInternal(
   let localReservationId: string | undefined;
   let localMember: MemberFrame | undefined;
   let pendingWelcome: Extract<DataFrame, { type: 'welcome' }> | undefined;
+  let pendingRoster: RosterDataFrame | undefined;
   let roomTerminal = false;
   let enterResolve: (() => void) | undefined;
   let enterReject: ((reason: unknown) => void) | undefined;
@@ -723,6 +724,7 @@ function createRoomSessionInternal(
     localReservationId = undefined;
     localMember = undefined;
     pendingWelcome = undefined;
+    pendingRoster = undefined;
     rosterRevision = 0;
     receivedRosterRevision = -1;
     identity = undefined;
@@ -1038,7 +1040,11 @@ function createRoomSessionInternal(
       if (state) state.lastReceivedAt = currentTime();
       return;
     }
-    if (role === 'guest' && !localMember) return;
+    if (role === 'guest' && !localMember) {
+      // The creator's messages can overtake the server's word of admission.
+      if (frame.type === 'roster' && participant.role === 'creator') pendingRoster = frame;
+      return;
+    }
     if (frame.type === 'typing') {
       if (!roomId || frame.roomId !== roomId ||
           participants.get(participant.keyId) !== participant ||
@@ -1712,6 +1718,9 @@ function createRoomSessionInternal(
             participant.presence !== 'online' && disconnected !== undefined &&
             current - disconnected >= reconnectWindowMs) void removeGuest(participant);
       }
+      // Guests ignore a roster they already have, so repeating it is harmless
+      // and makes up for one that was lost.
+      void broadcastRoster();
     }
     repairPeers();
     const epoch = roomEpoch;
@@ -2371,6 +2380,12 @@ function createRoomSessionInternal(
             const welcome = pendingWelcome;
             pendingWelcome = undefined;
             await handlePeerFrame(creatorParticipant, creatorPeer, welcome);
+            if (!isCurrent()) return;
+          }
+          if (creatorPeer && pendingRoster) {
+            const roster = pendingRoster;
+            pendingRoster = undefined;
+            await handlePeerFrame(creatorParticipant, creatorPeer, roster);
             if (!isCurrent()) return;
           }
         }

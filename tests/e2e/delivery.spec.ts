@@ -124,6 +124,38 @@ test('messages sent while connections are down arrive after they recover', async
   }
 });
 
+test('guests find each other when the server is slower than the relay', async ({ browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const contexts = await Promise.all([0, 1, 2, 3].map(() => browser.newContext()));
+  let stage = 'setup';
+  try {
+    for (const context of contexts.slice(1)) {
+      await context.addInitScript(() => {
+        const Socket = window.WebSocket;
+        window.WebSocket = class extends Socket {
+          constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            this.addEventListener('message', (event) => {
+              if (!event.isTrusted) return;
+              event.stopImmediatePropagation();
+              setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: event.data })), 400);
+            });
+          }
+        };
+      });
+    }
+    const pages = await roomOfFour(contexts, baseURL!);
+    stage = 'delivery';
+    for (const [index, page] of pages.entries()) await send(page, `slow ${index}`);
+    await expectEveryoneHas(pages, pages.map((_, index) => `slow ${index}`));
+  } catch (error) {
+    if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
+    throw new Error(`E2E failed at: ${stage}`);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test('a late message takes its place and is pointed out', async ({ browser, baseURL }) => {
   test.setTimeout(120_000);
   const contexts = await Promise.all([0, 1, 2, 3].map(() => browser.newContext()));
