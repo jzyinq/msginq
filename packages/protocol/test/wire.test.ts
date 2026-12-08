@@ -260,6 +260,11 @@ describe('wire protocol', () => {
     expect(parseData(welcome)).toEqual(welcome);
     expect(parseData({ ...welcome, openingMessage: 'first\nsecond' })).toMatchObject({ openingMessage: 'first\nsecond' });
     expect(parseData({ ...welcome, openingMessage: 'é'.repeat(4096) })).toBeDefined();
+    const chat = { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'message-1', toMemberId: 'member-1' };
+    expect(parseData({ ...chat, text: 'first\n\tsecond' })).toMatchObject({ text: 'first\n\tsecond' });
+    for (const text of ['', '\r', '\0', '\x7f', 'x'.repeat(8193)]) {
+      expect(() => parseData({ ...chat, text })).toThrow();
+    }
     expect(() => parseData({ ...welcome, openingMessage: 'é'.repeat(4096) + 'x' })).toThrow();
     for (const control of ['\r', '\t', '\0', '\x7f']) {
       expect(() => parseData({ ...welcome, openingMessage: control })).toThrow();

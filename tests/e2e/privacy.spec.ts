@@ -70,7 +70,7 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
         expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
       );
     }
-    await guest.getByLabel('Message', { exact: true }).fill(message);
+    await guest.getByLabel('Message', { exact: true }).pressSequentially(message);
     await guest.getByRole('button', { name: 'Send message' }).click();
     const bubble = host.locator('article').filter({ hasText: 'SYNTHETIC_PRIVATE_CHAT_7642' }).locator('.bubble');
     await expect(bubble.locator('strong')).toHaveText('bold', { timeout: 30000 });

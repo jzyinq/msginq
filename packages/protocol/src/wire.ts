@@ -82,9 +82,12 @@ export interface ChatMessageFrame {
 }
 
 export function validateChatText(value: unknown): string {
-  const text = requireText(value, 'chat text', 8192);
-  if (encodeUtf8(text).byteLength === 0) invalid('empty chat text');
-  return text;
+  // Line breaks and tabs are ordinary message content, such as pasted code.
+  if (typeof value !== 'string' || value.length === 0 || encodeUtf8(value).byteLength > 8192 ||
+      /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value)) {
+    invalid('invalid chat text');
+  }
+  return value;
 }
 export function validateOpeningMessage(value: unknown): string {
   if (typeof value !== 'string' || encodeUtf8(value).byteLength > 8192 ||

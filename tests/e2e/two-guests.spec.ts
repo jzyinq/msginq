@@ -29,7 +29,7 @@ async function invite(page: Page): Promise<string> {
 }
 
 async function send(page: Page, text: string) {
-  await page.getByLabel('Message', { exact: true }).fill(text);
+  await page.getByLabel('Message', { exact: true }).pressSequentially(text);
   await page.getByRole('button', { name: 'Send message' }).click();
 }
 

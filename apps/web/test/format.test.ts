@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { formatMessage } from '../src/ui/format';
+import { formatMessage, serializeMessage, type MessagePart } from '../src/ui/format';
 
 it('unsafe_content_never_creates_html_or_remote_images', () => {
   const input = '<img src="https://evil.test/x"> [bad](javascript:alert) [ok](https://example.com)';
@@ -22,4 +22,22 @@ it('formats basic inline emphasis as data while retaining unsafe links as text',
     { type: 'code', text: 'code' },
     { type: 'text', text: ' [bad](javascript:alert)' },
   ]);
+});
+
+it('serializes formatting so that it parses back to the same parts', () => {
+  const href = 'https://example.com/a_(b%29';
+  const cases: MessagePart[][] = [
+    [{ type: 'text', text: '2*3*4 `x` [a](https://example.com) C:\\dir\\* \\! ![b](https://example.com)' }],
+    [{ type: 'strong', text: 'a*b\\' }, { type: 'em', text: ' c ' }, { type: 'strong-em', text: 'd' }, { type: 'strong', text: 'e' }],
+    [{ type: 'code', text: 'a`b\\' }, { type: 'text', text: 'wow!' }, { type: 'link', text: '[x]', href }, { type: 'text', text: '\\' }],
+    [{ type: 'strong', text: 'one' }, { type: 'text', text: '\n' }, { type: 'strong', text: 'two' }],
+  ];
+  for (const parts of cases) expect(formatMessage(serializeMessage(parts))).toEqual(parts);
+  expect(serializeMessage([{ type: 'strong', text: 'one\ntwo' }])).toBe('**one**\n**two**');
+});
+
+it('parses hostile input quickly', () => {
+  const start = performance.now();
+  for (const unit of ['\\', '*\\', '`\\a', '[', '[a](', '***a', '![']) formatMessage(unit.repeat(8192 / unit.length));
+  expect(performance.now() - start).toBeLessThan(1000);
 });

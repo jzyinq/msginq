@@ -7,6 +7,7 @@
   import People from './ui/People.svelte';
   import InviteDialog from './ui/InviteDialog.svelte';
   import { entryFailure, openingMessageError } from './ui/entry-state';
+  import { takeFragment } from './ui/fragment';
 
   let { consumeFragment }: { consumeFragment: () => string } = $props();
   let draft = $state('');
@@ -114,6 +115,51 @@
       if (mounted && owner === attempt) entering = false;
     }
   }
+  async function join(fragment: string) {
+    const owner = ++attempt;
+    guestLaunch = true;
+    decoding = true;
+    try {
+      const parsed = await decodeInvite(fragment);
+      if (!mounted || owner !== attempt) return;
+      if (!parsed) invalidInvite = true;
+      else {
+        pendingInvite = parsed;
+        decoding = false;
+        await enter(parsed);
+      }
+    } catch {
+      if (mounted && owner === attempt) launchError = true;
+    } finally {
+      if (mounted && owner === attempt) decoding = false;
+    }
+  }
+  // Opening an invite in a tab that already shows the app changes only the
+  // fragment, so the browser does not load the page again.
+  function openInviteFromAddressBar() {
+    const fragment = takeFragment(window.location, window.history);
+    if (!fragment) return;
+    const inRoom = admitted && view && ['waiting', 'connected', 'reconnecting'].includes(view.state);
+    if (inRoom && !window.confirm(view?.role === 'creator'
+      ? 'Open this invitation? Your current conversation will end for everyone.'
+      : 'Open this invitation? You will leave your current conversation.')) return;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    if (session) void session.leave().catch(() => {});
+    session = null;
+    view = null;
+    entering = false;
+    admitted = false;
+    invalidInvite = false;
+    launchError = false;
+    pendingInvite = null;
+    messageDraft = '';
+    inviteOpen = false;
+    invite = { label: '', url: '' };
+    inviteError = '';
+    openingError = '';
+    void join(fragment);
+  }
   onMount(() => {
     mounted = true;
     const fragment = consumeFragment();
@@ -121,27 +167,11 @@
       const saved = localStorage.getItem('theme');
       if (saved === 'light' || saved === 'dark') setTheme(saved);
     } catch { /* storage is optional */ }
-    if (fragment) {
-      const captured = fragment;
-      guestLaunch = true;
-      void (async () => {
-        try {
-          const parsed = await decodeInvite(captured);
-          if (!mounted) return;
-          if (!parsed) invalidInvite = true;
-          else {
-            pendingInvite = parsed;
-            decoding = false;
-            await enter(parsed);
-          }
-        } catch {
-          if (mounted) launchError = true;
-        } finally {
-          if (mounted) decoding = false;
-        }
-      })();
-    } else decoding = false;
+    if (fragment) void join(fragment);
+    else decoding = false;
+    window.addEventListener('hashchange', openInviteFromAddressBar);
     return () => {
+      window.removeEventListener('hashchange', openInviteFromAddressBar);
       mounted = false;
       attempt++;
       unsubscribe?.();
