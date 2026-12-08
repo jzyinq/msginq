@@ -1,14 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-
-async function createRoom(page: Page, baseURL: string, opener: string): Promise<string> {
-  await page.goto(baseURL);
-  await page.getByLabel('Opening message').fill(opener);
-  await page.getByRole('button', { name: 'Create conversation' }).click();
-  await page.getByRole('button', { name: 'New single-use invite' }).click();
-  const link = await page.getByLabel('Invite link').inputValue();
-  await page.getByRole('button', { name: 'Close' }).click();
-  return link;
-}
+import { inviteLink, names, openRoom } from './helpers';
 
 async function send(page: Page, text: string): Promise<void> {
   await page.getByLabel('Message', { exact: true }).fill(text);
@@ -22,7 +13,7 @@ test('multi-line messages arrive and the timeline follows new ones', async ({ br
   let stage = 'setup';
   try {
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await guest.goto(await createRoom(host, baseURL!, 'Scroll opener'));
+    await guest.goto(await openRoom(host, baseURL!, 'Scroll opener'));
     await expect(guest.getByText('Scroll opener')).toBeVisible({ timeout: 30000 });
     stage = 'multi-line message';
     await send(host, 'first line\n\tsecond line');
@@ -51,7 +42,7 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
   let stage = 'setup';
   try {
     const [page, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await guest.goto(await createRoom(page, baseURL!, 'Composer opener'));
+    await guest.goto(await openRoom(page, baseURL!, 'Composer opener'));
     await expect(guest.getByText('Composer opener')).toBeVisible({ timeout: 30000 });
     const editor = page.getByLabel('Message', { exact: true });
     const bubble = guest.locator('.bubble').last();
@@ -82,8 +73,13 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
     stage = 'typed shortcuts';
     await page.keyboard.type('**b** *i* ***bi*** `c` [l](https://example.com) 2*3*4');
     await expect(editor).toHaveText('b i bi c l 2*3*4');
+    await expect(editor.locator('font[face=monospace]')).toHaveText('c');
     await sent('<strong>b</strong> <em>i</em> <strong><em>bi</em></strong> <code>c</code> ' +
-      '<a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="https://example.com/">l</a> 2*3*4');
+      '<a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="https://example.com/" title="https://example.com/">l</a> 2*3*4');
+    stage = 'plain address';
+    await page.keyboard.type('see https://example.com/a_b.');
+    await page.keyboard.press('Enter');
+    await expect(guest.getByRole('link', { name: 'https://example.com/a_b', exact: true })).toHaveAttribute('href', 'https://example.com/a_b');
     stage = 'selection';
     await page.keyboard.type('first');
     await page.keyboard.press('Shift+Enter');
@@ -121,20 +117,19 @@ test('an invite opens in a tab that already shows the app', async ({ browser, ba
   let stage = 'setup';
   try {
     const [first, second, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    const firstLink = await createRoom(first, baseURL!, 'First room');
-    const secondLink = await createRoom(second, baseURL!, 'Second room');
+    const firstLink = await openRoom(first, baseURL!, 'First room');
+    const secondLink = await openRoom(second, baseURL!, 'Second room');
     stage = 'join from the start page';
     await guest.goto(baseURL!);
-    await expect(guest.getByRole('button', { name: 'Create conversation' })).toBeVisible();
+    await expect(guest.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
     await guest.evaluate(() => { (window as any).samePage = true; });
     await guest.goto(firstLink);
     await expect(guest.getByText('First room')).toBeVisible({ timeout: 30000 });
-    expect(await guest.evaluate(() => location.hash)).toBe('');
     stage = 'decline leaving the current room';
     guest.once('dialog', (dialog) => dialog.dismiss());
     await guest.goto(secondLink);
     await expect(guest.getByText('First room')).toBeVisible();
-    expect(await guest.evaluate(() => location.hash)).toBe('');
+    expect(await guest.evaluate(() => location.href)).toBe(firstLink);
     stage = 'switch rooms';
     guest.once('dialog', (dialog) => dialog.accept());
     await guest.goto(secondLink);
@@ -142,12 +137,85 @@ test('an invite opens in a tab that already shows the app', async ({ browser, ba
     await expect(guest.getByText('First room')).toHaveCount(0);
     expect(await guest.evaluate(() => (window as any).samePage)).toBe(true);
     stage = 'previous room sees the guest leave';
-    await expect(first.locator('aside .person').filter({ hasText: 'online' })).toHaveCount(1, { timeout: 30000 });
+    await expect.poll(() => names(first), { timeout: 30000 }).toEqual(['You']);
+    await expect(first.getByText(/ left$/)).toBeVisible();
     stage = 'malformed invite';
     guest.once('dialog', (dialog) => dialog.accept());
     await guest.goto(`${baseURL}/#broken`);
-    await expect(guest.getByRole('heading', { name: 'Invalid invitation' })).toBeVisible();
+    await expect(guest.getByRole('heading', { name: 'This link doesn’t work' })).toBeVisible();
   } catch {
+    throw new Error(`E2E failed at: ${stage}`);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test('one click copies the shared link, and a replaced link stops working', async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext()));
+  let stage = 'setup';
+  try {
+    await contexts[0].grantPermissions(['clipboard-read', 'clipboard-write']);
+    const [host, guest, late] = await Promise.all(contexts.map((context) => context.newPage()));
+    const clipboard = () => host.evaluate(() => navigator.clipboard.readText());
+    await host.goto(baseURL!);
+    stage = 'copy from the start page';
+    await host.getByRole('button', { name: 'Copy invite link' }).first().click();
+    await expect(host.getByText('Link copied. Anyone who has it can join.')).toBeVisible();
+    const link = await clipboard();
+    expect(link === await inviteLink(host)).toBe(true);
+    await guest.goto(link);
+    stage = 'join without an opening message';
+    await expect.poll(() => names(host), { timeout: 30000 }).toHaveLength(2);
+    await send(host, 'no opener needed');
+    await expect(guest.getByText('no opener needed')).toBeVisible();
+    stage = 'replace the link';
+    await host.getByRole('button', { name: 'Room menu' }).click();
+    await host.getByRole('button', { name: 'Replace invite link' }).click();
+    await expect(host.getByText('New link copied.')).toBeVisible();
+    const replacement = await clipboard();
+    expect(replacement === link).toBe(false);
+    await send(guest, 'still here');
+    await expect(host.getByText('still here')).toBeVisible();
+    stage = 'old link is refused';
+    await late.goto(link);
+    await expect(late.getByRole('heading', { name: 'Couldn’t get in' })).toBeVisible({ timeout: 40000 });
+    stage = 'new link works';
+    await late.goto(replacement);
+    await expect.poll(() => names(host), { timeout: 30000 }).toHaveLength(3);
+  } catch (error) {
+    if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
+    throw new Error(`E2E failed at: ${stage}`);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test('a guest can refresh back into a full room', async ({ browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const contexts = await Promise.all(Array.from({ length: 7 }, () => browser.newContext()));
+  let stage = 'setup';
+  try {
+    const [host, extra, ...guests] = await Promise.all(contexts.map((context) => context.newPage()));
+    const link = await openRoom(host, baseURL!, 'Full room');
+    for (const guest of guests) {
+      await guest.goto(link);
+      await expect(guest.getByText('Full room')).toBeVisible({ timeout: 30000 });
+    }
+    await expect(host.getByRole('button', { name: 'Full', exact: true })).toBeDisabled();
+    stage = 'seventh person is turned away';
+    await extra.goto(link);
+    await expect(extra.getByRole('heading', { name: 'The room is full' })).toBeVisible({ timeout: 10000 });
+    await send(host, 'the room survives');
+    await expect(guests[1].getByText('the room survives')).toBeVisible();
+    stage = 'refresh';
+    await guests[0].reload();
+    await expect(guests[0].getByText('Full room')).toBeVisible({ timeout: 30000 });
+    await expect.poll(async () => (await names(host)).length).toBe(6);
+    await send(guests[0], 'back again');
+    for (const page of [host, guests[4]]) await expect(page.getByText('back again')).toBeVisible({ timeout: 30000 });
+  } catch (error) {
+    if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
     throw new Error(`E2E failed at: ${stage}`);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

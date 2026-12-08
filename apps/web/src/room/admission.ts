@@ -14,16 +14,8 @@ import {
 
 const defaultChallengeLifetimeMs = 15_000;
 const defaultBaseUrl = 'https://msg.inq.pm/';
-const labels = [
-  'Cedar',
-  'Moss',
-  'Amber',
-  'Mint',
-  'Silver',
-  'Coral',
-  'Juniper',
-  'Fern',
-] as const;
+const maxOpenClaims = 64;
+const maxJoinsPerRoom = 4096;
 
 export interface ReservationResult {
   readonly inviteId: string;
@@ -51,10 +43,10 @@ export interface AdmissionOptions {
   readonly roomId?: string;
   readonly invite?: Invite;
   readonly baseUrl?: string;
+  /** Read at each commit, so a guest receives the message as it is then. */
   readonly openingMessage?: string;
   readonly now?: () => number;
   readonly challengeLifetimeMs?: number;
-  readonly generateLabel?: () => string;
   readonly generateAlias?: () => string;
   readonly emitProof?: (proof: string) => void | Promise<void>;
   readonly verifyProofContext?: (
@@ -70,8 +62,15 @@ export interface AdmissionOptions {
 }
 
 export interface Admission {
-  createInvite(): { label: string; url: string };
-  inviteLabel(inviteId: string): string | undefined;
+  /**
+   * Creator-side only: make the room's shared link. Any earlier link stops
+   * admitting people; members who already joined are unaffected.
+   *
+   * Guests present a claim ID: the link's invite ID, optionally followed by
+   * "." and a random suffix. One link can therefore admit several people while
+   * signaling and the creator still bind each claim to a single guest key.
+   */
+  createInvite(): { url: string };
   acceptProof(proof: string): Promise<ReservationResult>;
   commit(
     inviteId: string,
@@ -107,7 +106,6 @@ interface PendingChallenge {
 
 interface InviteState {
   readonly invite: Invite;
-  readonly label: string;
   pending?: PendingChallenge;
   committedGuestKeyId?: string;
   welcome?: Welcome;
@@ -163,14 +161,6 @@ function withoutFragment(baseUrl: string): string {
   return hash < 0 ? baseUrl : baseUrl.slice(0, hash);
 }
 
-function defaultLabel(): string {
-  const cryptoApi = globalThis.crypto;
-  if (!cryptoApi) throw new Error('Web Crypto is unavailable');
-  const value = new Uint32Array(1);
-  cryptoApi.getRandomValues(value);
-  return `${labels[value[0] % labels.length]}-${(value[0] % 90) + 10}`;
-}
-
 function defaultAlias(): string {
   return `Guest ${randomIdentifier().slice(0, 8)}`;
 }
@@ -207,40 +197,43 @@ export function createAdmission(options: AdmissionOptions): Admission {
     roomId = options.invite.roomId;
   }
 
-  const invites = new Map<string, InviteState>();
-  const labelsInUse = new Set<string>();
+  let link: Invite | undefined;
+  const claims = new Map<string, InviteState>();
+  const committedGuestKeys = new Set<string>();
   const usedChallengeIds = new Set<string>();
   const challengeAttempts = new Map<string, Promise<string>>();
   const serial = { mutation: Promise.resolve() };
 
-  const createInvite = (): { label: string; url: string } => {
+  const createInvite = (): { url: string } => {
     ensureCreator(options.role);
-    if (invites.size >= 256) throw new Error('Invitation capacity reached (256 per room).');
-    const material = createInviteMaterial(roomId, options.identity.publicKey);
-    const baseLabel = requireIdentifier(
-      options.generateLabel?.() ?? defaultLabel(),
-      'invite label',
-    );
-    if (baseLabel.includes('#') || baseLabel.includes('?')) {
-      invalid('invite label contains URL syntax');
+    link = createInviteMaterial(roomId, options.identity.publicKey);
+    for (const [claimId, state] of claims) {
+      if (!state.committedGuestKeyId) claims.delete(claimId);
     }
-    let label = baseLabel;
-    let suffix = 2;
-    while (labelsInUse.has(label)) {
-      label = `${baseLabel}-${suffix}`;
-      suffix += 1;
-    }
-    requireIdentifier(label, 'invite label');
-    labelsInUse.add(label);
-    invites.set(material.inviteId, {
-      invite: material,
-      label,
-    });
     const base = withoutFragment(options.baseUrl ?? defaultBaseUrl);
-    return {
-      label,
-      url: `${base}${encodeInvite(material)}`,
-    };
+    return { url: `${base}${encodeInvite(link)}` };
+  };
+
+  const openClaim = (claimId: string, guestKeyId: string): InviteState => {
+    const existing = claims.get(claimId);
+    if (existing) return existing;
+    if (!link || (claimId !== link.inviteId && !claimId.startsWith(`${link.inviteId}.`))) {
+      throw new Error('invite is unknown');
+    }
+    if (committedGuestKeys.has(guestKeyId)) throw new Error('guest key has already been used');
+    const currentNow = nowMs(now);
+    for (const [id, state] of claims) {
+      if (!state.committedGuestKeyId && (!state.pending || state.pending.expiresAt <= currentNow)) {
+        claims.delete(id);
+      }
+    }
+    if (committedGuestKeys.size >= maxJoinsPerRoom ||
+        claims.size - committedGuestKeys.size >= maxOpenClaims) {
+      throw new Error('too many join attempts');
+    }
+    const state: InviteState = { invite: link };
+    claims.set(claimId, state);
+    return state;
   };
 
   const issueChallenge = (
@@ -253,8 +246,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
       requireIdentifier(inviteId, 'invite ID');
       requireIdentifier(guestKeyId, 'guest key ID');
       requireIdentifier(connectionId, 'connection ID');
-      const state = invites.get(inviteId);
-      if (!state) throw new Error('invite is unknown');
+      const state = openClaim(inviteId, guestKeyId);
       if (state.committedGuestKeyId) {
         if (state.committedGuestKeyId === guestKeyId) {
           throw new Error('invite is already committed');
@@ -348,9 +340,9 @@ export function createAdmission(options: AdmissionOptions): Admission {
         invalid('proof is required');
       }
       const currentNow = nowMs(now);
-      for (const state of invites.values()) {
+      for (const state of claims.values()) {
         const pending = state.pending;
-        if (!pending) continue;
+        if (!pending || state.committedGuestKeyId) continue;
         if (pending.expiresAt <= currentNow) {
           state.pending = undefined;
           continue;
@@ -410,7 +402,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
       if (connectionId !== undefined) {
         requireIdentifier(connectionId, 'connection ID');
       }
-      const state = invites.get(inviteId);
+      const state = claims.get(inviteId);
       if (!state) throw new Error('invite is unknown');
       if (state.committedGuestKeyId) {
         if (state.committedGuestKeyId !== guestKeyId || !state.welcome) {
@@ -496,13 +488,13 @@ export function createAdmission(options: AdmissionOptions): Admission {
         throw new Error('authenticated relay and approved seat are required');
       }
       state.committedGuestKeyId = guestKeyId;
+      committedGuestKeys.add(guestKeyId);
       state.welcome = welcome;
       return welcome;
     });
 
   return {
     createInvite,
-    inviteLabel: (inviteId) => invites.get(inviteId)?.label,
     acceptProof,
     commit,
     acceptChallenge,

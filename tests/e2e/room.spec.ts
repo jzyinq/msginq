@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { openRoom } from './helpers';
 
 const diagnosticMode = process.env.E2E_DIAGNOSTICS === '1';
 
@@ -196,18 +197,12 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     await instrument(guest);
     first = await creator.newPage();
     stage = 'creator entry and waiting';
-    await first.goto(baseURL!);
     const opener = 'Hello from the opener\nSecond line 🌱';
-    await first.getByLabel('Opening message').fill(opener);
-    await first.getByRole('button', { name: 'Create conversation' }).click();
-    await expect(first.getByText('Waiting for someone to join')).toBeVisible();
+    const invite = await openRoom(first, baseURL!, opener);
     stage = 'invite extraction';
-    await first.getByRole('button', { name: 'New single-use invite' }).click();
-    const invite = await first.getByLabel('Invite link').inputValue();
     expect(new URL(invite).origin).toBe(new URL(baseURL!).origin);
     const fragment = new URL(invite).hash;
     expect(fragment.length).toBeGreaterThan(1);
-    await first.getByRole('button', { name: 'Close' }).click();
     second = await guest.newPage();
     stage = 'guest admission and opener';
     try { await second.goto(`${baseURL}/${fragment}`); } catch { throw new Error('Guest navigation failed'); }

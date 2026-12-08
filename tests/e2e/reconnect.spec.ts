@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test';
+import { names, openRoom } from './helpers';
 
 async function instrument(context: BrowserContext, shortenFirstGrant = false) {
   await context.addInitScript((shortenFirstGrant) => {
@@ -68,22 +69,16 @@ test('admitted guest reconnects in the same tab over a new relay pair', async ({
   try {
     await Promise.all(contexts.map((context) => instrument(context)));
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await host.goto(baseURL!);
-    await host.getByLabel('Opening message').fill('Reconnect opener');
-    await host.getByRole('button', { name: 'Create conversation' }).click();
-    await expect(host.getByText('Waiting for someone to join')).toBeVisible();
-    await host.getByRole('button', { name: 'New single-use invite' }).click();
-    const fragment = new URL(await host.getByLabel('Invite link').inputValue()).hash;
-    await host.getByRole('button', { name: 'Close' }).click();
+    const fragment = new URL(await openRoom(host, baseURL!, 'Reconnect opener')).hash;
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText('Reconnect opener')).toBeVisible({ timeout: 30000 });
     for (const page of [host, guest]) {
       await expect.poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
         .toEqual(expect.arrayContaining([expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' })]));
     }
-    const aliases = await host.locator('aside .person strong').allTextContents();
+    const aliases = await names(host);
     expect(aliases).toHaveLength(2);
-    const guestAliases = await guest.locator('aside .person strong').allTextContents();
+    const guestAliases = await names(guest);
     const hostBefore = await host.evaluate(async () => (window as any).__generations());
     stage = 'interrupt guest signaling and RTC';
     await guest.evaluate(() => (window as any).__interrupt());
@@ -109,8 +104,8 @@ test('admitted guest reconnects in the same tab over a new relay pair', async ({
       expect(generations.peers.every((peer: { policy: string }) => peer.policy === 'relay')).toBe(true);
     }
     stage = 'identity and authenticated delivery';
-    expect(await host.locator('aside .person strong').allTextContents()).toEqual(aliases);
-    expect(await guest.locator('aside .person strong').allTextContents()).toEqual(guestAliases);
+    expect(await names(host)).toEqual(aliases);
+    expect(await names(guest)).toEqual(guestAliases);
     await expect(guest.getByText('Reconnect opener')).toHaveCount(1);
     await guest.getByLabel('Message', { exact: true }).fill('After reconnect');
     await guest.getByRole('button', { name: 'Send message' }).click();
@@ -132,21 +127,15 @@ test('active guest renews a short TURN grant and rebinds over coturn', async ({ 
   try {
     await Promise.all(contexts.map((context, index) => instrument(context, index === 1)));
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await host.goto(baseURL!);
-    await host.getByLabel('Opening message').fill('Renewal opener');
-    await host.getByRole('button', { name: 'Create conversation' }).click();
-    await expect(host.getByText('Waiting for someone to join')).toBeVisible();
-    await host.getByRole('button', { name: 'New single-use invite' }).click();
-    const fragment = new URL(await host.getByLabel('Invite link').inputValue()).hash;
-    await host.getByRole('button', { name: 'Close' }).click();
+    const fragment = new URL(await openRoom(host, baseURL!, 'Renewal opener')).hash;
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText('Renewal opener')).toBeVisible({ timeout: 30000 });
     for (const page of [host, guest]) {
       await expect.poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
         .toEqual(expect.arrayContaining([expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' })]));
     }
-    const hostAliases = await host.locator('aside .person strong').allTextContents();
-    const guestAliases = await guest.locator('aside .person strong').allTextContents();
+    const hostAliases = await names(host);
+    const guestAliases = await names(guest);
     const hostBefore = await host.evaluate(async () => (window as any).__generations());
     stage = 'proactive guest renewal and relay rebind';
     await expect.poll(async () => guest.evaluate(async () => (window as any).__generations()), { timeout: 40000 })
@@ -163,8 +152,8 @@ test('active guest renews a short TURN grant and rebinds over coturn', async ({ 
     }, { timeout: 30000 }).toEqual(expect.arrayContaining([
       expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
     ]));
-    expect(await host.locator('aside .person strong').allTextContents()).toEqual(hostAliases);
-    expect(await guest.locator('aside .person strong').allTextContents()).toEqual(guestAliases);
+    expect(await names(host)).toEqual(hostAliases);
+    expect(await names(guest)).toEqual(guestAliases);
     await expect(guest.getByText('Renewal opener')).toHaveCount(1);
     stage = 'message delivery after grant renewal';
     await guest.getByLabel('Message', { exact: true }).fill('After renewal');

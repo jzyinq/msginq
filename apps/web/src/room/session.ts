@@ -66,8 +66,9 @@ export interface RoomPerson {
   readonly keyId: string;
   readonly alias: string;
   readonly role: 'creator' | 'guest';
-  readonly inviteLabel?: string;
   readonly presence: Presence;
+  /** Gone for good, as opposed to briefly offline. */
+  readonly left: boolean;
   readonly typing: boolean;
 }
 
@@ -86,6 +87,8 @@ export interface RoomComposerView {
 export interface RoomView {
   readonly state: RoomState;
   readonly role: RoomRole;
+  /** This tab's own member ID, once it has one. */
+  readonly selfId?: string;
   readonly people: readonly RoomPerson[];
   readonly transcript: readonly RoomTranscriptEntry[];
   readonly composer: RoomComposerView;
@@ -112,8 +115,13 @@ export interface SessionDependencies {
 export interface RoomSession {
   enter(invite: Invite | null): Promise<void>;
   subscribe(listener: (state: RoomView) => void): () => void;
-  invite(): { label: string; url: string };
+  /** The room's shared link. */
+  invite(): { url: string };
+  /** Stops the current link from admitting people and returns a new one. */
+  replaceInvite(): { url: string };
   leave(): Promise<void>;
+  /** Says goodbye synchronously, for a page that is being closed or reloaded. */
+  abandon(): void;
   view(): RoomView;
   send(text: string): Promise<void>;
   markViewed(messageId: string, authorId: string): void;
@@ -125,7 +133,6 @@ interface Participant {
   readonly keyId: string;
   readonly role: 'creator' | 'guest';
   alias: string;
-  inviteLabel?: string;
   credential?: string;
   publicKey: JsonWebKey;
   connectionId?: string;
@@ -138,7 +145,6 @@ interface PendingGuest {
   readonly guestKeyId: string;
   readonly connectionId: string;
   readonly publicKey: JsonWebKey;
-  label?: string;
   reservation?: ReservationResult;
 }
 
@@ -242,6 +248,22 @@ function randomIdentifier(): string {
     .replace(/=+$/u, '');
 }
 
+const guestNames = [
+  'Juniper', 'Moss', 'Cedar', 'Coral', 'Fern', 'Amber', 'Wren', 'Hazel', 'Reed', 'Sage', 'Flint', 'Clover',
+  'Heron', 'Maple', 'Pebble', 'Thistle', 'Aspen', 'Finch', 'Olive', 'Willow', 'Birch', 'Lark', 'Poppy', 'Rowan',
+];
+
+function pickGuestName(used: ReadonlySet<string>): string {
+  const offset = globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % guestNames.length;
+  for (let round = 1; ; round += 1) {
+    for (let index = 0; index < guestNames.length; index += 1) {
+      const name = guestNames[(offset + index) % guestNames.length];
+      const alias = round === 1 ? name : `${name} ${round}`;
+      if (!used.has(alias)) return alias;
+    }
+  }
+}
+
 function peerKey(localKeyId: string, remoteKeyId: string): string {
   return `${localKeyId}\u0000${remoteKeyId}`;
 }
@@ -327,6 +349,10 @@ function createRoomSessionInternal(
   let rosterRevision = 0;
   let receivedRosterRevision = -1;
   let openingTranscriptAdded = false;
+  // Set once a guest may have received the opening message.
+  let openingSealed = false;
+  let inviteUrl: string | undefined;
+  let farewell: (() => void) | undefined;
   let view: RoomView = {
     state: 'idle',
     role: null,
@@ -431,6 +457,7 @@ function createRoomSessionInternal(
   };
 
   const composerAvailable = (state: RoomState): boolean => {
+    if (role === 'creator' && state === 'waiting' && !openingSealed) return true;
     if (state !== 'connected') return false;
     if (role === 'guest') {
       const state = creatorKeyId ? liveness.get(creatorKeyId) : undefined;
@@ -444,6 +471,14 @@ function createRoomSessionInternal(
     );
   };
 
+  const hasLeft = (participant: Participant): boolean => {
+    if (participant.role !== 'guest' || participant.keyId === identity?.keyId) return false;
+    const disconnected = disconnectedAt.get(participant.keyId);
+    return participant.connectionId === undefined ||
+      (participant.presence === 'offline' && disconnected !== undefined &&
+        currentTime() - disconnected >= reconnectWindowMs);
+  };
+
   const publish = (
     nextState: RoomState = view.state,
     error?: string,
@@ -453,16 +488,16 @@ function createRoomSessionInternal(
       keyId: participant.keyId,
       alias: participant.alias,
       role: participant.role,
-      ...(participant.inviteLabel
-        ? { inviteLabel: participant.inviteLabel }
-        : {}),
       presence: participant.presence,
+      left: hasLeft(participant),
       typing: typingExpiry.has(participant.keyId),
     }));
     const available = composerAvailable(nextState);
+    const selfId = role === 'creator' ? identity?.keyId : localMember?.memberId;
     view = {
       state: nextState,
       role,
+      ...(selfId ? { selfId } : {}),
       people,
       transcript: view.transcript.map((entry) => ({
         ...entry,
@@ -500,6 +535,24 @@ function createRoomSessionInternal(
     };
   };
 
+  /** Messages written before anyone has joined become the opening message. */
+  const extendOpening = (memberId: string, messageText: string): void => {
+    const combined = openingMessage ? `${openingMessage}\n${messageText}` : messageText;
+    try {
+      validateOpeningMessage(combined);
+    } catch {
+      throw new Error('invalid-text');
+    }
+    openingMessage = combined;
+    addOpeningTranscript(memberId, combined);
+    view = {
+      ...view,
+      transcript: view.transcript.map((entry) =>
+        entry.kind === 'opening' ? { ...entry, text: combined } : entry),
+    };
+    publish();
+  };
+
   const setPresence = (
     keyIdValue: string,
     presence: Presence,
@@ -514,6 +567,10 @@ function createRoomSessionInternal(
     }
     if (presence === 'offline' && !disconnectedAt.has(keyIdValue)) {
       disconnectedAt.set(keyIdValue, currentTime());
+      const epoch = roomEpoch;
+      setTimeout(() => {
+        if (epoch === roomEpoch && !roomTerminal && hasLeft(participant)) publish();
+      }, reconnectWindowMs + 100);
     } else if (presence === 'online') {
       clearDisconnectMarker(keyIdValue);
     }
@@ -631,6 +688,9 @@ function createRoomSessionInternal(
     receivedRosterRevision = -1;
     identity = undefined;
     openingTranscriptAdded = false;
+    openingSealed = false;
+    inviteUrl = undefined;
+    farewell = undefined;
     role = null;
     view = {
       state: 'ended',
@@ -1225,6 +1285,10 @@ function createRoomSessionInternal(
     if (!messageText.trim()) {
       throw new Error('invalid-text');
     }
+    if (!roomTerminal && role === 'creator' && identity && view.state === 'waiting' && !openingSealed) {
+      extendOpening(identity.keyId, messageText);
+      return;
+    }
     if (roomTerminal || view.state !== 'connected' || !identity || !roomId || !role) {
       throw new Error('inactive-room');
     }
@@ -1611,13 +1675,11 @@ function createRoomSessionInternal(
     }
     if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     if (actualKeyId !== guestKeyId) return;
-    const label = admittedBy.inviteLabel(inviteId);
     const pending: PendingGuest = {
       inviteId,
       guestKeyId,
       connectionId,
       publicKey,
-      label,
     };
     if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     pendingGuests.set(connectionId, pending);
@@ -1714,7 +1776,6 @@ function createRoomSessionInternal(
             guestKeyId,
             connectionId,
             publicKey,
-            label: currentParticipant.inviteLabel,
             reservation: existingReservation,
           }
         : undefined);
@@ -1741,7 +1802,7 @@ function createRoomSessionInternal(
           memberId: guestKeyId,
           keyId: guestKeyId,
           role: 'guest',
-          alias: pending.label ?? 'Guest',
+          alias: 'Guest',
           publicKey,
           connectionId,
           reservationId: reservation.reservationId,
@@ -1874,7 +1935,6 @@ function createRoomSessionInternal(
         keyId: guestKeyId,
         role: 'guest',
         alias: member.alias,
-        inviteLabel: pending.label,
         credential: welcome.credential,
         publicKey,
         connectionId,
@@ -1912,6 +1972,7 @@ function createRoomSessionInternal(
       if (!isCurrent()) return;
       await broadcastRoster();
     } catch {
+      if (!committed) openingSealed = welcomeByGuest.size > 0;
       if (!committed && activeProvisional && provisionalPeers.get(guestKeyId) === activeProvisional) {
         provisionalPeers.delete(guestKeyId);
         clearTimeout(activeProvisional.timeout);
@@ -1982,7 +2043,13 @@ function createRoomSessionInternal(
           identity,
           roomId,
           baseUrl: dependencies.baseUrl ?? defaultBaseUrl,
-          openingMessage,
+          get openingMessage() {
+            openingSealed = true;
+            return openingMessage;
+          },
+          generateAlias: () => pickGuestName(
+            new Set([...participants.values()].map((participant) => participant.alias)),
+          ),
           verifyProofContext: () => true,
           isSeatApproved: (context) => {
             const reservation = reservations.get(context.guestKeyId);
@@ -2016,6 +2083,14 @@ function createRoomSessionInternal(
           presence: 'online',
         });
       }
+      const endFrame = { v: 1 as const, type: 'room-end' as const, roomId, creatorKeyId };
+      void signFrame(identity, endFrame).then((credential) => {
+        if (!isCurrent()) return;
+        farewell = () => {
+          for (const peer of peers.values()) peer.send({ ...endFrame, credential });
+          void signaling?.send({ type: 'signal', token: credential }).catch(() => {});
+        };
+      }, () => {});
       createMeshForRole();
       if (!resumed) {
         addOpeningTranscript(identity.keyId, openingMessage);
@@ -2079,7 +2154,7 @@ function createRoomSessionInternal(
             memberId: creatorKeyId,
             keyId: creatorKeyId,
             role: 'creator',
-            alias: 'Creator',
+            alias: 'Host',
             publicKey: invite?.creatorKey as JsonWebKey,
             connectionId: creatorConnectionId,
             presence: 'pending',
@@ -2127,6 +2202,8 @@ function createRoomSessionInternal(
       }
       localMember = verified;
       localReservationId = verified.reservationId;
+      // Frees the seat at once, so that a reload can join again in a full room.
+      farewell = () => void signaling?.send({ type: 'leave' }).catch(() => {});
       participants.set(identity.keyId, {
         memberId: verified.memberId,
         keyId: identity.keyId,
@@ -2248,7 +2325,10 @@ function createRoomSessionInternal(
       resolveEnter();
       return;
     }
-    if (isMessageType(message, 'room-full')) {
+    // The creator gets these as replies about someone else's attempt to join.
+    if (role === 'creator' && ['room-full', 'connection-limit', 'invite-used', 'guest-key-used', 'seat-expired']
+      .some((type) => isMessageType(message, type))) return;
+    if (isMessageType(message, 'room-full') || isMessageType(message, 'connection-limit')) {
       setState('full', 'Room is full');
       resolveEnter();
       return;
@@ -2583,7 +2663,11 @@ function createRoomSessionInternal(
       typingMembers: [],
     };
     role = nextInvite ? 'guest' : 'creator';
-    invite = nextInvite ?? undefined;
+    // A claim of its own keeps guests who share the link apart.
+    const claim = nextInvite
+      ? { ...nextInvite, inviteId: `${nextInvite.inviteId}.${randomIdentifier()}` }
+      : undefined;
+    invite = claim;
     roomId = nextInvite?.roomId;
     iceServers = [...initialIceServers];
     publish(view.state);
@@ -2607,11 +2691,11 @@ function createRoomSessionInternal(
         return;
       }
       if (epoch !== roomEpoch) return;
-      if (nextInvite) {
+      if (claim) {
         admission = createAdmission({
           role: 'guest',
           identity: currentIdentity,
-          invite: nextInvite,
+          invite: claim,
           emitProof: async (proof) => {
             if (epoch === roomEpoch) {
               const currentConnection = signaling;
@@ -2621,8 +2705,8 @@ function createRoomSessionInternal(
         });
         await connection.send({
           type: 'join',
-          roomId: nextInvite.roomId,
-          inviteId: nextInvite.inviteId,
+          roomId: claim.roomId,
+          inviteId: claim.inviteId,
           publicKey: currentIdentity.publicKey,
         });
         if (epoch !== roomEpoch) return;
@@ -2706,7 +2790,18 @@ function createRoomSessionInternal(
       if (role !== 'creator' || !admission) {
         throw new Error('only the creator can create invitations');
       }
-      return admission.createInvite();
+      inviteUrl ??= admission.createInvite().url;
+      return { url: inviteUrl };
+    },
+    replaceInvite() {
+      if (role !== 'creator' || !admission) {
+        throw new Error('only the creator can create invitations');
+      }
+      inviteUrl = admission.createInvite().url;
+      return { url: inviteUrl };
+    },
+    abandon() {
+      farewell?.();
     },
     leave,
     send,

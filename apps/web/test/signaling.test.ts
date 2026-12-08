@@ -154,7 +154,7 @@ describe('browser signaling adapter', () => {
     expect(JSON.parse(socket?.sent[0] ?? '')).toMatchObject({
       type: 'join',
       roomId: invite.roomId,
-      inviteId: invite.inviteId,
+      inviteId: expect.stringMatching(new RegExp(`^${invite.inviteId}\\..{22}$`)),
     });
 
     socket?.receive({

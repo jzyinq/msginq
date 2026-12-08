@@ -1491,6 +1491,7 @@ class InMemoryRoomService implements RoomService {
     }
     if (this.countSlots(room) >= this.maxGuests) {
       this.sendError(state, 'room-full', room.roomId);
+      if (target) this.sendError(target, 'room-full', room.roomId);
       return;
     }
     const claim: GuestClaim = {
@@ -2253,6 +2254,9 @@ class InMemoryRoomService implements RoomService {
     claim: GuestClaim,
     nowMs: number,
   ): void {
+    // Every guest brings a fresh claim ID, so keeping old ones would only let
+    // a long-lived room grow. The creator decides which claims are valid.
+    if (room.inviteClaims.get(claim.inviteId) === claim) room.inviteClaims.delete(claim.inviteId);
     this.releasedClaims.set(
       claimReplayKey(
         room.roomId,

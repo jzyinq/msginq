@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest';
+import type { RoomView } from '../src/room/session';
+import { createPresenceNotes } from '../src/ui/notes';
+
+const view = (role: 'creator' | 'guest', people: [string, boolean][], message?: string) => ({
+  state: 'connected', role, selfId: 'me',
+  people: [['me', false] as [string, boolean], ...people].map(([memberId, left]) => ({ memberId, alias: memberId, left })),
+  transcript: message ? [{ id: message }] : [],
+}) as unknown as RoomView;
+
+it('notes who joins and leaves, after the message they followed', () => {
+  const update = createPresenceNotes(() => 0);
+  expect(update(view('creator', []))).toEqual([]);
+  update(view('creator', [['Moss', false]], 'm1'));
+  update(view('creator', [['Moss', false]], 'm2'));
+  expect(update(view('creator', [['Moss', true]], 'm2'))).toMatchObject([
+    { text: 'Moss joined', after: 'm1' }, { text: 'Moss left', after: 'm2' },
+  ]);
+});
+
+it('does not announce people a new guest finds in the room', () => {
+  let now = 0;
+  const update = createPresenceNotes(() => now);
+  update(view('guest', [['Host', false]]));
+  expect(update(view('guest', [['Host', false], ['Moss', false], ['Fern', true]]))).toEqual([]);
+  now = 5_000;
+  expect(update(view('guest', [['Host', false], ['Moss', false], ['Wren', false]]))).toMatchObject([{ text: 'Wren joined' }]);
+});

@@ -78,3 +78,42 @@ export function serializeMessage(parts: readonly MessagePart[]): string {
     return markers[part.type] + text + markers[part.type];
   }).join('');
 }
+
+export type DisplayPart = MessagePart & { readonly href?: string };
+
+/** Drops punctuation that ends the sentence rather than the address. */
+function trimAddress(address: string): string {
+  const excess = { ')': 0, ']': 0 };
+  for (const character of address) {
+    if (character === ')') excess[')'] += 1;
+    else if (character === '(') excess[')'] -= 1;
+    else if (character === ']') excess[']'] += 1;
+    else if (character === '[') excess[']'] -= 1;
+  }
+  let end = address.length;
+  for (; end > 0; end -= 1) {
+    const last = address[end - 1];
+    if ((last === ')' || last === ']') && excess[last] > 0) excess[last] -= 1;
+    else if (!/[.,;:!?'*…’”»]/u.test(last)) break;
+  }
+  return address.slice(0, end);
+}
+
+/** Makes plain web addresses clickable for display, except in code. */
+export function linkAddresses(parts: readonly MessagePart[]): readonly DisplayPart[] {
+  return parts.flatMap((part): DisplayPart[] => {
+    if (part.type === 'link' || part.type === 'code') return [part];
+    const result: DisplayPart[] = [];
+    let cursor = 0;
+    for (const match of part.text.matchAll(/(?<![\p{L}\p{N}])https?:\/\/[^\s<>"“”«»]+/giu)) {
+      const text = trimAddress(match[0]);
+      const href = webLink(text);
+      if (!href) continue;
+      if (match.index > cursor) result.push({ ...part, text: part.text.slice(cursor, match.index) });
+      result.push({ ...part, text, href });
+      cursor = match.index + text.length;
+    }
+    if (cursor < part.text.length) result.push({ ...part, text: part.text.slice(cursor) });
+    return result;
+  });
+}

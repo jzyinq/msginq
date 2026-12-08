@@ -3,243 +3,357 @@
   import { decodeInvite, type Invite } from '@msginq/protocol';
   import { createRoomSession, type RoomSession, type RoomView } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
+  import { avatarColor } from './ui/avatar';
+  import { copyText } from './ui/clipboard';
   import Conversation from './ui/Conversation.svelte';
-  import People from './ui/People.svelte';
-  import InviteDialog from './ui/InviteDialog.svelte';
-  import { entryFailure, openingMessageError } from './ui/entry-state';
-  import { takeFragment } from './ui/fragment';
+  import { entryFailure, type EntryFailure } from './ui/entry-state';
+  import { createPresenceNotes, type PresenceNote } from './ui/notes';
+  import RoomMenu from './ui/RoomMenu.svelte';
 
-  let { consumeFragment }: { consumeFragment: () => string } = $props();
+  // home: nothing opened yet, or the creator's own room. A room is opened on
+  // the first copy or message, so that visits alone create nothing.
+  type Screen = 'home' | 'joining' | 'joined' | 'failed' | 'over';
+
+  let screen = $state<Screen>(location.hash ? 'joining' : 'home');
+  let session = $state.raw<RoomSession | null>(null);
+  let view = $state.raw<RoomView | null>(null);
+  let notes = $state.raw<readonly PresenceNote[]>([]);
+  let failure = $state.raw<EntryFailure | null>(null);
+  let ending = $state<'left' | 'ended' | 'lost'>('ended');
+  let started = $state(false);
+  let copied = $state(false);
+  let opening = $state(false);
+  let link = $state('');
   let draft = $state('');
-  let messageDraft = $state('');
-  let entering = $state(false);
-  let view = $state<RoomView | null>(null);
-  let session = $state<RoomSession | null>(null);
-  let invalidInvite = $state(false);
-  let decoding = $state(true);
-  let theme = $state<'light' | 'dark' | 'system'>('system');
-  let unsubscribe: (() => void) | undefined;
-  let mounted = false;
+  let menuOpen = $state(false);
+  let toast = $state('');
+  let menuArea = $state<HTMLElement>();
+  let invite = $state.raw<Invite | null>(null);
+  let inviteHash = '';
   let attempt = 0;
-  let pendingInvite = $state<Invite | null>(null);
-  let guestLaunch = $state(false);
-  let admitted = $state(false);
-  let launchError = $state(false);
-  let inviteOpen = $state(false);
-  let invite = $state({ label: '', url: '' });
-  let inviteError = $state('');
-  let openingError = $state('');
+  let unsubscribe: (() => void) | undefined;
+  let roomReady: Promise<RoomSession> | undefined;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function openInvite() {
-    if (!session || inviteOpen) return;
-    try {
-      invite = session.invite();
-      inviteError = '';
-      inviteOpen = true;
-    } catch (error) {
-      inviteError = error instanceof Error && error.message === 'Invitation capacity reached (256 per room).'
-        ? error.message : 'Unable to create an invitation.';
-    }
+  const people = $derived((view?.people ?? []).filter((person) => !person.left));
+  const others = $derived(people.filter((person) => person.memberId !== view?.selfId));
+  const creator = $derived(screen === 'home');
+  const inRoom = $derived(screen === 'joined' || (creator && started));
+  const alone = $derived(creator && others.length === 0);
+  const full = $derived(people.length >= 6);
+  // Once someone has joined, a message needs someone there to receive it.
+  const deserted = $derived(alone && view !== null && !view.composerAvailable && notes.length > 0);
+  const hint = $derived(
+    view?.state === 'reconnecting' ? 'Reconnecting…'
+      : deserted ? 'Everyone has left'
+        : alone ? 'Leave a first message…' : 'Message');
+
+  function notify(message: string) {
+    clearTimeout(toastTimer);
+    toast = message;
+    toastTimer = setTimeout(() => { toast = ''; }, 3200);
   }
 
-  function setTheme(value: 'light' | 'dark' | 'system') {
-    theme = value;
-    if (value === 'system') {
-      document.documentElement.removeAttribute('data-theme');
-      try { localStorage.removeItem('theme'); } catch { /* storage is optional */ }
-    } else {
-      document.documentElement.dataset.theme = value;
-      try { localStorage.setItem('theme', value); } catch { /* storage is optional */ }
-    }
+  // A guest's link stays in the address bar, so that a refresh joins again.
+  function keepHash(hash: string) {
+    inviteHash = hash;
+    history.replaceState(null, '', location.pathname + location.search + hash);
   }
-  async function enter(nextInvite: Invite | null) {
-    if (entering || !mounted) return;
-    openingError = nextInvite ? '' : openingMessageError(draft);
-    if (openingError) return;
-    entering = true;
-    const owner = ++attempt;
-    const previous = session;
-    unsubscribe?.();
-    unsubscribe = undefined;
-    session = null;
-    if (previous) void previous.leave().catch(() => {});
-    launchError = false;
-    admitted = false;
-    try {
-      const url = new URL('/signal', window.location.href);
-      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-      const current = createRoomSession({
-        signaling: createWebSocketSignaling({ url: url.href }),
-        baseUrl: new URL('/', window.location.href).href,
-        openingMessage: nextInvite ? '' : draft,
-      });
-      session = current;
-      unsubscribe = current.subscribe((next) => {
-        if (!mounted || owner !== attempt) return;
-        view = next;
-        if ((next.role === 'creator' && (next.state === 'waiting' || next.state === 'connected')) ||
-            (next.role === 'guest' && next.state === 'connected')) {
-          admitted = true;
-          if (next.role === 'creator') draft = '';
-          else pendingInvite = null;
-        }
-        if (next.state === 'no-conversation' || next.error === 'invite-used' || next.error === 'guest-key-used') {
-          pendingInvite = null;
-        }
-        if (next.state === 'ended') {
-          if (admitted) draft = '';
-          messageDraft = '';
-          pendingInvite = null;
-          inviteOpen = false;
-          invite = { label: '', url: '' };
-          inviteError = '';
-          openingError = '';
-        }
-        // Guest enter may already have returned, and a failed creator entry
-        // may remain pending. A new attempt will dispose this session.
-        if (!admitted && (next.state === 'offline' || next.state === 'error' ||
-            next.state === 'full' || next.state === 'no-conversation')) entering = false;
-      });
-      await current.enter(nextInvite);
-    } catch {
-      if (mounted && owner === attempt) {
-        unsubscribe?.();
-        unsubscribe = undefined;
-        const failed = session;
-        session = null;
-        view = null;
-        launchError = true;
-        if (failed) void failed.leave().catch(() => {});
-      }
-    } finally {
-      if (mounted && owner === attempt) entering = false;
-    }
-  }
-  async function join(fragment: string) {
-    const owner = ++attempt;
-    guestLaunch = true;
-    decoding = true;
-    try {
-      const parsed = await decodeInvite(fragment);
-      if (!mounted || owner !== attempt) return;
-      if (!parsed) invalidInvite = true;
-      else {
-        pendingInvite = parsed;
-        decoding = false;
-        await enter(parsed);
-      }
-    } catch {
-      if (mounted && owner === attempt) launchError = true;
-    } finally {
-      if (mounted && owner === attempt) decoding = false;
-    }
-  }
-  // Opening an invite in a tab that already shows the app changes only the
-  // fragment, so the browser does not load the page again.
-  function openInviteFromAddressBar() {
-    const fragment = takeFragment(window.location, window.history);
-    if (!fragment) return;
-    const inRoom = admitted && view && ['waiting', 'connected', 'reconnecting'].includes(view.state);
-    if (inRoom && !window.confirm(view?.role === 'creator'
-      ? 'Open this invitation? Your current conversation will end for everyone.'
-      : 'Open this invitation? You will leave your current conversation.')) return;
+
+  function disposeSession() {
+    attempt++;
     unsubscribe?.();
     unsubscribe = undefined;
     if (session) void session.leave().catch(() => {});
     session = null;
+    roomReady = undefined;
     view = null;
-    entering = false;
-    admitted = false;
-    invalidInvite = false;
-    launchError = false;
-    pendingInvite = null;
-    messageDraft = '';
-    inviteOpen = false;
-    invite = { label: '', url: '' };
-    inviteError = '';
-    openingError = '';
-    void join(fragment);
+    notes = [];
+    started = copied = opening = menuOpen = false;
+    link = '';
   }
-  onMount(() => {
-    mounted = true;
-    const fragment = consumeFragment();
+
+  function finish(kind: typeof ending) {
+    disposeSession();
+    draft = '';
+    ending = kind;
+    if (kind !== 'lost') keepHash('');
+    screen = 'over';
+  }
+
+  function goHome() {
+    disposeSession();
+    keepHash('');
+    invite = null;
+    screen = 'home';
+  }
+
+  function connect(onChange: (next: RoomView) => void): RoomSession {
+    disposeSession();
+    const owner = attempt;
+    const url = new URL('/signal', location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const created = createRoomSession({
+      signaling: createWebSocketSignaling({ url: url.href }),
+      baseUrl: new URL('/', location.href).href,
+    });
+    const trackPresence = createPresenceNotes();
+    session = created;
+    unsubscribe = created.subscribe((next) => {
+      if (owner !== attempt) return;
+      view = next;
+      notes = trackPresence(next);
+      onChange(next);
+    });
+    return created;
+  }
+
+  const broken = (next: RoomView) => ['offline', 'error', 'full', 'no-conversation'].includes(next.state);
+
+  function openRoom(): Promise<RoomSession> {
+    roomReady ??= (async () => {
+      let admitted = false;
+      const created = connect((next) => {
+        if (next.state === 'waiting') admitted = true;
+        if (!admitted) return;
+        if (next.state === 'ended') finish('ended');
+        else if (broken(next)) finish('lost');
+      });
+      opening = true;
+      const owner = attempt;
+      try {
+        await created.enter(null);
+        if (owner !== attempt || created.view().state !== 'waiting') throw new Error('room did not open');
+        link = created.invite().url;
+        return created;
+      } catch (error) {
+        if (owner === attempt) disposeSession();
+        throw error;
+      } finally {
+        if (owner === attempt) opening = false;
+      }
+    })();
+    return roomReady;
+  }
+
+  async function copyInvite(replace = false) {
+    const url = openRoom().then((room) => {
+      if (replace) link = room.replaceInvite().url;
+      return link;
+    });
+    const done = copyText(url);
     try {
-      const saved = localStorage.getItem('theme');
-      if (saved === 'light' || saved === 'dark') setTheme(saved);
-    } catch { /* storage is optional */ }
-    if (fragment) void join(fragment);
-    else decoding = false;
-    window.addEventListener('hashchange', openInviteFromAddressBar);
+      await url;
+    } catch {
+      notify('Couldn’t open a room. Check your connection and try again.');
+      return;
+    }
+    started = true;
+    if (await done) {
+      copied = true;
+      menuOpen = false;
+      notify(replace ? 'New link copied. The old one no longer works.' : 'Link copied. Anyone who has it can join.');
+    } else {
+      menuOpen = true;
+      notify('Couldn’t copy. Select the link in the menu instead.');
+    }
+  }
+
+  async function send(text: string) {
+    const room = creator ? await openRoom() : session;
+    if (!room) throw new Error('no room');
+    started = true;
+    await room.send(text);
+  }
+
+  function fail(reason: EntryFailure) {
+    disposeSession();
+    if (!reason.retry) keepHash('');
+    failure = reason;
+    screen = 'failed';
+  }
+
+  const joinTimeoutMs = 30_000;
+
+  async function join(next: Invite) {
+    invite = next;
+    screen = 'joining';
+    const room = connect((current) => {
+      if (current.state === 'connected') screen = 'joined';
+      if (screen === 'joined') {
+        if (current.state === 'ended' || current.state === 'no-conversation') finish('ended');
+        else if (broken(current)) finish('lost');
+      } else if (current.state === 'ended' || broken(current)) {
+        fail(entryFailure(current.state, current.error));
+      }
+    });
+    const owner = attempt;
+    setTimeout(() => {
+      if (owner === attempt && screen === 'joining') fail(entryFailure('offline'));
+    }, joinTimeoutMs);
+    try {
+      await room.enter(next);
+    } catch {
+      if (owner === attempt) fail(entryFailure('error'));
+    }
+  }
+
+  async function openHash(hash: string) {
+    disposeSession();
+    keepHash(hash);
+    screen = 'joining';
+    const owner = attempt;
+    const decoded = await Promise.resolve(decodeInvite(hash)).catch(() => null);
+    if (owner !== attempt) return;
+    if (decoded) await join(decoded);
+    else fail({ title: 'This link doesn’t work', message: 'Part of it may be missing. Copy the whole link and try again.', retry: false });
+  }
+
+  // Opening an invite in a tab that already shows the app changes only the
+  // fragment, so the browser does not load the page again.
+  function hashChanged() {
+    const hash = location.hash;
+    if (!hash || hash === inviteHash) return;
+    if (link && hash === new URL(link).hash) {
+      keepHash('');
+      notify('That’s the link to this room. Send it to someone else.');
+      return;
+    }
+    if (inRoom && !window.confirm(creator
+      ? 'Open this invitation? Your current room will end for everyone.'
+      : 'Open this invitation? You will leave your current room.')) {
+      keepHash(inviteHash);
+      return;
+    }
+    draft = '';
+    void openHash(hash);
+  }
+
+  onMount(() => {
+    if (location.hash) void openHash(location.hash);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener('hashchange', hashChanged, { signal });
+    window.addEventListener('pagehide', () => session?.abandon(), { signal });
+    // A page restored from the back/forward cache has already said goodbye.
+    window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); }, { signal });
+    window.addEventListener('beforeunload', (event) => {
+      // Only the creator is asked to confirm, because closing ends the room.
+      if (creator && others.length) event.preventDefault();
+      // Firefox drops messages sent any later than this.
+      else session?.abandon();
+    }, { signal });
+    window.addEventListener('pointerdown', (event) => {
+      if (menuOpen && !menuArea?.contains(event.target as Node)) menuOpen = false;
+    }, { signal });
+    window.addEventListener('keydown', (event) => { if (event.key === 'Escape') menuOpen = false; }, { signal });
     return () => {
-      window.removeEventListener('hashchange', openInviteFromAddressBar);
-      mounted = false;
-      attempt++;
-      unsubscribe?.();
-      if (session) void session.leave().catch(() => {});
+      listeners.abort();
+      disposeSession();
     };
   });
 </script>
 
-<svelte:head><meta name="description" content="A private, temporary conversation." /></svelte:head>
-<div class="frame">
-  <div class="theme-controls" role="group" aria-label="Color theme">
-    {#each ['system', 'light', 'dark'] as choice}
-      <button aria-pressed={theme === choice} onclick={() => setTheme(choice as 'system' | 'light' | 'dark')}>{choice}</button>
-    {/each}
-  </div>
-  <main class="app">
-    <header><span class="wordmark"><span class="mark">✳</span> msg.inq.pm</span><span class="eyebrow">a temporary conversation</span></header>
-    {#if invalidInvite}
-      <section class="panel" role="alert"><h1>Invalid invitation</h1><p>This invitation link is malformed.</p></section>
-    {:else if launchError || (view && (view.state === 'offline' || view.state === 'error' || view.state === 'full' || view.state === 'no-conversation'))}
-      {@const failure = entryFailure(view?.state ?? 'error', view?.error)}
-      <section class="panel" role="alert">
-        <h1>{failure.title}</h1><p>{failure.message}</p>
-        {#if failure.retry && !admitted && (!guestLaunch || pendingInvite)}
-          {#if !guestLaunch}
-            <label for="retry-opening">Opening message <span>(optional)</span></label>
-            <textarea id="retry-opening" bind:value={draft} rows="5"></textarea>
-            {#if openingError}<p role="alert">{openingError}</p>{/if}
-          {/if}
-          <button type="button" disabled={entering} onclick={() => void enter(pendingInvite)}>Try again</button>
+<svelte:head><meta name="description" content="Private chat for up to six people. No accounts, and nothing left behind." /></svelte:head>
+
+<div class="app">
+  <header>
+    {#if inRoom}
+      <div class="people" role="group" aria-label="{people.length} of 6 people in this room">
+        {#each people as person (person.memberId)}
+          {@const self = person.memberId === view?.selfId}
+          <span class="avatar" class:self class:away={person.presence === 'offline'} title={self ? 'You' : person.alias}
+            style:background={self ? null : avatarColor(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
+        {/each}
+        <span class="count">{people.length} of 6</span>
+      </div>
+      {#if creator && !alone}
+        <button type="button" class="primary copy" disabled={full} onclick={() => void copyInvite()}>{full ? 'Full' : 'Copy link'}</button>
+      {/if}
+      <div bind:this={menuArea}>
+        <button type="button" class="quiet more" aria-label="Room menu" aria-expanded={menuOpen} aria-controls="room-menu" onclick={() => { menuOpen = !menuOpen; }}>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="10" r="1.8" /><circle cx="10" cy="10" r="1.8" /><circle cx="16" cy="10" r="1.8" /></svg>
+        </button>
+        {#if menuOpen}
+          <RoomMenu {people} selfId={view?.selfId} {creator} {link} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
         {/if}
-      </section>
-    {:else if !view}
-      {#if decoding}
-        <section class="panel" aria-live="polite"><h1>Joining…</h1></section>
-      {:else}
-        <section class="welcome"><div><p class="eyebrow">Private by design</p><h1>A little space to talk.</h1><p>Start a temporary conversation. Your messages stay in this room.</p></div>
-          <form class="create-form" onsubmit={(event) => { event.preventDefault(); void enter(null); }}>
-            <label for="opening">Opening message <span>(optional)</span></label>
-            <textarea id="opening" bind:value={draft} rows="5" placeholder="What would you like to say?"></textarea>
-            {#if openingError}<p role="alert">{openingError}</p>{/if}
-            <button class="primary" type="submit">Create conversation</button>
-          </form>
+      </div>
+    {/if}
+  </header>
+
+  {#if screen === 'joining'}
+    <main class="center" role="status">
+      <span class="ring"></span>
+      <h1>Taking you in</h1>
+      <p>No account, no name needed.</p>
+    </main>
+  {:else if screen === 'failed' && failure}
+    <main class="center rise" role="alert">
+      <h1>{failure.title}</h1>
+      <p>{failure.message}</p>
+      {#if failure.retry && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Try again</button>{/if}
+      <button type="button" class={failure.retry ? 'quiet alternative' : 'primary'} onclick={goHome}>Open your own room</button>
+    </main>
+  {:else if screen === 'over'}
+    <main class="center rise" role="status">
+      <h1>{ending === 'left' ? 'You’ve left.' : ending === 'lost' ? 'Connection lost' : 'All gone.'}</h1>
+      <p>{ending === 'left' ? 'Your copy of the conversation is gone too.' : ending === 'lost' ? 'You were away too long, so the messages on this device were cleared.' : 'The room is closed, and every message in it has disappeared.'}</p>
+      {#if ending === 'lost' && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Join again</button>{/if}
+      <button type="button" class={ending === 'lost' && invite ? 'quiet alternative' : 'primary'} onclick={goHome}>Open a new room</button>
+    </main>
+  {:else}
+    <Conversation {view} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
+      onSend={send} onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
+      {#if started && alone}
+        <section class="prompt rise">
+          <h2>{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>
+          <p>{copied ? 'Same link for everyone. They’ll appear here when they open it.' : 'Copy the link, send it to your people, and talk.'}</p>
+          <button type="button" class="primary" onclick={() => void copyInvite()}>{copied ? 'Copy link again' : 'Copy invite link'}</button>
         </section>
       {/if}
-    {:else if view.state === 'idle' || view.state === 'creating' || view.state === 'joining' || (view.state === 'reconnecting' && !admitted)}
-      <section class="panel" role="status"><h1>{view.state === 'creating' ? 'Creating…' : view.state === 'joining' || guestLaunch ? 'Joining…' : 'Starting…'}</h1></section>
-    {:else if view.state === 'ended'}
-      <section class="panel" role="status"><h1>Conversation ended</h1><p>This conversation is no longer available.</p></section>
-    {:else}
-      <section class="room"><div class="room-heading"><h1>Conversation</h1><p role="status">{view.state === 'waiting' ? 'Waiting for someone to join' : view.state === 'reconnecting' ? 'Reconnecting…' : view.state}</p>
-        <div class="room-actions" role="group" aria-label="Conversation actions">
-          {#if session && view.role === 'creator'}<button type="button" onclick={openInvite}>New single-use invite</button>{/if}
-          {#if session}<button onclick={() => { if (window.confirm(messageDraft.trim() ? 'Discard your draft and leave this conversation?' : 'Leave this conversation?')) void session?.leave(); }}>{view.role === 'creator' ? 'End conversation' : 'Leave conversation'}</button>{/if}
-        </div>
-        {#if inviteError}<p role="alert">{inviteError}</p>{/if}
-        </div>
-        {#if session}<div class="room-grid"><Conversation {view} {session} bind:draft={messageDraft} /><People {view} /></div>{/if}
-      </section>
-      {#if view.role === 'creator'}<InviteDialog open={inviteOpen} label={invite.label} url={invite.url} onClose={() => { inviteOpen = false; invite = { label: '', url: '' }; }} />{/if}
-    {/if}
-  </main>
+    </Conversation>
+    <section class="intro" class:gone={!creator || started} inert={!creator || started}>
+      <h1>
+        <svg aria-hidden="true" viewBox="0 0 26 26"><path d="M13 2a11 11 0 1 1-5.6 20.5L2.6 24l1.3-5A11 11 0 0 1 13 2Z" fill="var(--acc)" /><circle cx="13" cy="11.5" r="2.6" fill="var(--on)" /><path d="M11.8 12h2.4l1 5.5h-4.4Z" fill="var(--on)" /></svg>
+        msg.inq.pm
+      </h1>
+      <p>Private chat for up to six people. No accounts, and nothing left behind when you’re done.</p>
+      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 13a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7L11.3 5" /><path d="M13 9a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7L10.7 17" /></svg>
+        Copy invite link
+      </button>
+    </section>
+  {/if}
+
+  <div class="toasts" role="status" aria-live="polite">{#if toast}<div class="toast rise">{toast}</div>{/if}</div>
 </div>
 
 <style>
-  .room-heading { padding:24px; }
-  .room-heading h1 { font-size:1.55rem; }
-  .room-actions { display:flex; flex-wrap:wrap; gap:8px; }
-  .room-grid { display:grid; grid-template-columns:minmax(0,1fr) 248px; border-top:2px solid var(--line); }
-  @media(max-width:700px) { .room-grid { grid-template-columns:1fr; } }
+  .app { position:relative; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+  header { flex:none; min-height:68px; display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 24px; }
+  .people { display:flex; align-items:center; }
+  .avatar { width:34px; height:34px; margin-left:-6px; border-radius:50%; border:2px solid var(--bg); display:grid; place-items:center; font-size:14px; font-weight:600; color:#1c211e; animation:pop .36s cubic-bezier(.2,1.4,.4,1); transition:opacity .2s; }
+  .self { background:var(--acc); color:var(--on); }
+  .away { opacity:.45; }
+  .count { margin:0 8px 0 12px; font-size:14px; color:var(--mute); white-space:nowrap; }
+  .copy { height:44px; padding:0 18px; }
+  .more { width:44px; border-radius:50%; display:grid; place-items:center; }
+  .center { flex:1; display:grid; place-content:center; justify-items:center; gap:16px; padding:24px 24px 92px; text-align:center; }
+  .center h1 { font-size:36px; line-height:1.1; font-weight:600; letter-spacing:-.03em; text-wrap:balance; }
+  .center p { max-width:38ch; color:var(--mute); text-wrap:balance; }
+  .alternative { padding:0 20px; }
+  .ring { width:72px; height:72px; border-radius:50%; border:3px dashed var(--acc); animation:breathe 1.8s infinite; }
+  .prompt { margin-bottom:auto; padding:20px 0; display:grid; justify-items:center; gap:8px; text-align:center; }
+  .prompt h2 { font-size:28px; line-height:1.15; font-weight:600; letter-spacing:-.025em; }
+  .prompt p { color:var(--mute); text-wrap:balance; }
+  .prompt button { margin-top:8px; }
+  .intro { position:absolute; inset:68px 16px 110px; display:grid; place-content:center; justify-items:center; gap:24px; text-align:center; transition:opacity .45s ease,translate .6s var(--ease),visibility .6s; }
+  .intro.gone { opacity:0; visibility:hidden; translate:0 -56px; }
+  .intro h1 { display:flex; align-items:center; gap:.3em; font-size:clamp(38px,8vw,58px); line-height:1.1; font-weight:600; letter-spacing:-.03em; }
+  .intro h1 svg { width:1.55em; height:1.55em; flex:none; }
+  .intro p { max-width:34ch; font-size:18px; color:var(--mute); text-wrap:balance; }
+  .intro button { height:64px; padding:0 34px; border-radius:32px; font-size:19px; display:flex; align-items:center; gap:12px; }
+  .toasts { position:absolute; z-index:6; top:72px; left:16px; right:16px; display:grid; justify-items:center; pointer-events:none; }
+  .toast { padding:10px 20px; border-radius:22px; background:var(--ink); color:var(--bg); font-weight:500; text-align:center; }
+  @media (max-width:600px) { header { padding-inline:12px; } .count { display:none; } }
 </style>

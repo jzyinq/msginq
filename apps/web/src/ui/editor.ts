@@ -4,7 +4,7 @@ import { formatMessage, serializeMessage, webLink, type MessagePart } from './fo
 // methods keep working. Code is a font face, which browsers can toggle natively.
 export type Mark = 'bold' | 'italic' | 'code';
 const codeFace = 'monospace';
-const plainFace = 'system-ui';
+const plainFace = 'Geist Variable';
 
 /** Characters that messages may not contain, plus invisible editing artifacts. */
 const clean = (text: string): string =>
@@ -75,6 +75,15 @@ export function writeEditor(root: HTMLElement, value: string): void {
   }));
 }
 
+/** Empties the editor, including formatting the browser would apply to new text. */
+export function clearEditor(root: HTMLElement): void {
+  root.replaceChildren();
+  if (document.activeElement !== root) return;
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.collapse(root, 0);
+}
+
 export function hasMark(mark: Mark): boolean {
   if (mark !== 'code') return document.queryCommandState(mark);
   return document.queryCommandValue('fontName').replace(/["']/gu, '') === codeFace;
@@ -87,9 +96,14 @@ export function toggleMark(mark: Mark): void {
     if (!hasMark('code')) document.execCommand(mark);
     return;
   }
-  const enable = !hasMark('code');
-  if (enable) for (const other of ['bold', 'italic'] as const) if (hasMark(other)) document.execCommand(other);
-  document.execCommand('fontName', false, enable ? codeFace : plainFace);
+  if (hasMark('code')) {
+    // Firefox would nest another font inside the code, which keeps its look.
+    document.execCommand('removeFormat');
+    if (hasMark('code')) document.execCommand('fontName', false, plainFace);
+    return;
+  }
+  for (const other of ['bold', 'italic'] as const) if (hasMark(other)) document.execCommand(other);
+  document.execCommand('fontName', false, codeFace);
 }
 
 export function insertPlainText(text: string): void {

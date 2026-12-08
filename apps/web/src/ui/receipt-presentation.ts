@@ -7,27 +7,17 @@ export function formatRecipientStatus(status: ReceiptStatus): string {
   }
 }
 
+export function undeliveredCount(receipts: MessageReceipts): number {
+  return receipts.recipients.filter(({ status }) => status === 'not-delivered').length;
+}
+
 export function formatReceiptSummary(receipts: MessageReceipts): string {
-  if (receipts.waiting) return 'Waiting for guests';
-  const handedOff = receipts.recipients.filter(({ status }) =>
-    status === 'sent' || status === 'delivered' || status === 'viewed').length;
-  const failed = receipts.recipients.filter(({ status }) => status === 'not-delivered').length;
-  let delivery: string;
-  if (receipts.delivered === receipts.total) {
-    delivery = 'Delivered to everyone';
-  } else if (receipts.delivered > 0) {
-    delivery = `Delivered ${receipts.delivered}/${receipts.total}`;
-  } else if (handedOff > 0) {
-    delivery = `Sent · ${handedOff}/${receipts.total} handed off`;
-  } else if (failed === 0) {
-    delivery = 'Sending';
-  } else {
-    delivery = `Not delivered ${failed}`;
-  }
-  const parts = [delivery];
-  if (failed > 0 && receipts.delivered > 0) parts.push(`Not delivered ${failed}`);
-  if (receipts.delivered > 0 || receipts.viewed > 0) {
-    parts.push(`Viewed ${receipts.viewed}/${receipts.total}`);
-  }
-  return parts.join(' · ');
+  const { total, delivered, viewed, waiting } = receipts;
+  if (waiting) return 'They’ll see this when they join';
+  const failed = undeliveredCount(receipts);
+  if (failed > 0) return total === 1 ? 'Not delivered' : `Not delivered to ${failed} of ${total}`;
+  if (viewed === total) return total === 1 ? 'Seen' : 'Seen by everyone';
+  if (viewed > 0) return `Seen by ${viewed} of ${total}`;
+  if (delivered === total) return 'Delivered';
+  return delivered > 0 ? `Delivered to ${delivered} of ${total}` : 'Sending…';
 }

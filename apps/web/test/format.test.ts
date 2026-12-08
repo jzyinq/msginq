@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { formatMessage, serializeMessage, type MessagePart } from '../src/ui/format';
+import { formatMessage, linkAddresses, serializeMessage, type MessagePart } from '../src/ui/format';
 
 it('unsafe_content_never_creates_html_or_remote_images', () => {
   const input = '<img src="https://evil.test/x"> [bad](javascript:alert) [ok](https://example.com)';
@@ -38,6 +38,21 @@ it('serializes formatting so that it parses back to the same parts', () => {
 
 it('parses hostile input quickly', () => {
   const start = performance.now();
-  for (const unit of ['\\', '*\\', '`\\a', '[', '[a](', '***a', '![']) formatMessage(unit.repeat(8192 / unit.length));
+  for (const unit of ['\\', '*\\', '`\\a', '[', '[a](', '***a', '![', 'http://a', ')']) {
+    linkAddresses(formatMessage(`http://a${unit.repeat(8192 / unit.length)}`));
+  }
   expect(performance.now() - start).toBeLessThan(1000);
+});
+
+it('makes plain web addresses clickable without swallowing punctuation', () => {
+  const links = (text: string) => linkAddresses(formatMessage(text)).filter((part) => part.href).map((part) => part.text);
+  expect(links('See https://example.com/a?b=1#c, or (http://example.org/x_(y)). HTTPS://EXAMPLE.COM!')).toEqual([
+    'https://example.com/a?b=1#c', 'http://example.org/x_(y)', 'HTTPS://EXAMPLE.COM',
+  ]);
+  expect(links('`https://example.com` xhttps://example.com https:// ftp://example.com javascript:alert(1)')).toEqual([]);
+  expect(linkAddresses(formatMessage('go **https://example.com** now'))).toEqual([
+    { type: 'text', text: 'go ' },
+    { type: 'strong', text: 'https://example.com', href: 'https://example.com/' },
+    { type: 'text', text: ' now' },
+  ]);
 });

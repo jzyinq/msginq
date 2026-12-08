@@ -10,8 +10,8 @@
     }
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
     "@msginq/protocol": "0.0.0",
-    "bits-ui": "^2.24.0",
     "svelte": "^5.60.2"
   },
   "scripts": {

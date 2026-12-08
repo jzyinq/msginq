@@ -585,6 +585,57 @@ describe('creator-controlled room sessions', () => {
     expect(session.view().transcript).toEqual([]);
     await session.leave();
   });
+  it('keeps one shared link until the creator replaces it', async () => {
+    const identity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    hub.bindIdentity('creator-socket', identity);
+    const session = createRoomSession(dependencies(identity, hub, new FakePeerNetwork(), () => 1000));
+    await session.enter(null);
+    const first = session.invite().url;
+    expect(session.invite().url).toBe(first);
+    const second = session.replaceInvite().url;
+    expect(second).not.toBe(first);
+    expect(session.invite().url).toBe(second);
+    await session.leave();
+  });
+  it('collects messages written before anyone joins into the opening message', async () => {
+    const creatorIdentity = await createIdentity();
+    const guestIdentity = await createIdentity();
+    const hub = new FakeSignalingHub();
+    const peers = new FakePeerNetwork();
+    hub.bindIdentity('creator-socket', creatorIdentity);
+    const creator = createRoomSession({
+      ...dependencies(creatorIdentity, hub, peers, () => 1000), openingMessage: undefined,
+    });
+    await creator.enter(null);
+    expect(creator.view()).toMatchObject({ state: 'waiting', composerAvailable: true, selfId: creatorIdentity.keyId });
+    await creator.send('first');
+    await creator.send('second');
+    expect(creator.view().transcript).toMatchObject([{ kind: 'opening', text: 'first\nsecond' }]);
+    await expect(creator.send('x'.repeat(8190))).rejects.toThrow('invalid-text');
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000));
+    hub.bindIdentity('guest-socket', guestIdentity);
+    await guest.enter(invite);
+    await vi.waitFor(() => expect(guest.view().transcript).toMatchObject([{ text: 'first\nsecond' }]));
+    await creator.send('third');
+    expect(creator.view().transcript.map((entry) => entry.text)).toEqual(['first\nsecond', 'third']);
+    expect(guest.view().people.find((person) => person.memberId === guest.view().selfId)?.alias).toMatch(/^[A-Z][a-z]+$/);
+    guest.abandon();
+    expect(hub.commands.some((command) => command.type === 'leave')).toBe(true);
+    await guest.leave();
+    await creator.leave();
+  });
+  it('keeps the room open when signaling refuses someone else', async () => {
+    const { creator, guest, hub } = await connectedRoom();
+    for (const type of ['room-full', 'connection-limit', 'invite-used', 'guest-key-used', 'seat-expired']) {
+      hub.emit('creator-socket', { type, roomId: 'room-1' });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(creator.view().state).toBe('connected');
+    await creator.leave();
+    await guest.leave();
+  });
   it('rejects invalid opener before connecting, and clears it on leave', async () => {
     const identity = await createIdentity();
     const hub = new FakeSignalingHub();
@@ -1666,7 +1717,7 @@ describe('creator-controlled room sessions', () => {
           v: 1 as const,
           type: 'join-challenge' as const,
           roomId: invite.roomId,
-          inviteId: invite.inviteId,
+          inviteId: String(command.inviteId),
           challengeId: 'immediate-challenge',
           guestKeyId: guest.keyId,
         };

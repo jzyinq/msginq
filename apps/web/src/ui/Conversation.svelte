@@ -1,35 +1,46 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import type { RoomSession, RoomView } from '../room/session';
-  import { formatMessage } from './format';
-  import { observeViews } from './viewed';
+  import { onMount, type Snippet } from 'svelte';
+  import type { RoomView } from '../room/session';
+  import { formatMessage, linkAddresses, type DisplayPart } from './format';
   import MessageEditor from './MessageEditor.svelte';
-  import { formatReceiptSummary, formatRecipientStatus } from './receipt-presentation';
-  let { view, session, draft = $bindable('') }: { view: RoomView; session: RoomSession; draft: string } = $props();
+  import type { PresenceNote } from './notes';
+  import { formatReceiptSummary, formatRecipientStatus, undeliveredCount } from './receipt-presentation';
+  import { observeViews } from './viewed';
+
+  let { view, notes, hint, canSend, draft = $bindable(''), onSend, onTyping, onViewed, children }: {
+    view: RoomView | null; notes: readonly PresenceNote[]; hint: string; canSend: boolean; draft: string;
+    onSend: (text: string) => Promise<void>; onTyping: (typing: boolean) => void;
+    onViewed: (messageId: string, authorId: string) => void; children?: Snippet;
+  } = $props();
   let timeline: HTMLElement;
   let sending = $state(false);
   let error = $state('');
+  const transcript = $derived(view?.transcript ?? []);
+  const lastOwn = $derived(transcript.filter((message) => message.authorId === view?.selfId).at(-1)?.id);
+  const alias = (memberId: string) => view?.people.find((person) => person.memberId === memberId)?.alias ?? 'Someone';
+
   // Follow new messages unless the reader has scrolled up to older ones.
   // Measured before each update, because scroll events arrive too late.
   let following = true;
   const scrollToEnd = () => { timeline.scrollTop = timeline.scrollHeight; };
   $effect.pre(() => {
-    void view;
+    void [view, notes];
     following = !timeline || timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48;
   });
   $effect(() => {
-    void view;
+    void [view, notes];
     if (following) scrollToEnd();
   });
-  onMount(() => observeViews(timeline, (id, author) => session.markViewed(id, author)));
+  onMount(() => observeViews(timeline, (id, author) => onViewed(id, author)));
+
   async function send() {
-    if (sending || !draft.trim() || !view.composerAvailable) return;
+    if (sending || !draft.trim() || !canSend) return;
     const text = draft;
     sending = true;
     scrollToEnd();
     error = '';
     try {
-      await session.send(text.trim());
+      await onSend(text.trim());
       if (draft === text) draft = '';
     } catch {
       error = 'Message not sent. Your draft is still here.';
@@ -37,43 +48,69 @@
   }
 </script>
 
-<section class="conversation" aria-label="Conversation">
-  <div class="timeline" role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions" bind:this={timeline}>
-    {#each view.transcript as message (message.id)}
-      <article data-message-id={message.id} data-author-id={message.authorId}>
-        <strong>{view.people.find((person) => person.memberId === message.authorId)?.alias ?? 'Participant'}</strong>
-        <div class="bubble">{#each formatMessage(message.text) as part}{#if part.type === 'link'}<a href={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{part.text}</a>{:else if part.type === 'strong'}<strong>{part.text}</strong>{:else if part.type === 'strong-em'}<strong><em>{part.text}</em></strong>{:else if part.type === 'em'}<em>{part.text}</em>{:else if part.type === 'code'}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</div>
-        {#if message.receipts}
-          <details><summary>{formatReceiptSummary(message.receipts)}</summary>
-            {#each message.receipts.recipients as recipient}
-              <div>{view.people.find((person) => person.memberId === recipient.peerId)?.alias ?? 'Participant'}: {formatRecipientStatus(recipient.status)}</div>
-            {/each}
-          </details>
-        {/if}
-      </article>
-    {/each}
+{#snippet styled(part: DisplayPart)}{#if part.type === 'strong'}<strong>{part.text}</strong>{:else if part.type === 'strong-em'}<strong><em>{part.text}</em></strong>{:else if part.type === 'em'}<em>{part.text}</em>{:else if part.type === 'code'}<code>{part.text}</code>{:else}{part.text}{/if}{/snippet}
+{#snippet presence(after: string | undefined)}
+  {#each notes.filter((note) => note.after === after) as note (note.id)}<p class="note rise">{note.text}</p>{/each}
+{/snippet}
+
+<main class="timeline" bind:this={timeline}>
+  <div class="column">
+    {@render children?.()}
+    <div class="log" role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions">
+      {@render presence(undefined)}
+      {#each transcript as message, index (message.id)}
+        {@const own = message.authorId === view?.selfId}
+        {@const follows = transcript[index - 1]?.authorId === message.authorId && !notes.some((note) => note.after === transcript[index - 1].id)}
+        <article class="rise" class:own class:follows data-message-id={message.id} data-author-id={message.authorId}>
+          {#if !own && !follows}<span class="author">{alias(message.authorId)}</span>{/if}
+          <div class="bubble">{#each linkAddresses(formatMessage(message.text)) as part}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
+          {#if own && message.receipts && (message.id === lastOwn || undeliveredCount(message.receipts) > 0)}
+            {#if message.receipts.waiting}
+              <span class="status">{formatReceiptSummary(message.receipts)}</span>
+            {:else}
+              <details class="status"><summary>{formatReceiptSummary(message.receipts)}</summary>
+                {#each message.receipts.recipients as recipient}
+                  <div>{alias(recipient.peerId)}: {formatRecipientStatus(recipient.status)}</div>
+                {/each}
+              </details>
+            {/if}
+          {/if}
+        </article>
+        {@render presence(message.id)}
+      {/each}
+    </div>
+    <p class="typing" role="status" aria-live="polite" aria-atomic="true">{#if view?.typingMembers.length}{view.typingMembers.map((member) => member.alias).join(', ')} typing…{/if}</p>
   </div>
-  <p class="typing" role="status" aria-live="polite" aria-atomic="true">{#if view.typingMembers.length}{view.typingMembers.map((member) => member.alias).join(', ')} typing…{/if}</p>
-  <form onsubmit={(event) => { event.preventDefault(); void send(); }}>
-    <div class="label"><span id="message-label">Message</span> <span class="hint">Enter to send, Shift+Enter for a new line</span></div>
-    <MessageEditor bind:value={draft} labelledby="message-label" onSubmit={() => void send()} onTyping={(typing) => session.setTyping(typing)} />
-    {#if error}<p role="alert">{error}</p>{/if}
-    <button disabled={!view.composerAvailable || sending || !draft.trim()} type="submit">{sending ? 'Sending…' : 'Send message'}</button>
-  </form>
-</section>
+</main>
+
+<footer>
+  <div class="composer">
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} />
+    <p class="promise">End-to-end encrypted. Nothing is saved, anywhere.</p>
+  </div>
+</footer>
 
 <style>
-  .conversation { min-width:0; }
-  .timeline { min-height:300px; max-height:55vh; overflow:auto; padding:24px; display:grid; align-content:start; gap:20px; }
-  .bubble { white-space:pre-wrap; overflow-wrap:anywhere; border:2px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:4px; }
-  .bubble code { font-family:monospace; background:color-mix(in srgb, var(--ink) 12%, transparent); border-radius:4px; padding:1px 4px; }
-  details { font-size:.8rem; color:var(--muted); }
-  summary { cursor:pointer; }
-  .typing { min-height:1.5em; padding:0 24px; color:var(--muted); }
-  form { border-top:2px solid var(--line); padding:20px 24px; }
-  form > button { margin-top:10px; }
-  .label { font-weight:700; margin-bottom:9px; }
-  .hint { font-weight:400; font-size:.8rem; color:var(--muted); }
-  @media (pointer:coarse) { .hint { display:none; } }
-  button:disabled { opacity:.5; cursor:not-allowed; }
+  .timeline { flex:1; overflow-y:auto; padding:12px 16px; }
+  .column { max-width:720px; min-height:100%; margin:0 auto; display:flex; flex-direction:column; justify-content:flex-end; }
+  .log { display:flex; flex-direction:column; }
+  article { display:flex; flex-direction:column; align-items:flex-start; margin-top:14px; }
+  article.follows { margin-top:4px; }
+  article.own { align-items:flex-end; }
+  .author { font-size:14px; color:var(--mute); padding:0 16px 3px; }
+  .bubble { max-width:min(82%,520px); padding:10px 16px; border-radius:22px; background:var(--panel); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .own .bubble { background:var(--acc); color:var(--on); }
+  .bubble a { text-decoration:underline; }
+  .bubble strong { font-weight:700; }
+  .bubble code { font-family:monospace; background:color-mix(in srgb,currentColor 16%,transparent); border-radius:5px; padding:1px 5px; }
+  .status { font-size:13px; color:var(--mute); padding:4px 14px 0; text-align:right; }
+  summary { cursor:pointer; list-style:none; }
+  summary::-webkit-details-marker { display:none; }
+  .note { align-self:center; padding:12px 0 0; font-size:14px; color:var(--mute); }
+  .typing { min-height:26px; padding:4px 16px 0; font-size:14px; color:var(--mute); }
+  footer { flex:none; padding:0 16px max(14px,env(safe-area-inset-bottom)); }
+  .composer { max-width:720px; margin:0 auto; }
+  .error { padding:0 16px 8px; font-size:14px; }
+  .promise { margin-top:10px; text-align:center; font-size:13px; color:var(--mute); }
 </style>

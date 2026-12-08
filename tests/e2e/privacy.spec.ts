@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test';
+import { leaveRoom, openRoom } from './helpers';
 
 test('preview and chat do not expose or persist room secrets', async ({ browser, baseURL, request }) => {
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
@@ -51,20 +52,13 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
   try {
     await Promise.all(contexts.map(monitor));
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await host.goto(baseURL!);
-    await host.getByLabel('Opening message').fill(opener);
-    await host.getByRole('button', { name: 'Create conversation' }).click();
-    await expect(host.getByText('Waiting for someone to join')).toBeVisible();
-    await host.getByRole('button', { name: 'New single-use invite' }).click();
-    fragment = new URL(await host.getByLabel('Invite link').inputValue()).hash;
+    fragment = new URL(await openRoom(host, baseURL!, opener)).hash;
     secret = JSON.parse(Buffer.from(fragment.slice(4), 'base64url').toString()).secret;
     expect(secret).toBeTruthy();
-    await host.getByRole('button', { name: 'Close' }).click();
     const response = await request.get(`${baseURL}/${fragment}`);
     expect(response.ok()).toBe(true);
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText(opener)).toBeVisible({ timeout: 30000 });
-    await expect.poll(() => guest.evaluate(() => location.hash)).toBe('');
     for (const page of [host, guest]) {
       await expect.poll(() => page.evaluate(async () => (window as any).__relayMetadata())).toEqual(
         expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
@@ -83,22 +77,21 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
         cacheNames: await caches.keys(),
         serviceWorkers: await navigator.serviceWorker.getRegistrations(),
       }));
-      expect(storage.local.filter((key) => key !== 'theme')).toEqual([]);
+      expect(storage.local).toEqual([]);
       expect(storage.session).toEqual([]);
       expect(storage.databases).toEqual([]);
       expect(await contexts[index].cookies()).toEqual([]);
       expect(storage.cacheNames).toEqual([]);
       expect(storage.serviceWorkers).toEqual([]);
     }
-    const guestLocation = await guest.evaluate(() => ({
-      href: location.href,
-      hash: location.hash,
-      state: history.state,
-    }));
-    expect(guestLocation.href).toBe(new URL(`${baseURL}/${fragment}`).origin + new URL(`${baseURL}/${fragment}`).pathname);
-    expect(guestLocation.hash).toBe('');
-    expect(guestLocation.state).toBeNull();
-    expect(JSON.stringify(guestLocation)).not.toContain(secret);
+    // The guest's link stays in the address bar so that a refresh joins again.
+    // Leaving removes it, and the creator's address bar never holds it.
+    expect(await host.evaluate(() => location.hash)).toBe('');
+    expect(await guest.evaluate(() => location.hash === new URL(location.href).hash && history.state)).toBeNull();
+    await leaveRoom(guest);
+    await expect(guest.getByRole('heading', { name: 'You’ve left.' })).toBeVisible();
+    expect(await guest.evaluate(() => location.href)).toBe(`${baseURL}/`);
+    expect(await guest.locator('body').innerText()).not.toContain('SYNTHETIC');
     expect(frames).toBeGreaterThan(0);
     expect(leaked).toBe(false);
     expect(thirdParty).toBe(false);
@@ -131,15 +124,10 @@ test('unreachable TURN never permits a direct path and joining fails', async ({ 
       }) });
     });
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
-    await host.goto(baseURL!);
-    await host.getByLabel('Opening message').fill('Unreachable relay sentinel');
-    await host.getByRole('button', { name: 'Create conversation' }).click();
-    await expect(host.getByText('Waiting for someone to join')).toBeVisible();
-    await host.getByRole('button', { name: 'New single-use invite' }).click();
-    const fragment = new URL(await host.getByLabel('Invite link').inputValue()).hash;
+    const fragment = new URL(await openRoom(host, baseURL!, 'Unreachable relay sentinel')).hash;
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByRole('alert')).toBeVisible({ timeout: 40000 });
-    await expect(guest.getByRole('heading', { name: 'Unable to connect' })).toBeVisible();
+    await expect(guest.getByRole('heading', { name: 'Couldn’t get in' })).toBeVisible();
     await expect(guest.getByText('Unreachable relay sentinel')).toHaveCount(0);
     const metadata = await guest.evaluate(() => (window as any).__iceMetadata());
     expect(metadata.policies.length).toBeGreaterThan(0);

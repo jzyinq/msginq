@@ -1,26 +1,25 @@
-import { validateOpeningMessage } from '@msginq/protocol';
 import type { RoomState } from '../room/session';
 
-export function entryFailure(state: RoomState, error?: string): { title: string; message: string; retry: boolean } {
-  if (error === 'invite-used' || error === 'guest-key-used') {
-    return { title: 'Invitation already used', message: 'This invite has already been used. Ask for a new invitation.', retry: false };
-  }
+export interface EntryFailure {
+  readonly title: string;
+  readonly message: string;
+  readonly retry: boolean;
+}
+
+/** Explains why an invite did not lead into a room. */
+export function entryFailure(state: RoomState, error?: string): EntryFailure {
   if (state === 'no-conversation') {
-    return { title: 'No conversation', message: 'This conversation is no longer available.', retry: false };
+    return { title: 'This room is gone', message: 'It has ended, and nothing in it was kept.', retry: false };
   }
   if (state === 'full') {
-    return { title: 'Conversation is full', message: 'Ask the creator to make room, then try again.', retry: true };
+    return { title: 'The room is full', message: 'Six people are already inside. Try again when someone leaves.', retry: true };
   }
   if (error === 'turn-unavailable') {
-    return { title: 'Connection service unavailable', message: 'A required connection service is unavailable. Please try again later.', retry: true };
+    return { title: 'Can’t connect right now', message: 'A service the room needs is unavailable. Try again in a moment.', retry: true };
   }
-  return { title: 'Unable to connect', message: 'The conversation could not be reached. Please try again.', retry: true };
-}
-export function openingMessageError(value: string): string {
-  try {
-    validateOpeningMessage(value);
-    return '';
-  } catch {
-    return 'Opening message must be at most 8,192 UTF-8 bytes and contain no control characters except newlines.';
-  }
+  return {
+    title: 'Couldn’t get in',
+    message: 'The host may be offline, or this link may have been replaced. Try again, or ask for the current link.',
+    retry: true,
+  };
 }

@@ -13,23 +13,48 @@ import {
   type AdmissionOptions,
 } from '../src/room/admission';
 
-describe('single-use invite admission', () => {
-  it('limits invitations to 256 unique lifetime labels', async () => {
+describe('invite admission', () => {
+  it('admits several guests through one link and rejects a replaced link', async () => {
     const admission = createAdmission(await creatorOptions(await createIdentity(), {
-      generateLabel: () => 'Cedar',
+      isSeatApproved: () => true,
+      isAuthenticatedRelay: () => true,
     }));
-    const invitations = Array.from({ length: 256 }, () => admission.createInvite());
-    expect(new Set(invitations.map((invite) => invite.label)).size).toBe(256);
-    expect(() => admission.createInvite()).toThrow(/capacity/i);
+    const decode = async () => {
+      const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+      if (!invite) throw new Error('invite did not decode');
+      return invite;
+    };
+    const link = await decode();
+    const join = async (suffix: string, invite = link, guest = createIdentity()) => {
+      const identity = await guest;
+      const claim = { ...invite, inviteId: `${invite.inviteId}.${suffix}` };
+      const challenge = await admission.issueChallenge(claim.inviteId, identity.keyId, suffix);
+      const prospect = createAdmission({ role: 'guest', identity, invite: claim });
+      await admission.acceptProof(await prospect.acceptChallenge(challenge));
+      return admission.commit(claim.inviteId, identity.keyId, suffix);
+    };
+    const repeat = createIdentity();
+    const welcomes = await Promise.all([join('a'), join('b'), join('c', link, repeat)]);
+    expect(new Set(welcomes.map((welcome) => welcome.credential)).size).toBe(3);
+    await expect(join('a')).rejects.toThrow('invite has already been used');
+    await expect(join('d', link, repeat)).rejects.toThrow('guest key has already been used');
+    await expect(join('e', { ...link, secret: new Uint8Array(32) })).rejects.toThrow('proof does not match');
+
+    const halfway = await createIdentity();
+    await admission.issueChallenge(`${link.inviteId}.f`, halfway.keyId, 'f');
+    const replacement = await decode();
+    await expect(admission.commit(`${link.inviteId}.f`, halfway.keyId, 'f')).rejects.toThrow('invite is unknown');
+    await expect(join('g')).rejects.toThrow('invite is unknown');
+    await expect(join('h', replacement)).resolves.toHaveProperty('credential');
   });
 
-  it('looks up invitation labels by their stable invitation ID', async () => {
+  it('bounds unfinished join attempts', async () => {
     const admission = createAdmission(await creatorOptions(await createIdentity()));
-    const created = admission.createInvite();
-    const material = await decodeInvite(new URL(created.url).hash);
-    if (!material) throw new Error('invite did not decode');
-    expect(admission.inviteLabel(material.inviteId)).toBe(created.label);
-    expect(admission.inviteLabel('unknown')).toBeUndefined();
+    const link = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const guest = await createIdentity();
+    const attempts = Array.from({ length: 65 }, (_, index) =>
+      admission.issueChallenge(`${link!.inviteId}.${index}`, guest.keyId, `socket-${index}`));
+    await expect(Promise.all(attempts)).rejects.toThrow('too many join attempts');
   });
 
   it('rejects invalid welcome before commit and leaves the reservation retryable', async () => {
@@ -158,22 +183,6 @@ describe('single-use invite admission', () => {
     expect(emittedProofs).toHaveLength(0);
   });
 
-  it('keeps human-readable invite labels unique without putting them in the URL fragment', async () => {
-    const creator = await createIdentity();
-    const admission = createAdmission(
-      await creatorOptions(creator, {
-        generateLabel: () => 'Cedar-17',
-      }),
-    );
-
-    const first = admission.createInvite();
-    const second = admission.createInvite();
-
-    expect(second.label).not.toBe(first.label);
-    expect(first.url).not.toContain(first.label);
-    expect(second.url).not.toContain(second.label);
-  });
-
   it('concurrent_claims_commit_once_with_same_key_welcome_retry', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
@@ -231,9 +240,6 @@ describe('single-use invite admission', () => {
       inviteId: invite.inviteId,
       guestKeyId: guest.keyId,
     });
-    expect(member.type === 'member' ? member.alias : '').not.toContain(
-      inviteLink.label,
-    );
 
     await expect(
       creatorAdmission.commit(invite.inviteId, otherGuest.keyId),

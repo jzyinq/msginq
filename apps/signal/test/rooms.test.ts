@@ -894,7 +894,7 @@ describe('in-memory signaling rooms', () => {
       token: await reservationToken(creator, roomId, anotherGuest, 0),
     });
     expect(lastMessage(creatorSocket)).toMatchObject({
-      type: 'invite-used',
+      type: 'seat-pending',
       roomId,
     });
   });

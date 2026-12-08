@@ -266,7 +266,7 @@ describe('wire protocol', () => {
       expect(() => parseData({ ...chat, text })).toThrow();
     }
     expect(() => parseData({ ...welcome, openingMessage: 'é'.repeat(4096) + 'x' })).toThrow();
-    for (const control of ['\r', '\t', '\0', '\x7f']) {
+    for (const control of ['\r', '\0', '\x7f']) {
       expect(() => parseData({ ...welcome, openingMessage: control })).toThrow();
     }
     expect(() =>

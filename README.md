@@ -1,7 +1,7 @@
 # msg.inq.pm
 
-Temporary, account-free group chat for up to six people. Guests join using
-single-use links, and the room ends when the creator leaves. Messages travel on
+Temporary, account-free group chat for up to six people. Everyone joins with the
+room's one shared link, and the room ends when its creator leaves. Messages travel on
 authenticated, end-to-end encrypted WebRTC data channels. All connections go
 through TURN, keeping participants' IP addresses private from each other.
 
@@ -19,8 +19,8 @@ coturn relay that is not exposed to your network, the signaling server, and Vite
 [http://localhost:5173](http://localhost:5173) in your browser. The web app
 reloads as you edit; editing signaling code restarts that server.
 
-To try a conversation, create one, copy a fresh invite, and open the link in a
-private window or another browser on the same machine. Press Ctrl+C to stop
+To try a conversation, click **Copy invite link** and open the link in a private
+window or another browser on the same machine. Press Ctrl+C to stop
 everything, or run `npm run dev:stop` from another terminal. The stop command
 also cleans up after a crashed run.
 

@@ -2,24 +2,32 @@ import { describe, expect, it } from 'vitest';
 import { formatReceiptSummary, formatRecipientStatus } from '../src/ui/receipt-presentation';
 
 describe('receipt presentation', () => {
-  it('distinguishes empty, pending, sent, delivered, partial, and fully acknowledged audiences', () => {
+  it('summarizes each stage of delivery', () => {
     expect(formatReceiptSummary({ total: 0, delivered: 0, viewed: 0, waiting: true, recipients: [] }))
-      .toBe('Waiting for guests');
+      .toBe('They’ll see this when they join');
     expect(formatReceiptSummary({ total: 2, delivered: 0, viewed: 0, waiting: false,
       recipients: [{ peerId: 'a', status: 'pending' }, { peerId: 'b', status: 'pending' }] }))
-      .toBe('Sending');
+      .toBe('Sending…');
     expect(formatReceiptSummary({ total: 2, delivered: 0, viewed: 0, waiting: false,
       recipients: [{ peerId: 'a', status: 'sent' }, { peerId: 'b', status: 'pending' }] }))
-      .toBe('Sent · 1/2 handed off');
+      .toBe('Sending…');
     expect(formatReceiptSummary({ total: 2, delivered: 1, viewed: 0, waiting: false,
       recipients: [{ peerId: 'a', status: 'delivered' }, { peerId: 'b', status: 'pending' }] }))
-      .toBe('Delivered 1/2 · Viewed 0/2');
+      .toBe('Delivered to 1 of 2');
     expect(formatReceiptSummary({ total: 2, delivered: 2, viewed: 1, waiting: false,
       recipients: [{ peerId: 'a', status: 'viewed' }, { peerId: 'b', status: 'delivered' }] }))
-      .toBe('Delivered to everyone · Viewed 1/2');
+      .toBe('Seen by 1 of 2');
     expect(formatReceiptSummary({ total: 2, delivered: 1, viewed: 0, waiting: false,
       recipients: [{ peerId: 'a', status: 'delivered' }, { peerId: 'b', status: 'not-delivered' }] }))
-      .toBe('Delivered 1/2 · Not delivered 1 · Viewed 0/2');
+      .toBe('Not delivered to 1 of 2');
+  });
+
+  it('speaks plainly about a single reader', () => {
+    const summary = (status: 'delivered' | 'viewed' | 'not-delivered') => formatReceiptSummary({
+      total: 1, delivered: status === 'not-delivered' ? 0 : 1, viewed: status === 'viewed' ? 1 : 0, waiting: false,
+      recipients: [{ peerId: 'a', status }],
+    });
+    expect([summary('delivered'), summary('viewed'), summary('not-delivered')]).toEqual(['Delivered', 'Seen', 'Not delivered']);
   });
 
   it('uses title-case person statuses', () => {

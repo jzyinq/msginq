@@ -91,7 +91,7 @@ export function validateChatText(value: unknown): string {
 }
 export function validateOpeningMessage(value: unknown): string {
   if (typeof value !== 'string' || encodeUtf8(value).byteLength > 8192 ||
-      /[\u0000-\u0009\u000b-\u001f\u007f]/u.test(value)) {
+      /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value)) {
     invalid('invalid welcome opening message');
   }
   return value;
