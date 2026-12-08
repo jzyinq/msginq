@@ -23,6 +23,7 @@ export { createRoomSession } from './room/session';
 export type {
   Presence,
   RoomComposerView,
+  RoomDiagnostics,
   RoomPerson,
   RoomRole,
   RoomSession,

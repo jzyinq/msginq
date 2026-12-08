@@ -88,7 +88,7 @@ test('two guests exchange messages and old invites end with the creator', async 
     await expect.poll(() => b.evaluate(() => document.visibilityState)).toBe('visible');
     await expect.poll(() => b.evaluate(() => document.hasFocus())).toBe(true);
     stage = 'foreground viewed receipt';
-    await expect(message.getByText(`${aliasB}: Viewed`, { exact: true })).toBeVisible({ timeout: 30000 });
+    await expect(message.getByText(`${aliasB}: Seen`, { exact: true })).toBeVisible({ timeout: 30000 });
     stage = 'creator confirms shutdown';
     await leaveRoom(host);
     stage = 'first guest observes closure';

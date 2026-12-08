@@ -64,6 +64,8 @@ export interface AudienceAssignmentFrame {
   readonly roomId: string;
   readonly messageId: string;
   readonly recipients: readonly string[];
+  /** The message's place in the conversation, chosen by the creator. */
+  readonly order: number;
 }
 export interface AudienceRejectedFrame {
   readonly v: 1;
@@ -78,7 +80,13 @@ export interface ChatMessageFrame {
   readonly roomId: string;
   readonly messageId: string;
   readonly toMemberId: string;
+  readonly order: number;
   readonly text: string;
+}
+
+function requireMessageOrder(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) invalid('invalid message order');
+  return value;
 }
 
 export function validateChatText(value: unknown): string {
@@ -771,9 +779,9 @@ export function parseData(input: unknown): DataFrame {
     if (['audience-request', 'audience-assignment', 'audience-rejected', 'chat-message', 'receipt', 'typing'].includes(type)) {
       const { roomId } = commonFrame(input, type, type === 'typing'
         ? ['typing'] : type === 'audience-assignment'
-          ? ['messageId', 'recipients'] : type === 'audience-rejected'
+          ? ['messageId', 'recipients', 'order'] : type === 'audience-rejected'
             ? ['messageId', 'reason'] : type === 'chat-message'
-            ? ['messageId', 'toMemberId', 'text'] : type === 'receipt'
+            ? ['messageId', 'toMemberId', 'order', 'text'] : type === 'receipt'
               ? ['messageId', 'authorMemberId', 'status'] : ['messageId']);
       if (type === 'typing') {
         if (typeof input.typing !== 'boolean') invalid('invalid typing state');
@@ -789,11 +797,11 @@ export function parseData(input: unknown): DataFrame {
         if (!Array.isArray(input.recipients) || input.recipients.length > maxRosterMembers) invalid('invalid audience recipients');
         const recipients = input.recipients.map((id) => requireIdentifier(id, 'recipient member ID'));
         if (new Set(recipients).size !== recipients.length) invalid('duplicate audience recipient');
-        return { v: 1, type, roomId, messageId, recipients };
+        return { v: 1, type, roomId, messageId, recipients, order: requireMessageOrder(input.order) };
       }
       if (type === 'chat-message') {
         const text = validateChatText(input.text);
-        return { v: 1, type, roomId, messageId, toMemberId: requireIdentifier(input.toMemberId, 'recipient member ID'), text };
+        return { v: 1, type, roomId, messageId, toMemberId: requireIdentifier(input.toMemberId, 'recipient member ID'), order: requireMessageOrder(input.order), text };
       }
       if (type === 'receipt') {
         if (input.status !== 'delivered' && input.status !== 'viewed') invalid('invalid receipt status');

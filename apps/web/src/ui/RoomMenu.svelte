@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { RoomPerson } from '../room/session';
   import { avatarColor } from './avatar';
+  import { presenceLabel } from './connection';
+  import ConnectionDetails from './ConnectionDetails.svelte';
 
-  let { people, selfId, creator, link, onReplace, onLeave }: {
+  let { people, selfId, creator, link, readDetails, onReplace, onLeave }: {
     people: readonly RoomPerson[]; selfId?: string; creator: boolean; link: string;
-    onReplace: () => void; onLeave: () => void;
+    readDetails: () => string;    onReplace: () => void; onLeave: () => void;
   } = $props();
   let confirming = $state(false);
 </script>
@@ -13,11 +15,11 @@
   <h2>In this room</h2>
   <ul aria-label="People">
     {#each people as person (person.memberId)}
-      <li class="person" class:away={person.presence === 'offline'}>
+      <li class="person" class:away={person.presence !== 'online' && person.memberId !== selfId}>
         <span class="dot" style:background={person.memberId === selfId ? 'var(--acc)' : avatarColor(person.memberId)}></span>
         <span class="name">{person.alias}</span>
         {#if person.memberId === selfId && person.alias !== 'You'}<small>you</small>{/if}
-        {#if person.presence === 'offline'}<small>offline</small>{/if}
+        {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person.presence)}</small>{/if}
       </li>
     {/each}
   </ul>
@@ -35,6 +37,7 @@
   {:else}
     <button type="button" class="quiet" onclick={() => { confirming = true; }}>{creator ? 'End room for everyone' : 'Leave room'}</button>
   {/if}
+  <ConnectionDetails read={readDetails} />
 </div>
 
 <style>

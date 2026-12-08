@@ -340,7 +340,7 @@ describe('Task 2 round 1 state-machine regressions', () => {
     });
     expect(count(guestSocket, 'guest-admitted')).toBe(0);
 
-    now += 30_001;
+    now += 180_001;
     await service.handle(creatorSocket, { type: 'heartbeat' });
     expect(service.snapshot(roomId)).toMatchObject({
       status: 'ended',

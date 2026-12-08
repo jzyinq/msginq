@@ -224,7 +224,7 @@ function peerOptions(
 
 const applicationFrames: DataFrame[] = [
   { v: 1, type: 'typing', roomId: 'room-1', typing: true },
-  { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm', toMemberId: 'member-1', text: 'hello' },
+  { v: 1, type: 'chat-message', roomId: 'room-1', messageId: 'm', toMemberId: 'member-1', order: 1, text: 'hello' },
   { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm', authorMemberId: 'member-1', status: 'delivered' },
 ];
 
@@ -836,7 +836,7 @@ describe('authenticated relay-only peers', () => {
     await vi.waitFor(() => expect(peer.ready).toBe(true));
 
     for (const frame of applicationFrames) expect(peer.send(frame)).toBe(false);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(false);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(false);
     expect(peer.send({
       v: 1, type: 'roster', roomId: 'room-1', revision: 1,
       creatorKeyId: creator.keyId, credential: 'not-sent',
@@ -860,7 +860,7 @@ describe('authenticated relay-only peers', () => {
     };
     expect(peer.send({ ...welcome, credential: 'other-token' })).toBe(false);
     expect(peer.send(welcome)).toBe(true);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(true);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(true);
     expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(false);
     for (const frame of applicationFrames) {
       expect(peer.send(frame)).toBe(true);
@@ -1610,7 +1610,7 @@ describe('authenticated relay-only peers', () => {
     connection.channel.receive(JSON.stringify(welcome));
     await vi.waitFor(() => expect(received).toEqual([welcome]));
     expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(true);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'] })).toBe(false);
+    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(false);
     for (const frame of applicationFrames) {
       expect(peer.send(frame)).toBe(true);
       connection.channel.receive(JSON.stringify(frame));

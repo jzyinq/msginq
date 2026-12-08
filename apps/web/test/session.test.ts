@@ -956,7 +956,7 @@ describe('creator-controlled room sessions', () => {
       for (let i = 0; i < 100; i++) await creator.send(`Queued ${i}`);
       await expect(creator.send('Overflow')).rejects.toThrow('send-queue-full');
       await guest.leave();
-      await expect(creator.send('After departure')).rejects.toThrow('no-audience');
+      await expect(creator.send('After departure')).rejects.toThrow('inactive-room');
     } finally {
       vi.useRealTimers();
       await creator.leave();
@@ -998,7 +998,7 @@ describe('creator-controlled room sessions', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(peers.sentFrames.filter((frame) =>
         frame.type === 'chat-message' && frame.text === 'Lease-bound retry').length).toBe(atExpiry);
-      await expect(creator.send('Queue released')).rejects.toThrow('no-audience');
+      await expect(creator.send('Queue released')).rejects.toThrow('inactive-room');
       await creator.leave();
       await guest.leave();
     } finally {
@@ -1006,44 +1006,22 @@ describe('creator-controlled room sessions', () => {
     }
   });
 
-  it('does not revive an expired outgoing message when the peer reconnects before retry tick', async () => {
-    vi.useFakeTimers();
-    try {
-      const { creator, guest, peers, now } = await connectedRoom(2_000);
-      peers.suppressReceipts = true;
-      await creator.send('Expired before reconnect');
-      const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
-      creatorPeer.close();
-      const handoffsBeforeReconnect = peers.sentFrames.filter((frame) =>
-        frame.type === 'chat-message' && frame.text === 'Expired before reconnect').length;
-      now.value += 2_001;
-      creatorPeer.activate();
-      await Promise.resolve();
-      expect(creator.view().transcript.find((entry) => entry.text === 'Expired before reconnect')
-        ?.receipts?.recipients[0].status).toBe('not-delivered');
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(peers.sentFrames.filter((frame) =>
-        frame.type === 'chat-message' && frame.text === 'Expired before reconnect'))
-        .toHaveLength(handoffsBeforeReconnect);
-      await creator.leave();
-      await guest.leave();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('expires only the unresolved message without treating it as delivered', async () => {
+  it('keeps trying to deliver until the recipient confirms', async () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
     try {
-      peers.suppressReceipts = true;
-      await guest.send('Expires');
-      peers.suppressReceipts = false;
-      await guest.send('Delivered');
-      peers.suppressReceipts = true;
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(guest.view().transcript.find((entry) => entry.text === 'Expires')?.receipts?.recipients[0].status).toBe('not-delivered');
-      expect(guest.view().transcript.find((entry) => entry.text === 'Delivered')?.receipts?.delivered).toBe(1);
+      const status = () => guest.view().transcript.find((entry) => entry.text === 'Eventually')
+        ?.receipts?.recipients[0].status;
+      peers.blockChat = true;
+      await guest.send('Eventually');
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(status()).toBe('pending');
+      expect(guest.diagnostics().waitingMessages).toBe(1);
+      peers.blockChat = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(status()).toBe('delivered');
+      expect(creator.view().transcript.filter((entry) => entry.text === 'Eventually')).toHaveLength(1);
+      expect(guest.diagnostics().waitingMessages).toBe(0);
     } finally {
       vi.useRealTimers();
       await creator.leave();
@@ -1115,6 +1093,37 @@ describe('creator-controlled room sessions', () => {
     await guest.leave();
   });
 
+  it('puts a late message where it belongs in the conversation', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
+    const toMemberId = creator.view().people.find((person) => person.role === 'creator')!.memberId;
+    const before = creator.view().transcript.length;
+    for (const order of [1, 4, 2, 3, 5]) {
+      creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
+        messageId: `message-${order}`, toMemberId, order, text: `${order}` });
+    }
+    const received = creator.view().transcript.slice(before);
+    expect(received.map((entry) => entry.text)).toEqual(['1', '2', '3', '4', '5']);
+    expect(received.filter((entry) => entry.late).map((entry) => entry.text)).toEqual(['2', '3']);
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('ends a guest’s room at once after sleeping past the reconnect window', async () => {
+    vi.useFakeTimers();
+    try {
+      const { creator, guest, now } = await connectedRoom(180_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(guest.view().state).toBe('connected');
+      now.value += 180_000;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(guest.view()).toMatchObject({ state: 'ended', error: 'connection-lost' });
+      await creator.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects invalid chat controls before sending or transcript insertion', async () => {
     const { guest, peers } = await connectedRoom();
     const sent = peers.sentFrames.length;
@@ -1131,15 +1140,15 @@ describe('creator-controlled room sessions', () => {
     const ownMemberId = creator.view().people.find((person) => person.role === 'creator')!.memberId;
     for (let i = 0; i < 4095; i += 1) {
       creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
-        messageId: `bounded-${i}`, toMemberId: ownMemberId, text: 'x' });
+        messageId: `bounded-${i}`, toMemberId: ownMemberId, order: 1, text: 'x' });
     }
     const receiptCount = peers.sentFrames.filter((frame) => frame.type === 'receipt').length;
     creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
-      messageId: 'bounded-overflow', toMemberId: ownMemberId, text: 'overflow' });
+      messageId: 'bounded-overflow', toMemberId: ownMemberId, order: 1, text: 'overflow' });
     expect(creator.view().transcript.some((entry) => entry.id === 'bounded-overflow')).toBe(false);
     expect(peers.sentFrames.filter((frame) => frame.type === 'receipt')).toHaveLength(receiptCount);
     creatorPeer.receive({ v: 1, type: 'chat-message', roomId: creatorPeer.options.roomId,
-      messageId: 'bounded-0', toMemberId: ownMemberId, text: 'x' });
+      messageId: 'bounded-0', toMemberId: ownMemberId, order: 1, text: 'x' });
     expect(peers.sentFrames.filter((frame) => frame.type === 'receipt').length)
       .toBeGreaterThan(receiptCount);
     await creator.leave();
@@ -1161,7 +1170,7 @@ describe('creator-controlled room sessions', () => {
     creatorPeer.receive(chat);
     expect(creator.view().transcript.filter((entry) => entry.text === 'Hello')).toHaveLength(1);
     await guest.leave();
-    await expect(creator.send('No audience')).rejects.toThrow('no-audience');
+    await expect(creator.send('No audience')).rejects.toThrow('inactive-room');
     await creator.leave();
   });
 
@@ -1215,7 +1224,7 @@ describe('creator-controlled room sessions', () => {
     guestPeer.send({ v: 1, type: 'audience-request', roomId: guestPeer.options.roomId, messageId: 'message-1' });
     expect(peers.sentFrames).toContainEqual({
       v: 1, type: 'audience-assignment', roomId: guestPeer.options.roomId,
-      messageId: 'message-1', recipients: [creatorIdentity.keyId],
+      messageId: 'message-1', recipients: [creatorIdentity.keyId], order: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -1234,7 +1243,7 @@ describe('creator-controlled room sessions', () => {
     });
     guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: 'm-0' });
     expect(peers.sentFrames.at(-1)).toEqual({
-      v: 1, type: 'audience-assignment', roomId, messageId: 'm-0', recipients: [creatorIdentity.keyId],
+      v: 1, type: 'audience-assignment', roomId, messageId: 'm-0', recipients: [creatorIdentity.keyId], order: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -1791,6 +1800,7 @@ describe('creator-controlled room sessions', () => {
     try {
       const { guest, peers, now } = await connectedRoom();
       peers.suppressLivenessResponses = true;
+      peers.suppressPairing = true;
       for (let elapsed = 0; elapsed < 4_000; elapsed += 1_000) {
         now.value += 1_000;
         await vi.advanceTimersByTimeAsync(1_000);

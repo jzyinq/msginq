@@ -30,8 +30,8 @@ describe('receipt presentation', () => {
     expect([summary('delivered'), summary('viewed'), summary('not-delivered')]).toEqual(['Delivered', 'Seen', 'Not delivered']);
   });
 
-  it('uses title-case person statuses', () => {
+  it('explains the status for each person', () => {
     expect(['pending', 'sent', 'delivered', 'viewed', 'not-delivered'].map(formatRecipientStatus))
-      .toEqual(['Pending', 'Sent', 'Delivered', 'Viewed', 'Not delivered']);
+      .toEqual(['Waiting to connect', 'Sent', 'Delivered', 'Seen', 'Left before it arrived']);
   });
 });

@@ -369,7 +369,7 @@ describe('in-memory signaling rooms', () => {
     }
 
     service.disconnect(guestSockets[0].id);
-    now += 29_000;
+    now += 179_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ guestSlots: 5 });
 
@@ -400,7 +400,7 @@ describe('in-memory signaling rooms', () => {
       roomId,
     });
 
-    now += 30_001;
+    now += 180_001;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ status: 'ended' });
 
@@ -485,14 +485,14 @@ describe('in-memory signaling rooms', () => {
     expect(messagesOf(creatorSocket, 'heartbeat')).toHaveLength(1);
     await service.handle(creatorSocket, { type: 'heartbeat' });
 
-    now += 29_000;
+    now += 179_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({
       status: 'open',
       creatorReachable: true,
     });
 
-    now += 31_000;
+    now += 181_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({ status: 'ended' });
   });
@@ -504,7 +504,7 @@ describe('in-memory signaling rooms', () => {
     const creatorSocket = connection('creator-1');
     const roomId = await authenticate(service, creatorSocket, creator, 'open');
 
-    now += 30_001;
+    now += 180_001;
     await service.handle(creatorSocket, { type: 'refresh' });
     expect(lastMessage(creatorSocket)).toMatchObject({
       type: 'room-ended',
@@ -522,7 +522,7 @@ describe('in-memory signaling rooms', () => {
     const guest = await createIdentity();
     const reservation = await reservationToken(creator, roomId, guest, 0);
 
-    now += 30_001;
+    now += 180_001;
     await service.handle(creatorSocket, { type: 'reserve', token: reservation });
     expect(lastMessage(creatorSocket)).toMatchObject({
       type: 'room-ended',
@@ -611,7 +611,7 @@ describe('in-memory signaling rooms', () => {
     });
   });
 
-  it('expires uncommitted claims after fifteen seconds and released reconnect slots after thirty', async () => {
+  it('expires uncommitted claims after fifteen seconds and released reconnect slots after three minutes', async () => {
     let now = 110_000;
     const service = createRoomService({
       now: () => now,
@@ -652,7 +652,7 @@ describe('in-memory signaling rooms', () => {
     const admission = await memberToken(creator, roomId, guest, 0);
     await service.handle(creatorSocket, { type: 'authorize', token: admission });
     service.disconnect(guestSocket.id);
-    now += 30_000;
+    now += 180_000;
     service.sweep(now);
     expect(service.snapshot(roomId)).toMatchObject({
       guestSlots: 0,

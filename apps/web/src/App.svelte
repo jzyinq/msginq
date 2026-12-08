@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeInvite, type Invite } from '@msginq/protocol';
-  import { createRoomSession, type RoomSession, type RoomView } from './room/session';
+  import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColor } from './ui/avatar';
   import { copyText } from './ui/clipboard';
+  import { connectionTrouble, formatDiagnostics } from './ui/connection';
+  import ConnectionDetails from './ui/ConnectionDetails.svelte';
   import Conversation from './ui/Conversation.svelte';
   import { entryFailure, type EntryFailure } from './ui/entry-state';
   import { createPresenceNotes, type PresenceNote } from './ui/notes';
@@ -28,6 +30,9 @@
   let menuOpen = $state(false);
   let toast = $state('');
   let menuArea = $state<HTMLElement>();
+  // Connections take a moment to come up, so only lasting trouble is shown.
+  let trouble = $state('');
+  let lastDetails: RoomDiagnostics | undefined;
   let invite = $state.raw<Invite | null>(null);
   let inviteHash = '';
   let attempt = 0;
@@ -47,6 +52,22 @@
     view?.state === 'reconnecting' ? 'Reconnecting…'
       : deserted ? 'Everyone has left'
         : alone ? 'Leave a first message…' : 'Message');
+
+  const currentTrouble = $derived(inRoom ? connectionTrouble(view) : '');
+  const troubled = $derived(currentTrouble !== '');
+  $effect(() => {
+    if (!troubled) {
+      trouble = '';
+      return;
+    }
+    const timer = setTimeout(() => { trouble = currentTrouble; }, 3000);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => { if (trouble && currentTrouble) trouble = currentTrouble; });
+  const readDetails = () => {
+    const details = session?.diagnostics() ?? lastDetails;
+    return details ? formatDiagnostics(details) : 'No connection was made.';
+  };
 
   function notify(message: string) {
     clearTimeout(toastTimer);
@@ -102,6 +123,8 @@
     unsubscribe = created.subscribe((next) => {
       if (owner !== attempt) return;
       view = next;
+      // Kept for the failure screens, because an ended room clears itself.
+      if (next.state !== 'ended') lastDetails = created.diagnostics();
       notes = trackPresence(next);
       onChange(next);
     });
@@ -181,7 +204,8 @@
     const room = connect((current) => {
       if (current.state === 'connected') screen = 'joined';
       if (screen === 'joined') {
-        if (current.state === 'ended' || current.state === 'no-conversation') finish('ended');
+        if (current.error === 'connection-lost') finish('lost');
+        else if (current.state === 'ended' || current.state === 'no-conversation') finish('ended');
         else if (broken(current)) finish('lost');
       } else if (current.state === 'ended' || broken(current)) {
         fail(entryFailure(current.state, current.error));
@@ -262,7 +286,7 @@
       <div class="people" role="group" aria-label="{people.length} of 6 people in this room">
         {#each people as person (person.memberId)}
           {@const self = person.memberId === view?.selfId}
-          <span class="avatar" class:self class:away={person.presence === 'offline'} title={self ? 'You' : person.alias}
+          <span class="avatar" class:self class:away={!self && person.presence !== 'online'} title={self ? 'You' : person.alias}
             style:background={self ? null : avatarColor(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
         {/each}
         <span class="count">{people.length} of 6</span>
@@ -275,11 +299,12 @@
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="10" r="1.8" /><circle cx="10" cy="10" r="1.8" /><circle cx="16" cy="10" r="1.8" /></svg>
         </button>
         {#if menuOpen}
-          <RoomMenu {people} selfId={view?.selfId} {creator} {link} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
+          <RoomMenu {people} selfId={view?.selfId} {creator} {link} {readDetails} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
         {/if}
       </div>
     {/if}
   </header>
+  {#if trouble}<p class="trouble rise" role="status"><span></span>{trouble}</p>{/if}
 
   {#if screen === 'joining'}
     <main class="center" role="status">
@@ -293,6 +318,7 @@
       <p>{failure.message}</p>
       {#if failure.retry && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Try again</button>{/if}
       <button type="button" class={failure.retry ? 'quiet alternative' : 'primary'} onclick={goHome}>Open your own room</button>
+      {#if failure.retry}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else if screen === 'over'}
     <main class="center rise" role="status">
@@ -300,6 +326,7 @@
       <p>{ending === 'left' ? 'Your copy of the conversation is gone too.' : ending === 'lost' ? 'You were away too long, so the messages on this device were cleared.' : 'The room is closed, and every message in it has disappeared.'}</p>
       {#if ending === 'lost' && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Join again</button>{/if}
       <button type="button" class={ending === 'lost' && invite ? 'quiet alternative' : 'primary'} onclick={goHome}>Open a new room</button>
+      {#if ending === 'lost'}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else}
     <Conversation {view} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
@@ -338,6 +365,8 @@
   .count { margin:0 8px 0 12px; font-size:14px; color:var(--mute); white-space:nowrap; }
   .copy { height:44px; padding:0 18px; }
   .more { width:44px; border-radius:50%; display:grid; place-items:center; }
+  .trouble { flex:none; align-self:center; max-width:calc(100% - 32px); display:flex; align-items:center; gap:10px; padding:8px 16px; border-radius:18px; background:var(--panel); border:1px solid var(--line); font-size:14px; }
+  .trouble span { flex:none; width:8px; height:8px; border-radius:50%; background:#e0a030; animation:breathe 1.8s infinite; }
   .center { flex:1; display:grid; place-content:center; justify-items:center; gap:16px; padding:24px 24px 92px; text-align:center; }
   .center h1 { font-size:36px; line-height:1.1; font-weight:600; letter-spacing:-.03em; text-wrap:balance; }
   .center p { max-width:38ch; color:var(--mute); text-wrap:balance; }

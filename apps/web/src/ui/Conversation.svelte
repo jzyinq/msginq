@@ -17,6 +17,11 @@
   let error = $state('');
   const transcript = $derived(view?.transcript ?? []);
   const lastOwn = $derived(transcript.filter((message) => message.authorId === view?.selfId).at(-1)?.id);
+  // Late messages slot in above newer ones, where they are easy to miss.
+  let seen = $state.raw<ReadonlySet<string>>(new Set());
+  const missed = $derived(transcript.filter((message) =>
+    message.late && message.authorId !== view?.selfId && !seen.has(message.id)));
+  const showMissed = () => timeline.querySelector(`[data-message-id="${CSS.escape(missed[0].id)}"]`)?.scrollIntoView({ block: 'center' });
   const alias = (memberId: string) => view?.people.find((person) => person.memberId === memberId)?.alias ?? 'Someone';
 
   // Follow new messages unless the reader has scrolled up to older ones.
@@ -31,7 +36,10 @@
     void [view, notes];
     if (following) scrollToEnd();
   });
-  onMount(() => observeViews(timeline, (id, author) => onViewed(id, author)));
+  onMount(() => observeViews(timeline, (id, author) => {
+    seen = new Set(seen).add(id);
+    onViewed(id, author);
+  }));
 
   async function send() {
     if (sending || !draft.trim() || !canSend) return;
@@ -85,6 +93,7 @@
 
 <footer>
   <div class="composer">
+    {#if missed.length}<button class="missed" type="button" onclick={showMissed}>↑ {missed.length === 1 ? 'An earlier message' : `${missed.length} earlier messages`} just arrived</button>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} />
     <p class="promise">End-to-end encrypted. Nothing is saved, anywhere.</p>
@@ -110,7 +119,10 @@
   .note { align-self:center; padding:12px 0 0; font-size:14px; color:var(--mute); }
   .typing { min-height:26px; padding:4px 16px 0; font-size:14px; color:var(--mute); }
   footer { flex:none; padding:0 16px max(14px,env(safe-area-inset-bottom)); }
-  .composer { max-width:720px; margin:0 auto; }
+  .composer { position:relative; max-width:720px; margin:0 auto; }
+  /* The delay skips late messages that are already in view. */
+  .missed { position:absolute; bottom:calc(100% + 8px); left:50%; translate:-50%; white-space:nowrap; padding:8px 16px; border-radius:18px; background:var(--panel); border:1px solid var(--line); color:inherit; font-size:14px; cursor:pointer; animation:appear .5s step-end; }
+  @keyframes appear { from { visibility:hidden; } }
   .error { padding:0 16px 8px; font-size:14px; }
   .promise { margin-top:10px; text-align:center; font-size:13px; color:var(--mute); }
 </style>

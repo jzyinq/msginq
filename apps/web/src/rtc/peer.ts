@@ -97,6 +97,8 @@ export interface PeerSession {
   readonly authenticated: boolean;
   acceptSignal(frame: SignalFrame | RoutedSignal): Promise<void>;
   promoteGuest?(credential: string): Promise<void>;
+  /** The browser's view of the transport, for troubleshooting. */
+  readonly transportState?: string;
   send(frame: DataFrame): boolean;
   close(): void;
 }
@@ -1281,6 +1283,9 @@ export function createPeer(options: PeerOptions): PeerSession {
     },
     get relayVerified() {
       return relayVerified;
+    },
+    get transportState() {
+      return closed ? 'closed' : connection.connectionState;
     },
     get authenticated() {
       return authenticated;

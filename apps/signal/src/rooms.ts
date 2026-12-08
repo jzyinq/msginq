@@ -21,8 +21,9 @@ const boundedTurnValidity = (expiresAt: number, now: number): number =>
   Math.max(1, Math.min(TURN_CREDENTIAL_LIFETIME_MS, Math.floor(expiresAt - now)));
 
 const pendingClaimLifetimeMs = 15_000;
-const reconnectHoldLifetimeMs = 30_000;
-const creatorLeaseLifetimeMs = 30_000;
+// The web client gives up on an absent person after the same time.
+const reconnectHoldLifetimeMs = 3 * 60_000;
+const creatorLeaseLifetimeMs = 3 * 60_000;
 const heartbeatIntervalMs = 5_000;
 const maxSignalBytes = 256 * 1024;
 const maxOpaqueProofBytes = 64 * 1024;

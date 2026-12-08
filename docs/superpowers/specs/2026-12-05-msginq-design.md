@@ -8,6 +8,8 @@ Where this section differs from the rest of the document, this section applies.
 - **One shared link.** A room has a single invite link that admits anyone while the room is open and has space. This stops the creator from learning who used which link, and there are no invite labels. The cost is that a leaked link works until the room ends or the creator chooses **Replace invite link**, which does not affect people already inside.
 - **Claims.** Each joining tab appends a random suffix to the link's invite ID. Signaling and the creator bind that claim to one guest key, so admission, seats, and reconnects work as described below. The invite secret still never reaches signaling.
 - **Refresh.** A guest's link stays in the address bar, so a refresh joins again as a new person without earlier messages. Keys and messages are still never stored. The link is removed from the address bar when the guest leaves or the room ends, but it can remain in browser history. A creator refresh still ends the room, and the browser asks for confirmation first when others are present.
+- **Absence.** Anyone, including the creator, can be disconnected for up to three minutes and still return to the same room. Messages sent meanwhile arrive when they reconnect. After that, a guest's seat is released, or the room ends if the creator is the one missing.
+- **Message order.** The creator numbers each message when assigning its audience, and everyone sorts by that number, so a late message appears in its proper place. The sender passes the number on unsigned, so a dishonest participant could misplace their own messages.
 - **Appearance.** Near-black or white with forest green, following the device setting. The Geist typeface is served with the app.
 
 ## What it’s for

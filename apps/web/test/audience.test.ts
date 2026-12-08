@@ -4,9 +4,9 @@ import { createAudienceAssignments } from '../src/room/audience';
 describe('room audience assignments', () => {
   it('retains the original audience per author and message despite roster changes', () => {
     const assignments = createAudienceAssignments();
-    expect(assignments.assign('author-a', 'id', ['one'])).toEqual(['one']);
-    expect(assignments.assign('author-a', 'id', ['two'])).toEqual(['one']);
-    expect(assignments.assign('author-b', 'id', ['two'])).toEqual(['two']);
+    expect(assignments.assign('author-a', 'id', ['one'])).toEqual({ recipients: ['one'], order: 1 });
+    expect(assignments.assign('author-a', 'id', ['two'])).toEqual({ recipients: ['one'], order: 1 });
+    expect(assignments.assign('author-b', 'id', ['two'])).toEqual({ recipients: ['two'], order: 2 });
   });
 
   it('rejects new assignments at room capacity while replaying old ones', () => {
@@ -15,6 +15,6 @@ describe('room audience assignments', () => {
       assignments.assign('author', `message-${i}`, ['first']);
     }
     expect(() => assignments.assign('other', 'new', ['second'])).toThrow('audience-capacity');
-    expect(assignments.assign('author', 'message-0', ['second'])).toEqual(['first']);
+    expect(assignments.assign('author', 'message-0', ['second'])).toEqual({ recipients: ['first'], order: 1 });
   });
 });
