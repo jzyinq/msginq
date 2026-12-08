@@ -86,7 +86,7 @@ test('messages reach everyone after guests miss each other’s first offers', as
     await pages[1].getByRole('button', { name: 'Room menu' }).click();
     await pages[1].getByText('Connection details').click();
     await expect(pages[1].locator('pre')).toContainText('Messages waiting: 0');
-    expect(await pages[1].locator('pre').innerText()).not.toMatch(/early|#v1|\d+\.\d+\.\d+\.\d+/);
+    expect(await pages[1].locator('pre').innerText()).not.toMatch(/early|#[\w-]{20}|\d+\.\d+\.\d+\.\d+/);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
     throw new Error(`E2E failed at: ${stage}`);

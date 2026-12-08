@@ -12,8 +12,8 @@ const publicJwkFields = new Set([
   'ext',
 ]);
 
-const inviteFields = ['roomId', 'creatorKey', 'inviteId', 'secret'] as const;
-const maxInviteLength = 4096;
+const fingerprintBytes = 16;
+const seedBytes = 16;
 const maxIdentifierBytes = 256;
 
 export interface Identity {
@@ -25,6 +25,14 @@ export interface Identity {
 export interface Invite {
   readonly roomId: string;
   readonly creatorKey: JsonWebKey;
+  readonly inviteId: string;
+  readonly secret: Uint8Array;
+}
+
+/** What an invite link says by itself. The server supplies the rest. */
+export interface InviteLink {
+  /** The start of the creator's key ID, to check the key the server supplies. */
+  readonly fingerprint: Uint8Array;
   readonly inviteId: string;
   readonly secret: Uint8Array;
 }
@@ -409,101 +417,69 @@ export async function importIdentity(input: JsonWebKey): Promise<Identity> {
   return { privateKey, publicKey, keyId: await keyId(publicKey) };
 }
 
-function validateInvite(input: unknown): {
-  roomId: string;
-  creatorKey: JsonWebKey;
-  inviteId: string;
-  secret: Uint8Array;
-} {
-  if (!isRecord(input)) {
-    throw new TypeError('invalid invite');
-  }
-  requireExactKeys(input, inviteFields);
-
-  const roomId = requireIdentifier(input.roomId, 'room ID');
-  const inviteId = requireIdentifier(input.inviteId, 'invite ID');
-  const creatorKey = validatePublicJwk(input.creatorKey);
-  if (!(input.secret instanceof Uint8Array) || input.secret.byteLength !== 32) {
-    throw new TypeError('invite secret must be 32 bytes');
-  }
-
+/**
+ * Derives the two values used while joining from the random part of a link. The
+ * server knows the invite ID, which reveals nothing about the secret.
+ */
+async function deriveInvite(seed: Uint8Array, fingerprint: Uint8Array): Promise<Pick<Invite, 'inviteId' | 'secret'>> {
+  const { subtle } = getCrypto();
+  const key = await subtle.importKey('raw', asBuffer(seed), 'HKDF', false, ['deriveBits']);
+  const derive = async (info: string, bytes: number): Promise<Uint8Array> => new Uint8Array(await subtle.deriveBits({
+    name: 'HKDF', hash: 'SHA-256', salt: asBuffer(fingerprint), info: asBuffer(encodeUtf8(info)),
+  }, key, bytes * 8));
   return {
-    roomId,
-    creatorKey,
-    inviteId,
-    secret: new Uint8Array(input.secret),
+    inviteId: encodeBase64Url(await derive('msginq invite id', 16)),
+    secret: await derive('msginq invite secret', 32),
   };
 }
 
-export function encodeInvite(invite: Invite): string {
-  const validated = validateInvite(invite);
-  const wire = {
-    roomId: validated.roomId,
-    creatorKey: validated.creatorKey,
-    inviteId: validated.inviteId,
-    secret: encodeBase64Url(validated.secret),
+async function fingerprintOf(creatorKey: JsonWebKey): Promise<Uint8Array> {
+  return decodeBase64Url(await keyId(creatorKey)).slice(0, fingerprintBytes);
+}
+
+/** Creates an invite and the link fragment that leads to it. */
+export async function createInvite(
+  roomId: string,
+  creatorKey: JsonWebKey,
+): Promise<{ readonly invite: Invite; readonly fragment: string }> {
+  const fingerprint = await fingerprintOf(creatorKey);
+  const seed = randomBytes(seedBytes);
+  const code = new Uint8Array([...fingerprint, ...seed]);
+  return {
+    invite: {
+      roomId: requireIdentifier(roomId, 'room ID'),
+      creatorKey: validatePublicJwk(creatorKey),
+      ...await deriveInvite(seed, fingerprint),
+    },
+    fragment: `#${encodeBase64Url(code)}`,
   };
-  const fragment = `#v1.${encodeBase64Url(encodeUtf8(JSON.stringify(wire)))}`;
-  if (fragment.length > maxInviteLength) {
-    throw new RangeError('invite is too large');
-  }
-  return fragment;
 }
 
-/**
- * Creates unencoded invite material for a creator-owned room.
- *
- * This helper allocates only opaque invite material. The room owner remains
- * responsible for deciding when to issue it and for calling `encodeInvite`.
- */
-export function createInvite(roomId: string, creatorKey: JsonWebKey): Invite {
-  return validateInvite({
-    roomId,
-    creatorKey,
-    inviteId: encodeBase64Url(randomBytes(16)),
-    secret: randomBytes(32),
-  });
-}
-
-/**
- * Decodes an invite fragment and validates its P-256 point through Web Crypto.
- */
-export async function decodeInvite(fragment: string): Promise<Invite | null> {
+export async function decodeInvite(fragment: string): Promise<InviteLink | null> {
   try {
-    if (
-      typeof fragment !== 'string' ||
-      fragment.length > maxInviteLength ||
-      !/^#v1\.[A-Za-z0-9_-]+$/u.test(fragment)
-    ) {
-      return null;
-    }
-
-    const encoded = fragment.slice('#v1.'.length);
-    const payload = parseJsonUtf8(decodeBase64Url(encoded));
-    if (!isRecord(payload)) {
-      return null;
-    }
-    requireExactKeys(payload, inviteFields);
-
-    const secretText = payload.secret;
-    if (typeof secretText !== 'string') {
-      return null;
-    }
-    const secret = decodeBase64Url(secretText);
-    if (secret.byteLength !== 32) {
-      return null;
-    }
-    const invite = validateInvite({
-      roomId: payload.roomId,
-      creatorKey: payload.creatorKey,
-      inviteId: payload.inviteId,
-      secret,
-    });
-    await validatePublicJwkPoint(invite.creatorKey);
-    return invite;
+    if (typeof fragment !== 'string' || !/^#[A-Za-z0-9_-]{43}$/u.test(fragment)) return null;
+    const code = decodeBase64Url(fragment.slice(1));
+    const fingerprint = code.slice(0, fingerprintBytes);
+    return { fingerprint, ...await deriveInvite(code.slice(fingerprintBytes), fingerprint) };
   } catch {
     return null;
   }
+}
+
+/** Completes a link with what the server says, and rejects any other creator's key. */
+export async function resolveInvite(link: InviteLink, roomId: unknown, creatorKey: unknown): Promise<Invite> {
+  const key = validatePublicJwk(creatorKey);
+  await validatePublicJwkPoint(key);
+  const actual = await fingerprintOf(key);
+  if (link.fingerprint.length !== fingerprintBytes || actual.some((byte, index) => byte !== link.fingerprint[index])) {
+    throw new TypeError('creator key does not match the link');
+  }
+  return {
+    roomId: requireIdentifier(roomId, 'room ID'),
+    creatorKey: key,
+    inviteId: link.inviteId,
+    secret: link.secret,
+  };
 }
 
 export function asBuffer(value: Uint8Array): ArrayBuffer {

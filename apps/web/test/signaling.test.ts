@@ -7,6 +7,7 @@ import {
 import {
   createIdentity,
   createInvite,
+  decodeInvite,
   signFrame,
 } from '@msginq/protocol';
 import { createRoomSession } from '../src/room/session';
@@ -111,7 +112,7 @@ describe('browser signaling adapter', () => {
   it('carries a guest join through the adapter to the authenticated welcome wire', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
-    const invite = createInvite('room-1', creator.publicKey);
+    const { invite, fragment } = await createInvite('room-1', creator.publicKey);
     let peerOptions: PeerOptions | undefined;
     const createPeer = (options: PeerOptions): PeerSession => {
       peerOptions = options;
@@ -144,14 +145,17 @@ describe('browser signaling adapter', () => {
       createPeer,
     });
     const previousSockets = FakeWebSocket.instances.length;
-    const entering = room.enter(invite);
+    const entering = room.enter(await decodeInvite(fragment));
     await vi.waitFor(() =>
       expect(FakeWebSocket.instances.length).toBeGreaterThan(previousSockets),
     );
     const socket = FakeWebSocket.instances.at(-1);
     socket?.open();
+    await vi.waitFor(() => expect(socket?.sent).toHaveLength(1));
+    expect(JSON.parse(socket?.sent[0] ?? '')).toEqual({ type: 'lookup', inviteId: invite.inviteId });
+    socket?.receive({ type: 'invite-found', roomId: invite.roomId, creatorKey: creator.publicKey });
     await entering;
-    expect(JSON.parse(socket?.sent[0] ?? '')).toMatchObject({
+    expect(JSON.parse(socket?.sent[1] ?? '')).toMatchObject({
       type: 'join',
       roomId: invite.roomId,
       inviteId: expect.stringMatching(new RegExp(`^${invite.inviteId}\\..{22}$`)),

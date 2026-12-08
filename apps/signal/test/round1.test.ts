@@ -530,12 +530,17 @@ describe('Task 2 round 1 network budgets', () => {
     await firstClosed;
     expect(first.readyState).toBe(WebSocket.CLOSED);
 
-    const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
-      origin: 'http://chat.example.test',
+    // The server may release the first socket a moment after the client sees it close.
+    const connectAndWait = () => new Promise<boolean>((resolve) => {
+      let opened = false;
+      const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+        origin: 'http://chat.example.test',
+      });
+      third.once('open', () => { opened = true; });
+      third.on('error', () => resolve(false));
+      third.once('close', () => resolve(opened));
     });
-    await new Promise<void>((resolve) => {
-      third.once('close', () => resolve());
-    });
+    await expect.poll(connectAndWait, { timeout: 3_000 }).toBe(true);
   });
 
   it('bounds outbound queues and reclaims a closed socket for churn', async () => {
@@ -561,14 +566,17 @@ describe('Task 2 round 1 network budgets', () => {
     first.send('{');
     await firstClosed;
 
-    const second = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
-      origin: 'http://chat.example.test',
+    const connect = () => new Promise<WebSocket | undefined>((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+        origin: 'http://chat.example.test',
+      });
+      socket.once('open', () => resolve(socket));
+      socket.on('error', () => resolve(undefined));
     });
-    await new Promise<void>((resolve, reject) => {
-      second.once('open', () => resolve());
-      second.once('error', reject);
-    });
+    let second: WebSocket | undefined;
+    await expect.poll(async () => (second = await connect()) !== undefined, { timeout: 3_000 }).toBe(true);
+    if (!second) return;
     second.close();
-    await new Promise<void>((resolve) => second.once('close', () => resolve()));
+    await new Promise<void>((resolve) => second!.once('close', () => resolve()));
   });
 });

@@ -613,6 +613,35 @@ describe('in-memory signaling rooms', () => {
     });
   });
 
+  it('leads from the current invite to its room, and only the creator can change it', async () => {
+    const service = createRoomService({ now: () => 85_000 });
+    const creator = await createIdentity();
+    const creatorSocket = connection('creator-1');
+    const roomId = await authenticate(service, creatorSocket, creator, 'open');
+    const visitor = connection('visitor');
+    const [first, second] = ['a'.repeat(22), 'b'.repeat(22)];
+    const lookup = async (inviteId: string) => {
+      await service.handle(visitor, { type: 'lookup', inviteId });
+      return lastMessage(visitor);
+    };
+    await service.handle(visitor, { type: 'invite', inviteId: first });
+    expect(lastMessage(visitor)).toMatchObject({ type: 'creator-auth-required' });
+    expect(await lookup(first)).toMatchObject({ type: 'invite-unknown' });
+    await service.handle(creatorSocket, { type: 'invite', inviteId: first });
+    expect(await lookup(first)).toMatchObject({ type: 'invite-found', roomId, creatorKey: creator.publicKey });
+    await service.handle(creatorSocket, { type: 'invite', inviteId: second });
+    expect(await lookup(first)).toMatchObject({ type: 'invite-unknown' });
+    const rival = connection('rival');
+    await authenticate(service, rival, await createIdentity(), 'open');
+    await service.handle(rival, { type: 'invite', inviteId: second });
+    expect(lastMessage(rival)).toMatchObject({ type: 'invite-conflict' });
+    expect(await lookup('short')).toMatchObject({ type: 'invalid-frame' });
+    await service.handle(creatorSocket, { type: 'signal', token: await signFrame(creator, {
+      v: 1, type: 'room-end', roomId, creatorKeyId: creator.keyId,
+    }) });
+    expect(await lookup(second)).toMatchObject({ type: 'room-ended' });
+  });
+
   it('keeps admitted guests connected and informed while the creator is away', async () => {
     let now = 90_000;
     const service = createRoomService({ now: () => now });

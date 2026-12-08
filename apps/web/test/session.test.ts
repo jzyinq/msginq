@@ -67,6 +67,8 @@ class FakeSignalingHub implements SignalingAdapter {
   public readonly commands: SignalingCommand[] = [];
   public delayAdmission = false;
   public failCreatorTurn = false;
+  public impostorKey?: JsonWebKey;
+  private readonly knownInvites = new Set<string>();
   private delayedAdmission?: () => void;
 
   public releaseAdmission(): void {
@@ -179,6 +181,14 @@ class FakeSignalingHub implements SignalingAdapter {
         }
         return;
       }
+      case 'lookup':
+        connection.emit(this.knownInvites.has(String(command.inviteId))
+          ? { type: 'invite-found', roomId: this.roomId, creatorKey: this.impostorKey ?? this.creatorIdentity?.publicKey }
+          : { type: 'invite-unknown' });
+        return;
+      case 'invite':
+        this.knownInvites.add(String(command.inviteId));
+        return;
       case 'join': {
         const publicKey = command.publicKey as JsonWebKey;
         const guestKeyId = await keyId(publicKey);
@@ -606,7 +616,7 @@ describe('creator-controlled room sessions', () => {
     await session.enter(null);
     const first = session.invite().url;
     expect(session.invite().url).toBe(first);
-    const second = session.replaceInvite().url;
+    const second = (await session.replaceInvite()).url;
     expect(second).not.toBe(first);
     expect(session.invite().url).toBe(second);
     await session.leave();
@@ -641,6 +651,25 @@ describe('creator-controlled room sessions', () => {
     expect(hub.commands.some((command) => command.type === 'leave')).toBe(true);
     await creator.leave();
   });
+  it('refuses a host key that does not match the link, and unknown links', async () => {
+    const { creator, guest, hub, peers } = await connectedRoom();
+    const link = await decodeInvite(new URL(creator.invite().url).hash);
+    const join = async (invite = link) => {
+      const visitor = createRoomSession(dependencies(await createIdentity(), hub, peers, () => 1000));
+      await visitor.enter(invite);
+      const { state, error } = visitor.view();
+      await visitor.leave();
+      return { state, error };
+    };
+    const joins = hub.commands.filter((command) => command.type === 'join').length;
+    hub.impostorKey = (await createIdentity()).publicKey;
+    expect(await join()).toEqual({ state: 'error', error: 'invite-mismatch' });
+    expect(await join({ ...link!, inviteId: 'unknown' })).toEqual({ state: 'error', error: 'invite-unknown' });
+    expect(hub.commands.filter((command) => command.type === 'join')).toHaveLength(joins);
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('keeps the room open when signaling refuses someone else', async () => {
     const { creator, guest, hub } = await connectedRoom();
     for (const type of ['room-full', 'connection-limit', 'invite-used', 'guest-key-used', 'seat-expired']) {
@@ -885,7 +914,7 @@ describe('creator-controlled room sessions', () => {
   });
   it('publishes the entry state to existing subscribers before asynchronous work', async () => {
     const identity = await createIdentity();
-    const invite = createInvite('room-1', identity.publicKey);
+    const invite = await decodeInvite((await createInvite('room-1', identity.publicKey)).fragment);
     for (const [credential, expected] of [[null, 'creating'], [invite, 'joining']] as const) {
       const session = createRoomSession({ createIdentity: () => new Promise(() => {}), signaling: new FakeSignalingHub() });
       const states: string[] = [];
@@ -1650,9 +1679,9 @@ describe('creator-controlled room sessions', () => {
     peers.overrideWelcome = {
       v: 1,
       type: 'welcome',
-      roomId: invite.roomId,
+      roomId: 'room-1',
       credential: await signFrame(creatorIdentity, {
-        v: 1, type: 'member', roomId: invite.roomId, inviteId: invite.inviteId,
+        v: 1, type: 'member', roomId: 'room-1', inviteId: invite.inviteId,
         guestKeyId: guestIdentity.keyId, memberId: 'other-member',
         alias: 'guest', reservationId: 'reservation-1',
       }),
@@ -1674,13 +1703,16 @@ describe('creator-controlled room sessions', () => {
   it('creates guest admission before a synchronous join challenge can arrive', async () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
-    const invite = createInvite('room-1', creator.publicKey);
+    const { invite, fragment } = await createInvite('room-1', creator.publicKey);
     const sent: SignalingCommand[] = [];
     const listeners = new Set<(message: SignalingMessage) => void>();
     const closeListeners = new Set<() => void>();
     const connection: SignalingConnection = {
       async send(command): Promise<void> {
         sent.push(command);
+        if (command.type === 'lookup') {
+          for (const listener of [...listeners]) listener({ type: 'invite-found', roomId: 'room-1', creatorKey: creator.publicKey });
+        }
         if (command.type !== 'join') return;
         const challenge = {
           v: 1 as const,
@@ -1718,7 +1750,7 @@ describe('creator-controlled room sessions', () => {
       identity: guest,
     });
 
-    await session.enter(invite);
+    await session.enter(await decodeInvite(fragment));
 
     await vi.waitFor(() =>
       expect(sent.some((command) => command.type === 'proof')).toBe(true),

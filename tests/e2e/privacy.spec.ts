@@ -53,8 +53,9 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await Promise.all(contexts.map(monitor));
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
     fragment = new URL(await openRoom(host, baseURL!, opener)).hash;
-    secret = JSON.parse(Buffer.from(fragment.slice(4), 'base64url').toString()).secret;
-    expect(secret).toBeTruthy();
+    expect(fragment).toHaveLength(44);
+    // The random half of the link. The other half is a fingerprint of a public key.
+    secret = fragment.slice(24);
     const response = await request.get(`${baseURL}/${fragment}`);
     expect(response.ok()).toBe(true);
     await guest.goto(`${baseURL}/${fragment}`);

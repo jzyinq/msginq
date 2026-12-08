@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createIdentity,
-  decodeInvite,
   signFrame,
   verifyFrame,
 } from '@msginq/protocol';
@@ -20,7 +19,7 @@ describe('invite admission', () => {
       isAuthenticatedRelay: () => true,
     }));
     const decode = async () => {
-      const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+      const invite = (await admission.createInvite()).invite;
       if (!invite) throw new Error('invite did not decode');
       return invite;
     };
@@ -50,7 +49,7 @@ describe('invite admission', () => {
 
   it('bounds unfinished join attempts', async () => {
     const admission = createAdmission(await creatorOptions(await createIdentity()));
-    const link = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const link = (await admission.createInvite()).invite;
     const guest = await createIdentity();
     const attempts = Array.from({ length: 65 }, (_, index) =>
       admission.issueChallenge(`${link!.inviteId}.${index}`, guest.keyId, `socket-${index}`));
@@ -62,7 +61,7 @@ describe('invite admission', () => {
     const guest = await createIdentity();
     const options = await creatorOptions(creator, { openingMessage: '\r' });
     const admission = createAdmission(options);
-    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const invite = (await admission.createInvite()).invite;
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
@@ -75,7 +74,7 @@ describe('invite admission', () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
     const admission = createAdmission(await creatorOptions(creator));
-    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const invite = (await admission.createInvite()).invite;
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
@@ -90,7 +89,7 @@ describe('invite admission', () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
     const admission = createAdmission(await creatorOptions(creator));
-    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const invite = (await admission.createInvite()).invite;
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
@@ -124,7 +123,7 @@ describe('invite admission', () => {
     const admission = createAdmission(await creatorOptions(creator, {
       isAuthenticatedRelay: () => ready,
     }));
-    const invite = await decodeInvite(new URL(admission.createInvite().url).hash);
+    const invite = (await admission.createInvite()).invite;
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
@@ -155,8 +154,7 @@ describe('invite admission', () => {
     const otherCreator = await createIdentity();
     const guest = await createIdentity();
     const creatorAdmission = createAdmission(await creatorOptions(creator));
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
 
@@ -200,8 +198,7 @@ describe('invite admission', () => {
         isAuthenticatedRelay: () => relayAuthenticated,
       }),
     );
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
 
@@ -255,8 +252,7 @@ describe('invite admission', () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
     const creatorAdmission = createAdmission(await creatorOptions(creator));
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
 
@@ -305,8 +301,7 @@ describe('invite admission', () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
     const creatorAdmission = createAdmission(await creatorOptions(creator));
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({
@@ -351,8 +346,7 @@ describe('invite admission', () => {
         },
       }),
     );
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({
@@ -400,8 +394,7 @@ describe('invite admission', () => {
         },
       }),
     );
-    const inviteLink = creatorAdmission.createInvite();
-    const invite = await decodeInvite(new URL(inviteLink.url).hash);
+    const { invite } = await creatorAdmission.createInvite();
     expect(invite).not.toBeNull();
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({

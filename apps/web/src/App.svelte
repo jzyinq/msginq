@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { decodeInvite, type Invite } from '@msginq/protocol';
+  import { decodeInvite, type InviteLink } from '@msginq/protocol';
   import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColor } from './ui/avatar';
@@ -36,7 +36,7 @@
   let lastDetails: RoomDiagnostics | undefined;
   let returning = $state(loadRoom() !== null);
   let hostAway = $state(false);
-  let invite = $state.raw<Invite | null>(null);
+  let invite = $state.raw<InviteLink | null>(null);
   let inviteHash = '';
   let attempt = 0;
   let unsubscribe: (() => void) | undefined;
@@ -212,8 +212,8 @@
   }
 
   async function copyInvite(replace = false) {
-    const url = openRoom().then((room) => {
-      if (replace) link = room.replaceInvite().url;
+    const url = openRoom().then(async (room) => {
+      if (replace) link = (await room.replaceInvite()).url;
       return link;
     });
     const done = copyText(url);
@@ -251,7 +251,7 @@
   // Long enough for the server to notice that the host's phone has gone quiet.
   const joinTimeoutMs = 35_000;
 
-  async function join(next: Invite) {
+  async function join(next: InviteLink) {
     invite = next;
     screen = 'joining';
     const room = connect(guestChanged);

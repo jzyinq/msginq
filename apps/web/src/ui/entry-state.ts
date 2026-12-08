@@ -17,9 +17,15 @@ export function entryFailure(state: RoomState, error?: string): EntryFailure {
   if (error === 'turn-unavailable') {
     return { title: 'Can’t connect right now', message: 'A service the room needs is unavailable. Try again in a moment.', retry: true };
   }
+  if (error === 'invite-unknown') {
+    return { title: 'This link no longer works', message: 'The room has ended, or the host replaced the link. Ask them for a new one.', retry: false };
+  }
+  if (error === 'invite-mismatch') {
+    return { title: 'This link can’t be trusted', message: 'The server’s answer doesn’t match the link, so you weren’t connected. Ask the host for a new one.', retry: false };
+  }
   return {
     title: 'Couldn’t get in',
-    message: 'The host may be offline, or this link may have been replaced. Try again, or ask for the current link.',
+    message: 'The host may be offline. Try again, or ask for a new link.',
     retry: true,
   };
 }

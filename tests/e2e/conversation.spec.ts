@@ -179,7 +179,7 @@ test('one click copies the shared link, and a replaced link stops working', asyn
     await expect(host.getByText('still here')).toBeVisible();
     stage = 'old link is refused';
     await late.goto(link);
-    await expect(late.getByRole('heading', { name: 'Couldn’t get in' })).toBeVisible({ timeout: 40000 });
+    await expect(late.getByRole('heading', { name: 'This link no longer works' })).toBeVisible();
     stage = 'new link works';
     await late.goto(replacement);
     await expect.poll(() => names(host), { timeout: 30000 }).toHaveLength(3);

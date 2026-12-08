@@ -111,6 +111,14 @@ export type SignalCommand =
       readonly type: 'refresh';
     }
   | {
+      readonly type: 'invite';
+      readonly inviteId: string;
+    }
+  | {
+      readonly type: 'lookup';
+      readonly inviteId: string;
+    }
+  | {
       readonly type: 'closing';
     }
   | {
@@ -214,6 +222,8 @@ interface RoomState {
   readonly createdAt: number;
   status: RoomStatus;
   accepting: boolean;
+  /** The current invite link's public half. */
+  inviteId?: string;
   creatorConnectionId?: string;
   creatorLeaseExpiresAt: number;
   readonly guestClaims: Map<string, GuestClaim>;
@@ -237,6 +247,7 @@ interface RoomTombstone {
   readonly roomId: string;
   readonly creatorKeyId: string;
   readonly endedAt: number;
+  readonly inviteId?: string;
   readonly expiresAt: number;
 }
 
@@ -345,6 +356,9 @@ class InMemoryRoomService implements RoomService {
   private readonly rooms = new Map<string, RoomState>();
 
   private readonly sockets = new Map<string, SocketState>();
+
+  /** Leads from an invite ID to its room. */
+  private readonly invites = new Map<string, RoomState>();
 
   private readonly endedRooms = new Map<string, RoomTombstone>();
 
@@ -508,6 +522,12 @@ class InMemoryRoomService implements RoomService {
             return;
           case 'refresh':
             this.refresh(state, input);
+            return;
+          case 'invite':
+            this.registerInvite(state, input);
+            return;
+          case 'lookup':
+            this.lookUpInvite(state, input);
             return;
           case 'closing':
             requireExactKeys(input as unknown as Record<string, unknown>, ['type']);
@@ -1063,6 +1083,43 @@ class InMemoryRoomService implements RoomService {
       'join',
       state.publicKey,
     );
+  }
+
+  private inviteIdOf(input: SignalInput): string {
+    const command = input as unknown as Record<string, unknown>;
+    requireExactKeys(command, ['type', 'inviteId']);
+    const inviteId = requireText(command.inviteId, 'invite ID');
+    return /^[A-Za-z0-9_-]{22}$/u.test(inviteId) ? inviteId : invalid('invalid invite ID');
+  }
+
+  /** The creator's current link replaces any earlier one. */
+  private registerInvite(state: SocketState, input: SignalInput): void {
+    const inviteId = this.inviteIdOf(input);
+    const room = state.roomId ? this.rooms.get(state.roomId) : undefined;
+    if (!room || !state.authenticated || room.creatorConnectionId !== state.connectionId) {
+      this.sendError(state, 'creator-auth-required', state.roomId);
+      return;
+    }
+    if ((this.invites.get(inviteId) ?? room) !== room) {
+      this.sendError(state, 'invite-conflict', room.roomId);
+      return;
+    }
+    if (room.inviteId) this.invites.delete(room.inviteId);
+    room.inviteId = inviteId;
+    this.invites.set(inviteId, room);
+  }
+
+  private lookUpInvite(state: SocketState, input: SignalInput): void {
+    const inviteId = this.inviteIdOf(input);
+    const room = this.invites.get(inviteId);
+    if (room) {
+      this.send(state.connection, copyMessage('invite-found', {
+        roomId: room.roomId, creatorKey: cloneKey(room.creatorKey),
+      }));
+      return;
+    }
+    const ended = [...this.endedRooms.values()].find((tombstone) => tombstone.inviteId === inviteId);
+    this.sendError(state, ended ? 'room-ended' : 'invite-unknown', ended?.roomId);
   }
 
   private issueChallenge(
@@ -2250,7 +2307,9 @@ class InMemoryRoomService implements RoomService {
     room.status = 'ended';
     room.accepting = false;
     this.rooms.delete(room.roomId);
+    if (room.inviteId) this.invites.delete(room.inviteId);
     this.endedRooms.set(room.roomId, {
+      ...(room.inviteId ? { inviteId: room.inviteId } : {}),
       roomId: room.roomId,
       creatorKeyId: room.creatorKeyId,
       endedAt: nowMs,

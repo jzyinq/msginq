@@ -6,6 +6,7 @@ import {
   keyId,
   maxMessageOrder,
   maxSyncKnown,
+  resolveInvite,
   signFrame,
   validateChatText,
   validateOpeningMessage,
@@ -15,6 +16,7 @@ import {
   type DataFrame,
   type Identity,
   type Invite,
+  type InviteLink,
   type MemberFrame,
   type RosterDataFrame,
   type RosterFrame,
@@ -134,6 +136,7 @@ export interface SavedRoom {
   readonly role: 'creator' | 'guest';
   readonly roomId: string;
   readonly key: JsonWebKey;
+  readonly creatorKey: JsonWebKey;
   /** The creator's invite link. */
   readonly link?: string;
   /** A guest's claim ID and membership. */
@@ -180,14 +183,14 @@ export interface RoomDiagnostics {
 }
 
 export interface RoomSession {
-  enter(invite: Invite | null): Promise<void>;
+  enter(invite: InviteLink | null): Promise<void>;
   /** Returns to a room after a reload. A guest also needs the invite it used. */
-  restore(saved: SavedRoom, invite: Invite | null): Promise<void>;
+  restore(saved: SavedRoom, invite: InviteLink | null): Promise<void>;
   subscribe(listener: (state: RoomView) => void): () => void;
   /** The room's shared link. */
   invite(): { url: string };
   /** Stops the current link from admitting people and returns a new one. */
-  replaceInvite(): { url: string };
+  replaceInvite(): Promise<{ url: string }>;
   leave(): Promise<void>;
   /** Tells the server, synchronously, that the page is being closed or reloaded. */
   closing(): void;
@@ -441,6 +444,8 @@ function createRoomSessionInternal(
   // Set once a guest may have received the opening message.
   let openingSealed = false;
   let inviteUrl: string | undefined;
+  // What the server needs to lead guests from the current link to this room.
+  let currentInviteId: string | undefined;
   let view: RoomView = {
     state: 'idle',
     role: null,
@@ -593,6 +598,7 @@ function createRoomSessionInternal(
       role,
       roomId,
       key: savedKey,
+      creatorKey: creatorPublicKey()!,
       ...(role === 'creator' ? { link: inviteUrl } : {
         claim: invite?.inviteId, credential: participants.get(identity?.keyId ?? '')?.credential,
       }),
@@ -804,6 +810,7 @@ function createRoomSessionInternal(
     openingTranscriptAdded = false;
     openingSealed = false;
     inviteUrl = undefined;
+    currentInviteId = undefined;
     role = null;
     view = {
       state: 'ended',
@@ -2350,6 +2357,48 @@ function createRoomSessionInternal(
     }
   };
 
+  const registerInvite = async (): Promise<void> => {
+    // After an outage, the link is registered again when the room resumes.
+    await signaling?.send({ type: 'invite', inviteId: currentInviteId }).catch(() => {});
+  };
+
+  const makeInvite = async (): Promise<string> => {
+    const epoch = roomEpoch;
+    const created = await admission!.createInvite();
+    if (epoch !== roomEpoch) throw new Error('room-ended');
+    inviteUrl = created.url;
+    currentInviteId = created.invite.inviteId;
+    save();
+    await registerInvite();
+    return created.url;
+  };
+
+  /** Asks the server which room a link leads to, and checks the answer. */
+  const lookUpInvite = (connection: SignalingConnection, link: InviteLink): Promise<Invite | undefined> =>
+    new Promise((resolve, reject) => {
+      const unsubscribe = connection.subscribe((message) => {
+        const found = isMessageType(message, 'invite-found');
+        if (!found && !['invite-unknown', 'room-ended', 'rate-limited'].includes(String(message.type))) return;
+        unsubscribe();
+        if (found) {
+          resolveInvite(link, message.roomId, message.creatorKey)
+            .then(resolve, () => {
+              setState('error', 'invite-mismatch');
+              resolveEnter();
+              resolve(undefined);
+            });
+          return;
+        }
+        // The message handler reports an ended room.
+        if (isMessageType(message, 'invite-unknown')) {
+          setState('error', 'invite-unknown');
+          resolveEnter();
+        }
+        resolve(undefined);
+      });
+      connection.send({ type: 'lookup', inviteId: link.inviteId }).catch(reject);
+    });
+
   const handleSignal = async (message: SignalingMessage): Promise<void> => {
     const epoch = roomEpoch;
     const socket = signaling;
@@ -2459,6 +2508,11 @@ function createRoomSessionInternal(
         });
       }
       createMeshForRole();
+      if (inviteUrl) void registerInvite();
+      else {
+        await makeInvite();
+        if (!isCurrent()) return;
+      }
       if (!resumed) {
         addOpeningTranscript(identity.keyId, openingMessage);
       } else {
@@ -3044,7 +3098,7 @@ function createRoomSessionInternal(
     }
   };
 
-  const enter = (nextInvite: Invite | null): Promise<void> => {
+  const enter = (nextInvite: InviteLink | null): Promise<void> => {
     if (view.state !== 'idle' && view.state !== 'ended') {
       return Promise.reject(new Error('room session is already active'));
     }
@@ -3073,12 +3127,8 @@ function createRoomSessionInternal(
       typingMembers: [],
     };
     role = nextInvite ? 'guest' : 'creator';
-    // A claim of its own keeps guests who share the link apart.
-    const claim = nextInvite
-      ? { ...nextInvite, inviteId: `${nextInvite.inviteId}.${randomIdentifier()}` }
-      : undefined;
-    invite = claim;
-    roomId = nextInvite?.roomId;
+    invite = undefined;
+    roomId = undefined;
     iceServers = [...initialIceServers];
     publish(view.state);
     void (async () => {
@@ -3090,9 +3140,7 @@ function createRoomSessionInternal(
       identity = currentIdentity;
       if (dependencies.onSave) savedKey = await exportIdentity(currentIdentity);
       if (epoch !== roomEpoch) return;
-      const currentCreatorKeyId = nextInvite ? await keyId(nextInvite.creatorKey) : undefined;
-      if (epoch !== roomEpoch) return;
-      creatorKeyId = currentCreatorKeyId;
+      creatorKeyId = undefined;
       let connection: SignalingConnection;
       try {
         connection = await connectSignaling(epoch);
@@ -3103,7 +3151,16 @@ function createRoomSessionInternal(
         return;
       }
       if (epoch !== roomEpoch) return;
-      if (claim) {
+      if (nextInvite) {
+        const resolved = await lookUpInvite(connection, nextInvite);
+        if (epoch !== roomEpoch || !resolved) return;
+        // A claim of its own keeps guests who share the link apart.
+        const claim = { ...resolved, inviteId: `${resolved.inviteId}.${randomIdentifier()}` };
+        const currentCreatorKeyId = await keyId(resolved.creatorKey);
+        if (epoch !== roomEpoch) return;
+        invite = claim;
+        roomId = resolved.roomId;
+        creatorKeyId = currentCreatorKeyId;
         admission = createAdmission({
           role: 'guest',
           identity: currentIdentity,
@@ -3136,13 +3193,12 @@ function createRoomSessionInternal(
     return ready;
   };
 
-  const restore = async (saved: SavedRoom, nextInvite: Invite | null): Promise<void> => {
+  const restore = async (saved: SavedRoom, nextInvite: InviteLink | null): Promise<void> => {
     if (view.state !== 'idle' && view.state !== 'ended') throw new Error('room session is already active');
     const creator = saved.role === 'creator';
-    const link = creator && saved.link ? await decodeInvite(new URL(saved.link).hash) : nextInvite;
-    if (!link || link.roomId !== saved.roomId || (!creator && (!saved.claim || !saved.credential))) {
-      throw new Error('saved room is unusable');
-    }
+    const decoded = creator && saved.link ? await decodeInvite(new URL(saved.link).hash) : nextInvite;
+    if (!decoded || (!creator && (!saved.claim || !saved.credential))) throw new Error('saved room is unusable');
+    const link = await resolveInvite(decoded, saved.roomId, saved.creatorKey);
     const epoch = ++roomEpoch;
     const restoredIdentity = await importIdentity(saved.key);
     const restoredCreatorKeyId = await keyId(link.creatorKey);
@@ -3188,6 +3244,7 @@ function createRoomSessionInternal(
       });
     } else {
       inviteUrl = saved.link;
+      currentInviteId = link.inviteId;
       restoredLink = link;
     }
     for (const { member, credential, publicKey, left } of members) {
@@ -3275,17 +3332,14 @@ function createRoomSessionInternal(
       if (role !== 'creator' || !admission) {
         throw new Error('only the creator can create invitations');
       }
-      inviteUrl ??= admission.createInvite().url;
-      save();
+      if (!inviteUrl) throw new Error('the room is not open yet');
       return { url: inviteUrl };
     },
-    replaceInvite() {
+    async replaceInvite() {
       if (role !== 'creator' || !admission) {
         throw new Error('only the creator can create invitations');
       }
-      inviteUrl = admission.createInvite().url;
-      save();
-      return { url: inviteUrl };
+      return { url: await makeInvite() };
     },
     restore,
     closing() {

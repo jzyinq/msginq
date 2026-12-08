@@ -1,6 +1,5 @@
 import {
   createInvite as createInviteMaterial,
-  encodeInvite,
   parseData,
   proveInvite,
   signFrame,
@@ -72,7 +71,7 @@ export interface Admission {
    * "." and a random suffix. One link can therefore admit several people while
    * signaling and the creator still bind each claim to a single guest key.
    */
-  createInvite(): { url: string };
+  createInvite(): Promise<{ url: string; invite: Invite }>;
   acceptProof(proof: string): Promise<ReservationResult>;
   commit(
     inviteId: string,
@@ -206,14 +205,15 @@ export function createAdmission(options: AdmissionOptions): Admission {
   const challengeAttempts = new Map<string, Promise<string>>();
   const serial = { mutation: Promise.resolve() };
 
-  const createInvite = (): { url: string } => {
+  const createInvite = async (): Promise<{ url: string; invite: Invite }> => {
     ensureCreator(options.role);
-    link = createInviteMaterial(roomId, options.identity.publicKey);
+    const { invite, fragment } = await createInviteMaterial(roomId, options.identity.publicKey);
+    link = invite;
     for (const [claimId, state] of claims) {
       if (!state.committedGuestKeyId) claims.delete(claimId);
     }
     const base = withoutFragment(options.baseUrl ?? defaultBaseUrl);
-    return { url: `${base}${encodeInvite(link)}` };
+    return { url: `${base}${fragment}`, invite };
   };
 
   const openClaim = (claimId: string, guestKeyId: string): InviteState => {

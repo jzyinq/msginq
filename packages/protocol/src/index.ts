@@ -2,12 +2,12 @@ export {
   createInvite,
   createIdentity,
   decodeInvite,
-  encodeInvite,
   exportIdentity,
   importIdentity,
   keyId,
+  resolveInvite,
 } from './invite';
-export type { Identity, Invite } from './invite';
+export type { Identity, Invite, InviteLink } from './invite';
 
 export {
   maxMessageOrder,
