@@ -5,6 +5,29 @@ room's one shared link, and the room ends when its creator leaves. Messages trav
 authenticated, end-to-end encrypted WebRTC data channels. All connections go
 through TURN, keeping participants' IP addresses private from each other.
 
+## How it works
+
+- **Links.** An invite link is `https://msg.inq.pm/#` plus 43 characters: a
+  fingerprint of the creator's public key and a random seed. Browsers derive an
+  invite ID and a secret from the seed. Signaling only ever sees the invite ID,
+  so it can neither join a room nor pose as its creator. **Replace invite link**
+  stops the old one working at once.
+- **Admission.** Only the creator's tab admits people. It checks each guest's
+  proof of the invite secret and signs their membership, which signaling and
+  the other members verify against the creator's key.
+- **Messages.** Members sign every WebRTC offer and answer, so signaling cannot
+  slip itself into a connection. Authors sign each message together with its
+  audience, and members pass messages on to others in that audience. The
+  creator numbers messages; everyone sorts by that number.
+- **Absence and refresh.** A tab keeps its keys and membership, never messages,
+  in session storage, so a refresh returns to the same room as the same person.
+  The others send back what it missed. Anyone can be unreachable for up to 30
+  minutes. A closed page has 30 seconds to come back, after which a guest's seat
+  is released, or the room ends if it was the creator's.
+- **Trust.** Signaling knows who holds a seat and can disrupt a room, but cannot
+  read or forge messages. TURN sees connection addresses and timing. Everyone
+  trusts the code served by msg.inq.pm.
+
 ## Local development
 
 Use Node.js 22.12 or later, npm, and Docker Engine on Linux. From the repository
@@ -37,8 +60,8 @@ npm run test:e2e
 ```
 
 The browser suite starts and cleans up its own coturn, signaling, and web
-services. It uses Google Chrome at `/usr/bin/google-chrome` by default; set
-`CHROME_PATH` to an alternative Chromium executable if needed.
+services. Before its first run, download its browser with
+`npx playwright install chromium`. See [the browser tests](tests/e2e/README.md).
 
 ## Production
 

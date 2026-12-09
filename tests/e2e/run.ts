@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { createServer } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { preview } from 'vite';
 import { createSignalServer } from '../../apps/signal/src/index';
 import { createCloudflareTurnIssuer } from '../../apps/signal/src/turn';
+import { freePort, startCoturn } from '../../scripts/coturn.mjs';
 
 const turnMode = process.env.MSGINQ_E2E_TURN;
 if (turnMode !== undefined && turnMode !== 'cloudflare' && turnMode !== 'cloudflare-tls') {
@@ -17,14 +17,6 @@ const tlsOnly = turnMode === 'cloudflare-tls';
 const childEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => key !== 'TURN_KEY_ID' && key !== 'TURN_KEY_API_TOKEN'),
 ) as NodeJS.ProcessEnv;
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as { port: number }).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
 
 const name = `msginq-e2e-${randomBytes(8).toString('hex')}`;
 const secret = randomBytes(32).toString('hex');
@@ -44,8 +36,8 @@ process.on('SIGTERM', interrupt);
 try {
   const build = spawnSync('npm', ['run', 'build', '--workspace', '@msginq/web'], { stdio: 'inherit', env: childEnv });
   if (build.status !== 0) throw new Error('Web build failed');
-  const signalPort = await freePort();
-  const webPort = await freePort();
+  const signalPort = await freePort('127.0.0.1');
+  const webPort = await freePort('127.0.0.1');
   if (hosted) {
     const keyId = process.env.TURN_KEY_ID;
     const keySecret = process.env.TURN_KEY_API_TOKEN;
@@ -61,21 +53,12 @@ try {
       }));
     } });
   } else {
-    const turnPort = await freePort();
-    // Host networking is needed so relay addresses are loopback addresses, not
-    // unreachable Docker bridge addresses. Bind both listener and relay to loopback.
-    const run = spawnSync('docker', [
-      'run', '-d', '--rm', '--name', name, '--label', `msginq.e2e=${name}`,
-      '--label', `com.docker.compose.project=${name}`,
-      '--network', 'host', '-v', `${process.cwd()}/deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro`,
-      'coturn/coturn:4.6.3',
-      '-c', '/etc/coturn/turnserver.conf',
-      `--listening-port=${turnPort}`, '--min-port=49152', '--max-port=65535',
-      '--realm=msginq-e2e.invalid', '--use-auth-secret', `--static-auth-secret=${secret}`,
-      '--allow-loopback-peers', '--no-cli', '--no-tls', '--no-dtls',
-      '--no-multicast-peers', '--no-stdout-log',
-    ], { stdio: 'ignore', env: childEnv });
-    if (run.status !== 0) throw new Error('Could not start local coturn container');
+    const turnPort = await freePort('127.0.0.1');
+    const started = startCoturn({
+      name, label: `msginq.e2e=${name}`, listeningIp: '127.0.0.1', port: turnPort, secret,
+      realm: 'msginq-e2e.invalid', log: false,
+    });
+    if (!started) throw new Error('Could not start local coturn container');
     containerCreated = true;
     signal = createSignalServer({ origin: `http://127.0.0.1:${webPort}`, turn: {
       urls: `turn:127.0.0.1:${turnPort}?transport=udp`, sharedSecret: secret,

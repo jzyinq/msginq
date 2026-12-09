@@ -3,12 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
-    }
-  },
   "dependencies": {
     "@fontsource/chakra-petch": "^5.3.1",
     "@fontsource/workbench": "^5.3.1",

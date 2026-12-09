@@ -178,3 +178,85 @@ describe('signaling terminal transport', () => {
     }
   });
 });
+
+describe('signaling network budgets', () => {
+  it('bounds total sockets, pre-authentication lifetime and invalid-json work', async () => {
+    const signal = createSignalServer({
+      origin: 'http://chat.example.test',
+      maxConnections: 1,
+      preAuthLifetimeMs: 25,
+      maxInboundMessagesPerWindow: 2,
+    });
+    servers.push(signal);
+    const address = await signal.listen(0, '127.0.0.1');
+    const first = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+      origin: 'http://chat.example.test',
+    });
+    const firstClosed = new Promise<void>((resolve) => { first.once('close', () => resolve()); });
+    await new Promise<void>((resolve, reject) => {
+      first.once('open', () => resolve());
+      first.once('error', reject);
+    });
+    const second = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+      origin: 'http://chat.example.test',
+    });
+    await new Promise<void>((resolve) => {
+      second.once('close', () => resolve());
+      second.once('error', () => resolve());
+    });
+    first.send('{');
+    first.send('{');
+    first.send('{');
+    await firstClosed;
+    expect(first.readyState).toBe(WebSocket.CLOSED);
+
+    // The server may release the first socket a moment after the client sees it close.
+    const connectAndWait = () => new Promise<boolean>((resolve) => {
+      let opened = false;
+      const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+        origin: 'http://chat.example.test',
+      });
+      third.once('open', () => { opened = true; });
+      third.on('error', () => resolve(false));
+      third.once('close', () => resolve(opened));
+    });
+    await expect.poll(connectAndWait, { timeout: 3_000 }).toBe(true);
+  });
+
+  it('bounds outbound queues and reclaims a closed socket for churn', async () => {
+    const signal = createSignalServer({
+      origin: 'http://chat.example.test',
+      maxConnections: 1,
+      maxOutboundBytes: 1,
+      preAuthLifetimeMs: 1_000,
+    });
+    servers.push(signal);
+    const address = await signal.listen(0, '127.0.0.1');
+    const first = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+      origin: 'http://chat.example.test',
+    });
+    await new Promise<void>((resolve, reject) => {
+      first.once('open', () => resolve());
+      first.once('error', reject);
+    });
+    const firstClosed = new Promise<void>((resolve) => {
+      first.once('close', () => resolve());
+      first.once('error', () => resolve());
+    });
+    first.send('{');
+    await firstClosed;
+
+    const connect = () => new Promise<WebSocket | undefined>((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+        origin: 'http://chat.example.test',
+      });
+      socket.once('open', () => resolve(socket));
+      socket.on('error', () => resolve(undefined));
+    });
+    let second: WebSocket | undefined;
+    await expect.poll(async () => (second = await connect()) !== undefined, { timeout: 3_000 }).toBe(true);
+    if (!second) return;
+    second.close();
+    await new Promise<void>((resolve) => second!.once('close', () => resolve()));
+  });
+});

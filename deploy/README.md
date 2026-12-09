@@ -63,22 +63,6 @@ To replace the TURN key, run `configure.sh` on the server again, then
 - Signaling accepts connections only from the exact app origin, and production
   mode accepts only Cloudflare TURN.
 
-## Local invocation
-
-Use explicit local coturn settings only when intentionally starting the
-development service. Keep `.env.cloudflare.local` ignored and never paste its
-contents into commands, logs, reports, or source control. Load it only for an
-explicit local run:
-
-```sh
-node --env-file=.env.cloudflare.local --import tsx apps/signal/src/main.ts
-```
-
-For coturn development, set `TURN_LOCAL_URLS` (comma-separated TURN URLs) and
-`TURN_LOCAL_SHARED_SECRET` instead. Do not set these alongside Cloudflare
-settings. The listener binds to `127.0.0.1` by default; local origin defaults to
-`http://localhost:5173`.
-
 ## Release checks on target browsers and networks
 
 - On desktop Safari and physical mobile devices, open a fresh invite, confirm

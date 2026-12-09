@@ -206,8 +206,6 @@ export interface RosterFrame {
   readonly members: readonly RosterMemberFrame[];
 }
 
-export type RosterUpdateFrame = RosterFrame;
-
 export interface RosterDataFrame {
   readonly v: 1;
   readonly type: 'roster';
@@ -216,8 +214,6 @@ export interface RosterDataFrame {
   readonly revision: number;
   readonly credential: string;
 }
-
-export type RosterUpdateDataFrame = RosterDataFrame;
 
 export interface GuestLeaveFrame {
   readonly v: 1;
@@ -1012,9 +1008,8 @@ function parseJoinProof(
   };
 }
 
-async function hmac(
+async function hmacKey(
   secret: Uint8Array,
-  data: Uint8Array,
   usage: 'sign' | 'verify',
 ): Promise<CryptoKey> {
   if (secret.byteLength !== 32) {
@@ -1064,7 +1059,7 @@ export async function proveInvite(
   );
   requireCompactTokenSize(hs256Header, payloadSegment, 32);
   const signingInput = encodeUtf8(`${hs256Header}.${payloadSegment}`);
-  const key = await hmac(secret, signingInput, 'sign');
+  const key = await hmacKey(secret, 'sign');
   const signature = new Uint8Array(
     await getCrypto().subtle.sign('HMAC', key, asBuffer(signingInput)),
   );
@@ -1100,7 +1095,7 @@ export async function verifyInviteProof(
       return false;
     }
 
-    const key = await hmac(secret, parsed.compact.signingInput, 'verify');
+    const key = await hmacKey(secret, 'verify');
     return await getCrypto().subtle.verify(
       'HMAC',
       key,

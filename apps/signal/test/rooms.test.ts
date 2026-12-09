@@ -6,51 +6,15 @@ import {
   type Identity,
 } from '@msginq/protocol';
 
-import {
-  createRoomService,
-  type Connection,
-  type SignalCommand,
-} from '../src/rooms';
-
-interface TestConnection extends Connection {
-  readonly sent: unknown[];
-  readonly closed: { code?: number; reason?: string }[];
-}
-
-function connection(id: string): TestConnection {
-  const sent: unknown[] = [];
-  const closed: { code?: number; reason?: string }[] = [];
-  return {
-    id,
-    sent,
-    closed,
-    send(message) {
-      sent.push(message);
-    },
-    close(code, reason) {
-      closed.push({ code, reason });
-    },
-  };
-}
+import { createRoomService, type SignalCommand } from '../src/rooms';
+import { connection, messagesOf, type TestConnection } from './helpers';
 
 function lastMessage(connection: TestConnection): Record<string, unknown> {
   // Presence lists follow other replies and have tests of their own.
-  const message = connection.sent.filter((item) => (item as { type?: string }).type !== 'presence').at(-1);
+  const message = connection.sent.filter((item) => item.type !== 'presence').at(-1);
   expect(message).toBeTruthy();
   expect(typeof message).toBe('object');
   return message as Record<string, unknown>;
-}
-
-function messagesOf(
-  connection: TestConnection,
-  type: string,
-): Record<string, unknown>[] {
-  return connection.sent.filter(
-    (message): message is Record<string, unknown> =>
-      typeof message === 'object' &&
-      message !== null &&
-      (message as Record<string, unknown>).type === type,
-  );
 }
 
 async function authenticate(

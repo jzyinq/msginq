@@ -4,16 +4,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
-import { connect, createServer, isIPv4 } from 'node:net';
+import { connect, isIPv4 } from 'node:net';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { freePort, startCoturn } from './coturn.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const root = join(dirname(script), '..');
 const containerLabel = `msginq.dev=${root}`;
 const processMarker = `MSGINQ_DEV_ROOT=${root}`;
-const coturnImage = 'coturn/coturn:4.6.3';
 const children = [];
 let container;
 let stopping = false;
@@ -45,14 +45,6 @@ function canConnect(port, host) {
     };
     socket.once('connect', () => finish(true)).once('error', () => finish(false));
   });
-}
-
-async function freePort(host) {
-  const server = createServer();
-  await new Promise((resolve, reject) => server.once('error', reject).listen(0, host, resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 async function waitFor(name, ready) {
@@ -93,20 +85,17 @@ function dockerBridgeAddress() {
   return address;
 }
 
-function startCoturn(name, host, port, secret) {
+function startLocalCoturn(name, host, port, secret) {
   // The web port is free, so a container with this name is left from a crash.
   spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
   container = name;
   // Relay sockets stay on loopback, because Docker's NAT rules rewrite traffic
   // sent from the bridge address. Candidates advertise the bridge address.
-  const run = spawnSync('docker', [
-    'run', '--detach', '--rm', '--name', name, '--label', containerLabel, '--network', 'host',
-    coturnImage, '-n', `--listening-ip=${host}`, '--relay-ip=127.0.0.1', `--external-ip=${host}/127.0.0.1`,
-    `--listening-port=${port}`, '--min-port=49152', '--max-port=65535',
-    '--realm=msginq-dev.invalid', '--use-auth-secret', `--static-auth-secret=${secret}`,
-    '--allow-loopback-peers', '--no-cli', '--no-tls', '--no-dtls', '--no-multicast-peers',
-  ], { stdio: ['ignore', 'ignore', 'inherit'] });
-  if (run.status !== 0) throw new Error('Could not start the coturn container.');
+  const started = startCoturn({
+    name, label: containerLabel, listeningIp: host, advertisedIp: host, port, secret,
+    realm: 'msginq-dev.invalid', stderr: 'inherit',
+  });
+  if (!started) throw new Error('Could not start the coturn container.');
 }
 
 async function main() {
@@ -128,7 +117,7 @@ async function main() {
   const signalPort = await freePort('127.0.0.1');
   const secret = randomBytes(32).toString('hex');
   log('Starting coturn...');
-  startCoturn(`msginq-dev-turn-${webPort}`, turnHost, turnPort, secret);
+  startLocalCoturn(`msginq-dev-turn-${webPort}`, turnHost, turnPort, secret);
   await waitFor('coturn', () => canConnect(turnPort, turnHost));
   if (stopping) return;
 

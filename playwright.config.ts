@@ -12,6 +12,9 @@ export default defineConfig({
     trace: 'off',
     screenshot: 'off',
     video: 'off',
-    launchOptions: { executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' },
+    // Full Chromium, not the headless shell, which lacks the tab focus and
+    // visibility the receipts depend on. CHROME_PATH can name another build.
+    channel: 'chromium',
+    launchOptions: { executablePath: process.env.CHROME_PATH || undefined },
   },
 });
