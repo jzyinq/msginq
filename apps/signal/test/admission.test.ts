@@ -251,7 +251,7 @@ describe('signaling state machine', () => {
   });
 
   it('does not activate a pending claim after its owner disconnects', async () => {
-    let now = 5_000;
+    const now = 5_000;
     const delayed = delayedVerifier();
     const service = createRoomService({
       now: () => now,

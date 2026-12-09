@@ -2135,7 +2135,7 @@ class InMemoryRoomService implements RoomService {
     this.send(state.connection, copyMessage('refresh-ack', {
       roomId: room.roomId,
     }));
-    this.sendTurn(state, room);
+    this.sendTurn(state, room, true);
   }
 
   private leave(
@@ -2196,7 +2196,50 @@ class InMemoryRoomService implements RoomService {
     this.sockets.delete(state.connectionId);
   }
 
-  private sendTurn(state: SocketState, room: RoomState): void {
+  /**
+   * The identity's TURN issuance entry, discarding one whose guest claim was
+   * replaced. Both TURN paths share this, so a reconnecting socket reuses the
+   * grant its identity already holds instead of minting a new per-socket one.
+   */
+  private turnIssuanceFor(
+    room: RoomState,
+    key: string,
+    claim: GuestClaim | undefined,
+  ): TurnIssuance | undefined {
+    const entry = room.turnIssuance.get(key);
+    if (entry && entry.claim !== claim && !entry.inFlight) {
+      room.turnIssuance.delete(key);
+      return undefined;
+    }
+    return entry;
+  }
+
+  /**
+   * Re-sends the cached grant while the identity still holds it and more than
+   * a minute of its life remains. Returns true when a grant was sent, so the
+   * caller need not issue a new one. Reusing the grant keeps a reconnect's
+   * credentials identical, which is what stops the client from rotating
+   * signaling a second time for a grant that did not really change.
+   */
+  private sendCachedTurn(
+    connection: Connection,
+    room: RoomState,
+    entry: TurnIssuance | undefined,
+    claim: GuestClaim | undefined,
+    now: number,
+  ): boolean {
+    if (entry?.servers && entry.claim === claim && entry.expiresAt - now > 60_000) {
+      this.send(connection, copyMessage('turn', {
+        roomId: room.roomId,
+        servers: entry.servers,
+        validForMs: boundedTurnValidity(entry.expiresAt, now),
+      }));
+      return true;
+    }
+    return false;
+  }
+
+  private sendTurn(state: SocketState, room: RoomState, refreshed = false): void {
     if (!state.keyId || !state.connected || !state.authenticated) {
       return;
     }
@@ -2205,16 +2248,37 @@ class InMemoryRoomService implements RoomService {
       return;
     }
     if (!this.turn) return;
+    const key = state.keyId;
+    const now = this.currentTime();
+    const claim = state.role === 'guest' ? room.guestClaims.get(key) : undefined;
+    // A refresh always gets freshly issued credentials: the client rotates
+    // signaling for changed credentials and rebinds over the new grant. A
+    // reconnecting socket instead re-receives the grant its identity already
+    // holds, so the replacement socket does not rotate signaling again for
+    // credentials that did not really change. The hosted path keeps reusing
+    // its cache on refresh because every hosted issuance costs a provider
+    // call, and its clients see the same cached-grant convergence.
+    if (
+      !refreshed &&
+      this.sendCachedTurn(state.connection, room, this.turnIssuanceFor(room, key, claim), claim, now)
+    ) {
+      return;
+    }
     try {
-      const now = this.currentTime();
-      const subject = `${room.roomId}.${state.connectionId}.${state.keyId}`;
+      const subject = `${room.roomId}.${state.connectionId}.${key}`;
+      const servers = issueTurnConfig(this.turn, subject, now);
+      const expiresAt = now - (now % 1000) + TURN_CREDENTIAL_LIFETIME_MS;
+      room.turnIssuance.set(key, {
+        inFlight: false,
+        expiresAt,
+        retryAt: 0,
+        servers,
+        claim,
+      });
       this.send(state.connection, copyMessage('turn', {
         roomId: room.roomId,
-        servers: issueTurnConfig(this.turn, subject, now),
-        validForMs: boundedTurnValidity(
-          now - (now % 1000) + TURN_CREDENTIAL_LIFETIME_MS,
-          now,
-        ),
+        servers,
+        validForMs: boundedTurnValidity(expiresAt, now),
       }));
     } catch {
       this.sendError(state, 'turn-unavailable', room.roomId);
@@ -2247,17 +2311,8 @@ class InMemoryRoomService implements RoomService {
           claim.connectionId === state.connectionId);
     if (!authorized()) return;
     const now = this.currentTime();
-    let entry = room.turnIssuance.get(key);
-    if (entry && entry.claim !== claim && !entry.inFlight) {
-      room.turnIssuance.delete(key);
-      entry = undefined;
-    }
-    if (entry?.servers && entry.claim === claim && entry.expiresAt - now > 60_000) {
-      this.send(connection, copyMessage('turn', {
-        roomId: room.roomId,
-        servers: entry.servers,
-        validForMs: boundedTurnValidity(entry.expiresAt, now),
-      }));
+    let entry = this.turnIssuanceFor(room, key, claim);
+    if (this.sendCachedTurn(connection, room, entry, claim, now)) {
       return;
     }
     if (entry?.inFlight || (entry && now < entry.retryAt) || this.activeTurnRequests >= 32) {

@@ -710,14 +710,14 @@ export function createPeer(options: PeerOptions): PeerSession {
     if ((frame.type === 'audience-request' || frame.type === 'audience-assignment' ||
       frame.type === 'audience-rejected' || frame.type === 'chat-message' ||
       frame.type === 'sync-request' || frame.type === 'sync-done' ||
-      frame.type === 'typing' || frame.type === 'receipt') && !localAdmitted) return false;
+      frame.type === 'typing' || frame.type === 'nickname' || frame.type === 'receipt') && !localAdmitted) return false;
     if (frame.type === 'audience-request') {
       return options.localRole === 'creator' && options.remoteRole === 'guest';
     }
     if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected') {
       return options.localRole === 'guest' && options.remoteRole === 'creator';
     }
-    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'receipt' ||
+    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'nickname' || frame.type === 'receipt' ||
         frame.type === 'sync-request' || frame.type === 'sync-done') {
       return true;
     }
@@ -936,10 +936,14 @@ export function createPeer(options: PeerOptions): PeerSession {
   const waitForGathering = async (): Promise<void> => {
     if (connection.iceGatheringState === 'complete') return;
     await new Promise<void>((resolve, reject) => {
+      // Declared before finish() because finish closes over them; each is
+      // assigned exactly once below.
+      // eslint-disable-next-line prefer-const
       let timer: ReturnType<typeof setTimeout> | undefined;
       let relayTimer: ReturnType<typeof setTimeout> | undefined;
       const previous = connection.onicegatheringstatechange;
       let settled = false;
+      // eslint-disable-next-line prefer-const
       let cancel: () => void;
       const finish = (error?: Error): void => {
         if (settled) return;
@@ -1086,7 +1090,9 @@ export function createPeer(options: PeerOptions): PeerSession {
       candidate = input;
     }
     const parsedCandidate = parseSignal(candidate);
-    let frame = parsedCandidate;
+    // Every path below either assigns this or throws, so the frame is always
+    // set before it is read.
+    let frame: SignalFrame;
     if (token) {
       if ((await keyId(options.remotePublicKey)) !== options.remoteKeyId) {
         throw new Error('remote key ID does not match pinned key');
@@ -1199,7 +1205,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if ((parsed.type === 'audience-request' || parsed.type === 'audience-assignment' ||
       parsed.type === 'audience-rejected' || parsed.type === 'chat-message' ||
       parsed.type === 'sync-request' || parsed.type === 'sync-done' ||
-      parsed.type === 'typing' || parsed.type === 'receipt') &&
+      parsed.type === 'typing' || parsed.type === 'nickname' || parsed.type === 'receipt') &&
       !localAdmitted) return false;
     if (parsed.type === 'audience-request' &&
       !(options.localRole === 'guest' && options.remoteRole === 'creator')) return false;

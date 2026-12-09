@@ -55,13 +55,19 @@ shell.
 
 ```sh
 npm test
-npm run check --workspace @msginq/web
+npm run lint
+npm run typecheck
 npm run test:e2e
 ```
 
-The browser suite starts and cleans up its own coturn, signaling, and web
+`npm run typecheck` runs every project through `tsc` and the web app through
+`svelte-check`; the old `npm run check --workspace @msginq/web` still works and
+is part of it. The browser suite starts and cleans up its own coturn, signaling, and web
 services. Before its first run, download its browser with
 `npx playwright install chromium`. See [the browser tests](tests/e2e/README.md).
+
+GitHub Actions runs `lint`, `typecheck`, and `test` on every push and pull
+request; the browser suite stays a local gate.
 
 ## Production
 
@@ -73,6 +79,7 @@ copy:
 npm run deploy
 ```
 
-Restarting the signaling server ends every open room, so the script restarts it
-only when its code changed. See the [deployment runbook](deploy/README.md) for
-first-time setup, rollback, and privacy checks.
+The script runs `npm run typecheck` and `npm test` first and stops if either
+fails. Restarting the signaling server ends every open room, so the script
+restarts it only when its code changed. See the [deployment runbook](deploy/README.md)
+for first-time setup, rollback, and privacy checks.

@@ -961,6 +961,62 @@ describe('creator-controlled room sessions', () => {
     }
   });
 
+  it('shares a chosen name over data peers, keeps it across a reload and resends it on connect', async () => {
+    const room = await connectedRoom();
+    const { creator, guest, hub, peers, now } = room;
+    const guestId = guest.view().selfId!;
+    const nameIn = (session: RoomSession, memberId: string) =>
+      session.view().people.find((person) => person.memberId === memberId)?.alias;
+    expect(guest.setNickname('  ')).toBe('invalid');
+    expect(guest.setNickname('  Ana  ')).toBeUndefined();
+    expect(nameIn(guest, guestId)).toBe('Ana');
+    await vi.waitFor(() => expect(nameIn(creator, guestId)).toBe('Ana'));
+    expect(hub.commands.some((command) => JSON.stringify(command).includes('Ana'))).toBe(false);
+    creator.setNickname('Bo');
+    await vi.waitFor(() => expect(nameIn(guest, creator.view().selfId!)).toBe('Bo'));
+    expect(room.saved.guest?.nicknames).toEqual({ [guestId]: 'Ana', [creator.view().selfId!]: 'Bo' });
+
+    // Without the saved names of others, the reloaded tab hears them again from its peers.
+    const saved = { ...room.saved.guest!, nicknames: { [guestId]: 'Ana' } };
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    const reloaded = createRoomSession({ ...dependencies(undefined, hub, peers, () => now.value) });
+    await reloaded.restore(saved, invite);
+    expect(nameIn(reloaded, guestId)).toBe('Ana');
+    await vi.waitFor(() => expect(nameIn(reloaded, creator.view().selfId!)).toBe('Bo'));
+    await reloaded.leave();
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('refuses reserved and taken names, and ignores a peer that claims one', async () => {
+    const { creator, guest, peers } = await connectedRoom();
+    const guestId = guest.view().selfId!;
+    const hostId = creator.view().selfId!;
+    const nameIn = (session: RoomSession, memberId: string) =>
+      session.view().people.find((person) => person.memberId === memberId)?.alias;
+    const guestDefault = nameIn(guest, guestId)!;
+    expect(guest.setNickname('host')).toBe('reserved');
+    expect(creator.setNickname(guestDefault.toUpperCase())).toBe('taken');
+    expect(guest.setNickname('Ana')).toBeUndefined();
+    await vi.waitFor(() => expect(nameIn(creator, guestId)).toBe('Ana'));
+    expect(creator.setNickname('ana')).toBe('taken');
+    // Taking back one's own default name, or changing case, is fine.
+    expect(guest.setNickname('ANA')).toBeUndefined();
+    expect(guest.setNickname(guestDefault)).toBeUndefined();
+    await vi.waitFor(() => expect(nameIn(creator, guestId)).toBe(guestDefault));
+
+    const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
+    const roomId = guestPeer.options.roomId;
+    for (const nickname of [guestDefault, 'You', 'Someone']) {
+      await guestPeer.receive({ v: 1, type: 'nickname', roomId, nickname });
+    }
+    expect(nameIn(guest, hostId)).toBe('Host');
+    await guestPeer.receive({ v: 1, type: 'nickname', roomId, nickname: 'Bo' });
+    await vi.waitFor(() => expect(nameIn(guest, hostId)).toBe('Bo'));
+    await creator.leave();
+    await guest.leave();
+  });
+
   it('clears local typing after an accepted send', async () => {
     vi.useFakeTimers();
     try {

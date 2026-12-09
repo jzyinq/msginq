@@ -6,6 +6,7 @@ import {
   parseSignal,
   proveInvite,
   signFrame,
+  validateNickname,
   verifyFrame,
   verifyInviteProof,
   type JoinChallengeFrame,
@@ -439,6 +440,7 @@ describe('wire protocol', () => {
       { v: 1, type: 'sync-request', roomId: 'room-1', known: ['m1'] },
       { v: 1, type: 'receipt', roomId: 'room-1', messageId: 'm1', authorMemberId: 'a', status: 'viewed' },
       { v: 1, type: 'typing', roomId: 'room-1', typing: true },
+      { v: 1, type: 'nickname', roomId: 'room-1', nickname: 'Ana B.' },
     ];
     for (const frame of frames) {
       expect(parseData(frame)).toEqual(frame);
@@ -448,6 +450,11 @@ describe('wire protocol', () => {
     expect(() => parseData({ ...frames[1], recipients: ['a', 'b', 'c', 'd', 'e', 'f'] })).toThrow();
     expect(() => parseData({ ...frames[2], reason: 'other' })).toThrow();
     expect(() => parseData({ ...frames[2], extra: true })).toThrow();
+    for (const nickname of ['', '   ', ' Ana', 'Ana  B', 'a'.repeat(25), 'Ana\u0000', 'An\u202ea', 7]) {
+      expect(() => parseData({ ...frames[6], nickname })).toThrow();
+    }
+    expect(validateNickname('  Ana \t B  ')).toBe('Ana B');
+    expect(validateNickname('😀'.repeat(24))).toBe('😀'.repeat(24));
     expect(() => parseData({ ...frames[3], authorMemberId: 'spoofed' })).toThrow();
     for (const order of [-1, 1.5, '1', undefined]) expect(() => parseData({ ...frames[1], order })).toThrow();
     expect(() => parseData({ ...frames[3], known: Array(1001).fill('m') })).toThrow();

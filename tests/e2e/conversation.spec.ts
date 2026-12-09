@@ -106,7 +106,7 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
     await expect(page.locator('.bubble')).toHaveCount(count);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -185,7 +185,7 @@ test('one click copies the shared link, and a replaced link stops working', asyn
     await expect.poll(() => names(host), { timeout: 30000 }).toHaveLength(3);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -216,7 +216,7 @@ test('a guest can refresh back into a full room', async ({ browser, baseURL }) =
     for (const page of [host, guests[4]]) await expect(page.getByText('back again')).toBeVisible({ timeout: 30000 });
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

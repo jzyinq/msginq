@@ -250,6 +250,100 @@ describe('in-memory signaling rooms', () => {
     expect(messagesOf(socket, 'turn')[1].validForMs).toBe(599_877);
   });
 
+  it('caches local TURN credentials and reuses them across a reconnect', async () => {
+    let now = 2_000;
+    const service = createRoomService({
+      now: () => now,
+      turn: { urls: 'turn:turn.example.test:3478', sharedSecret: 'shared-secret' },
+    });
+    const creator = await createIdentity();
+    const first = connection('creator-first');
+    const roomId = await authenticate(service, first, creator, 'open');
+    const firstGrant = messagesOf(first, 'turn').at(-1);
+    expect(firstGrant).toBeTruthy();
+    expect(firstGrant?.validForMs).toBe(600_000);
+
+    // While the grant is fresh, a reconnecting socket of the same identity
+    // receives the very same credentials. The client compares them, sees no
+    // change, and does not rotate signaling a second time for a grant that did
+    // not really change.
+    now += 1_000;
+    const replacement = connection('creator-replacement');
+    await authenticate(service, replacement, creator, 'resume', roomId);
+    const reusedGrant = messagesOf(replacement, 'turn').at(-1);
+    expect(reusedGrant).toBeTruthy();
+    expect(reusedGrant?.servers).toEqual(firstGrant?.servers);
+    expect(reusedGrant?.validForMs).toBe(599_000);
+
+    // With less than a minute of the grant left, the next socket is issued its
+    // own credentials bound to its own connection.
+    now += 545_000;
+    const stale = connection('creator-stale');
+    await authenticate(service, stale, creator, 'resume', roomId);
+    const staleGrant = messagesOf(stale, 'turn').at(-1);
+    expect(staleGrant).toBeTruthy();
+    expect(staleGrant?.servers).not.toEqual(firstGrant?.servers);
+  });
+
+  it('issues fresh local credentials for a refresh of the socket holding the grant', async () => {
+    let now = 2_000;
+    const service = createRoomService({
+      now: () => now,
+      turn: { urls: 'turn:turn.example.test:3478', sharedSecret: 'shared-secret' },
+    });
+    const creator = await createIdentity();
+    const socket = connection('refresh-socket');
+    const roomId = await authenticate(service, socket, creator, 'open');
+    const first = messagesOf(socket, 'turn').at(-1);
+    expect(first).toBeTruthy();
+
+    // A refresh asks for credentials newer than the ones the socket holds, so
+    // a still-fresh cache entry must not be re-sent: the grant issued is
+    // bound to the new credential second and differs from the first.
+    now = 3_000;
+    await service.handle(socket, { type: 'refresh' });
+    const refreshed = messagesOf(socket, 'turn').at(-1);
+    expect(refreshed).toBeTruthy();
+    expect(refreshed?.servers).not.toEqual(first?.servers);
+    expect(refreshed?.validForMs).toBe(600_000);
+
+    // A replacement socket of the same identity reuses the grant the refresh
+    // just issued instead of minting yet another per-socket one.
+    const replacement = connection('refresh-replacement');
+    await authenticate(service, replacement, creator, 'resume', roomId);
+    const reused = messagesOf(replacement, 'turn').at(-1);
+    expect(reused).toBeTruthy();
+    expect(reused?.servers).toEqual(refreshed?.servers);
+  });
+
+  it('reuses the cached local TURN grant when a guest reconnects on its claim', async () => {
+    let now = 2_000;
+    const service = createRoomService({
+      now: () => now,
+      turn: { urls: 'turn:turn.example.test:3478', sharedSecret: 'shared-secret' },
+    });
+    const creator = await createIdentity();
+    const guest = await createIdentity();
+    const owner = connection('turn-owner');
+    const roomId = await authenticate(service, owner, creator, 'open');
+    const prospect = connection('turn-prospect');
+    await service.handle(prospect, { type: 'join', roomId, inviteId: 'invite-0', publicKey: guest.publicKey });
+    await service.handle(owner, { type: 'reserve', token: await reservationToken(creator, roomId, guest, 0) });
+    const first = connection('turn-guest-first');
+    await authenticate(service, first, guest, 'join', roomId);
+    await service.handle(owner, { type: 'authorize', token: await memberToken(creator, roomId, guest, 0) });
+    const firstGrant = messagesOf(first, 'turn').at(-1);
+    expect(firstGrant).toBeTruthy();
+
+    // The guest reconnects on the same claim and is handed the cached grant.
+    now += 1_000;
+    const replacement = connection('turn-guest-replacement');
+    await authenticate(service, replacement, guest, 'join', roomId);
+    const reusedGrant = messagesOf(replacement, 'turn').at(-1);
+    expect(reusedGrant).toBeTruthy();
+    expect(reusedGrant?.servers).toEqual(firstGrant?.servers);
+  });
+
   it('bounds local and hosted validity to positive integer lifetimes', async () => {
     let now = 2_123.75;
     const localService = createRoomService({
@@ -501,7 +595,7 @@ describe('in-memory signaling rooms', () => {
   });
 
   it('only the same creator identity can resume its live lease', async () => {
-    let now = 70_000;
+    const now = 70_000;
     const service = createRoomService({ now: () => now });
     const creator = await createIdentity();
     const creatorSocket = connection('creator-1');
@@ -529,7 +623,7 @@ describe('in-memory signaling rooms', () => {
   });
 
   it('updates authenticated guests with the creator connection after resume', async () => {
-    let now = 80_000;
+    const now = 80_000;
     const service = createRoomService({ now: () => now });
     const creator = await createIdentity();
     const creatorSocket = connection('creator-1');
@@ -607,7 +701,7 @@ describe('in-memory signaling rooms', () => {
   });
 
   it('keeps admitted guests connected and informed while the creator is away', async () => {
-    let now = 90_000;
+    const now = 90_000;
     const service = createRoomService({ now: () => now });
     const creator = await createIdentity();
     const creatorSocket = connection('creator-1');

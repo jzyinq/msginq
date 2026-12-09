@@ -17,6 +17,12 @@ const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
 const remote = (script) => execFileSync('ssh', ['-p', port, host, script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 const out = 'dist/deploy';
 
+// The build strips types and runs nothing; verify the working copy first, so
+// a broken change never reaches the server. Lint stays out of this gate: it
+// reports style, not breakage, and CI covers it.
+run('npm', ['run', 'typecheck']);
+run('npm', ['test']);
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(`${out}/caddy`, { recursive: true });
 run('npm', ['run', 'build', '--workspace', '@msginq/web']);

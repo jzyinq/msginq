@@ -58,7 +58,7 @@
 
 {#snippet styled(part: DisplayPart)}{#if part.type === 'strong'}<strong>{part.text}</strong>{:else if part.type === 'strong-em'}<strong><em>{part.text}</em></strong>{:else if part.type === 'em'}<em>{part.text}</em>{:else if part.type === 'code'}<code>{part.text}</code>{:else}{part.text}{/if}{/snippet}
 {#snippet presence(after: string | undefined)}
-  {#each notes.filter((note) => note.after === after) as note (note.id)}<p class="note rise">{note.text}</p>{/each}
+  {#each notes.filter((note) => note.after === after) as note (note.id)}<p class="note rise">{note.kind === 'renamed' ? note.text : `${alias(note.memberId)} ${note.kind}`}</p>{/each}
 {/snippet}
 
 <main class="timeline" bind:this={timeline}>
@@ -71,13 +71,13 @@
         {@const follows = transcript[index - 1]?.authorId === message.authorId && !notes.some((note) => note.after === transcript[index - 1].id)}
         <article class="rise" class:own class:follows data-message-id={message.id} data-author-id={message.authorId}>
           {#if !follows}<span class="author" style:background={own ? null : colors.get(message.authorId)}>{own ? 'You' : alias(message.authorId)}</span>{/if}
-          <div class="bubble">{#each linkAddresses(formatMessage(message.text)) as part}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
+          <div class="bubble">{#each linkAddresses(formatMessage(message.text)) as part, index (index)}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
           {#if own && message.receipts && (message.id === lastOwn || undeliveredCount(message.receipts) > 0)}
             {#if message.receipts.waiting}
               <span class="status">{formatReceiptSummary(message.receipts)}</span>
             {:else}
               <details class="status"><summary>{formatReceiptSummary(message.receipts)}</summary>
-                {#each message.receipts.recipients as recipient}
+                {#each message.receipts.recipients as recipient (recipient.peerId)}
                   <div>{alias(recipient.peerId)}: {formatRecipientStatus(recipient.status)}</div>
                 {/each}
               </details>

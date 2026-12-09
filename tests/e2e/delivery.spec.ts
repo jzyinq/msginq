@@ -89,7 +89,7 @@ test('messages reach everyone after guests miss each other’s first offers', as
     expect(await pages[1].locator('pre').innerText()).not.toMatch(/early|#[\w-]{20}|\d+\.\d+\.\d+\.\d+/);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -118,7 +118,7 @@ test('messages sent while connections are down arrive after they recover', async
     await expectEveryoneHas(pages, ['host is back']);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -150,7 +150,7 @@ test('guests find each other when the server is slower than the relay', async ({
     await expectEveryoneHas(pages, pages.map((_, index) => `slow ${index}`));
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -189,7 +189,7 @@ test('a late message takes its place and is pointed out', async ({ browser, base
     await expect(notice).toHaveCount(0);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -228,7 +228,7 @@ test('people offline for longer than a moment come back to every message in orde
     await expectEveryoneHas(pages, ['both back']);
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

@@ -362,7 +362,7 @@
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
         </button>
         {#if menuOpen}
-          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
+          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onRename={(name) => session?.setNickname(name)} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
         {/if}
       </div>
     {/if}

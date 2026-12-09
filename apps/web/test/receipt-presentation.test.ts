@@ -31,7 +31,7 @@ describe('receipt presentation', () => {
   });
 
   it('explains the status for each person', () => {
-    expect(['pending', 'sent', 'delivered', 'viewed', 'not-delivered'].map(formatRecipientStatus))
+    expect((['pending', 'sent', 'delivered', 'viewed', 'not-delivered'] as const).map(formatRecipientStatus))
       .toEqual(['Waiting to connect', 'Sent', 'Delivered', 'Seen', 'Left before it arrived']);
   });
 });

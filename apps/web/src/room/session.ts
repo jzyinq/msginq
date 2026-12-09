@@ -9,6 +9,7 @@ import {
   resolveInvite,
   signFrame,
   validateChatText,
+  validateNickname,
   validateOpeningMessage,
   verifyFrame,
   type ChatFrame,
@@ -31,6 +32,7 @@ import {
   type Welcome,
 } from './admission';
 import { createAudienceAssignments, type AudienceAssignment } from './audience';
+import { nicknameKey, nicknameProblem, type NicknameProblem } from './nickname';
 import { createReceipts, type MessageReceipts } from './receipts';
 import {
   createMesh,
@@ -146,6 +148,8 @@ export interface SavedRoom {
   readonly revision: number;
   readonly order: number;
   readonly members: readonly { readonly credential: string; readonly publicKey: JsonWebKey; readonly left: boolean }[];
+  /** Names people chose for themselves, this tab's own included, by member ID. */
+  readonly nicknames?: Readonly<Record<string, string>>;
 }
 
 export interface SessionDependencies {
@@ -201,6 +205,11 @@ export interface RoomSession {
   send(text: string): Promise<void>;
   markViewed(messageId: string, authorId: string): void;
   setTyping(typing: boolean): void;
+  /**
+   * Renames this tab's member for everyone; past messages follow. Returns why
+   * the name cannot be used, if it cannot.
+   */
+  setNickname(nickname: string): NicknameProblem | undefined;
 }
 
 interface Participant {
@@ -328,13 +337,14 @@ const guestNames = [
   'Heron', 'Maple', 'Pebble', 'Thistle', 'Aspen', 'Finch', 'Olive', 'Willow', 'Birch', 'Lark', 'Poppy', 'Rowan',
 ];
 
+/** `used` holds name keys, so a generated name never echoes a chosen one. */
 function pickGuestName(used: ReadonlySet<string>): string {
   const offset = globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % guestNames.length;
   for (let round = 1; ; round += 1) {
     for (let index = 0; index < guestNames.length; index += 1) {
       const name = guestNames[(offset + index) % guestNames.length];
       const alias = round === 1 ? name : `${name} ${round}`;
-      if (!used.has(alias)) return alias;
+      if (!used.has(nicknameKey(alias))) return alias;
     }
   }
 }
@@ -460,6 +470,14 @@ function createRoomSessionInternal(
   const typingExpiry = new Map<string, ReturnType<typeof setTimeout>>();
   let typingThrottle: ReturnType<typeof setTimeout> | undefined;
   let typingActive = false;
+  // Chosen names by member ID. The signed alias stays as the fallback.
+  const nicknames = new Map<string, string>();
+  const displayName = (participant: Participant): string =>
+    nicknames.get(participant.memberId) ?? participant.alias;
+  // Everyone else's names, chosen and default, including people who left.
+  const namesBesides = (memberId: string): string[] =>
+    [...participants.values()].flatMap((participant) =>
+      participant.memberId === memberId ? [] : [participant.alias, displayName(participant)]);
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
   let receipts = createReceipts();
@@ -608,6 +626,7 @@ function createRoomSessionInternal(
       members: [...participants.values()].flatMap((member) =>
         member.role === 'guest' && member.keyId !== identity?.keyId && member.credential
           ? [{ credential: member.credential, publicKey: member.publicKey, left: hasLeft(member) }] : []),
+      ...(nicknames.size ? { nicknames: Object.fromEntries(nicknames) } : {}),
     };
     const encoded = JSON.stringify(saved);
     if (encoded === lastSaved) return;
@@ -622,7 +641,7 @@ function createRoomSessionInternal(
     const people = [...participants.values()].map((participant) => ({
       memberId: participant.memberId,
       keyId: participant.keyId,
-      alias: participant.alias,
+      alias: displayName(participant),
       role: participant.role,
       presence: participant.presence,
       away: participant.presence !== 'online' && reachable?.get(participant.keyId) === null,
@@ -645,7 +664,7 @@ function createRoomSessionInternal(
       serverOnline: signaling !== undefined,
       typingMembers: [...participants.values()]
         .filter((person) => typingExpiry.has(person.keyId))
-        .map(({ memberId, alias }) => ({ memberId, alias })),
+        .map((person) => ({ memberId: person.memberId, alias: displayName(person) })),
       ...(error ? { error } : {}),
     };
     save();
@@ -743,6 +762,7 @@ function createRoomSessionInternal(
     if (typingThrottle) clearTimeout(typingThrottle);
     typingThrottle = undefined;
     typingActive = false;
+    nicknames.clear();
     if (deliveryTimer) clearInterval(deliveryTimer);
     deliveryTimer = undefined;
     outgoing.clear();
@@ -1033,6 +1053,7 @@ function createRoomSessionInternal(
       if (state) state.lastReceivedAt = currentTime();
       setPresence(participant.keyId, 'online');
       sendReceiptsTo(participant);
+      sendNickname(participant);
       requestSync(participant);
       if (
         role === 'guest' &&
@@ -1135,6 +1156,16 @@ function createRoomSessionInternal(
       } else {
         typingExpiry.delete(participant.keyId);
       }
+      publish(view.state);
+      return;
+    }
+    if (frame.type === 'nickname') {
+      if (!roomId || frame.roomId !== roomId ||
+          participants.get(participant.keyId) !== participant ||
+          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
+      if (nicknames.get(participant.memberId) === frame.nickname ||
+          nicknameProblem(frame.nickname, namesBesides(participant.memberId))) return;
+      nicknames.set(participant.memberId, frame.nickname);
       publish(view.state);
       return;
     }
@@ -1319,6 +1350,29 @@ function createRoomSessionInternal(
       if (epoch === roomEpoch) history.set(frame.messageId, { frame, token });
     }).finally(() => { openingSignature = undefined; });
     return openingSignature;
+  };
+
+  const sendNickname = (participant: Participant): void => {
+    const own = ownMemberId();
+    const nickname = own === undefined ? undefined : nicknames.get(own);
+    const peer = peerOf(participant);
+    if (!peer || !roomId || nickname === undefined) return;
+    peer.send({ v: 1, type: 'nickname', roomId, nickname });
+  };
+
+  const setNickname = (input: string): NicknameProblem | undefined => {
+    const own = ownMemberId();
+    if (roomTerminal || !identity || !roomId || own === undefined || !inRoom(view.state)) return undefined;
+    const problem = nicknameProblem(input, namesBesides(own));
+    if (problem) return problem;
+    const nickname = validateNickname(input);
+    if (nicknames.get(own) === nickname) return undefined;
+    nicknames.set(own, nickname);
+    for (const participant of participants.values()) {
+      if (participant.keyId !== identity.keyId) sendNickname(participant);
+    }
+    publish(view.state);
+    return undefined;
   };
 
   const requestSync = (participant: Participant): void => {
@@ -1547,6 +1601,9 @@ function createRoomSessionInternal(
     if (existing) return existing;
     if (!negotiationsAllowed || reachable?.get(participant.keyId) === null) return undefined;
     updateMeshRoster();
+    // Declared before the options below because their closures reference it;
+    // assigned exactly once, after createPeerSession returns.
+    // eslint-disable-next-line prefer-const
     let session: PeerSession;
     const options: PeerOptions = {
       roomId,
@@ -2183,6 +2240,9 @@ function createRoomSessionInternal(
           reservationId: reservation.reservationId,
           presence: 'pending',
         };
+        // Same as above: options closures reference peer before its single
+        // assignment.
+        // eslint-disable-next-line prefer-const
         let peer!: PeerSession;
         const options: PeerOptions = {
           roomId: roomId as string,
@@ -2468,7 +2528,8 @@ function createRoomSessionInternal(
             return openingMessage;
           },
           generateAlias: () => pickGuestName(
-            new Set([...participants.values()].map((participant) => participant.alias)),
+            new Set([...participants.values()].flatMap((participant) =>
+              [participant.alias, displayName(participant)].map(nicknameKey))),
           ),
           ...(restoredLink ? { restored: {
             link: restoredLink,
@@ -3086,14 +3147,16 @@ function createRoomSessionInternal(
       // The authenticated peer channel remains authoritative while signaling
       // reconnects. Retry without changing the room to a terminal state.
     } finally {
-      if (epoch !== roomEpoch) return;
-      signalingReconnectInFlight = false;
-      if (!connected && !roomTerminal) {
-        signalingRetryTimer = setTimeout(() => {
-          if (epoch !== roomEpoch) return;
-          signalingRetryTimer = undefined;
-          scheduleSignalingReconnect();
-        }, livenessIntervalMs);
+      // A room change resets this state elsewhere; a stale epoch must not.
+      if (epoch === roomEpoch) {
+        signalingReconnectInFlight = false;
+        if (!connected && !roomTerminal) {
+          signalingRetryTimer = setTimeout(() => {
+            if (epoch !== roomEpoch) return;
+            signalingRetryTimer = undefined;
+            scheduleSignalingReconnect();
+          }, livenessIntervalMs);
+        }
       }
     }
   };
@@ -3223,6 +3286,14 @@ function createRoomSessionInternal(
     rosterRevision = saved.revision + 1;
     highestOrder = saved.order;
     openingSealed = saved.openingSealed;
+    nicknames.clear();
+    for (const [memberId, nickname] of Object.entries(saved.nicknames ?? {})) {
+      try {
+        nicknames.set(memberId, validateNickname(nickname));
+      } catch {
+        // A damaged name falls back to the signed alias.
+      }
+    }
     openingMessage = '';
     openingTranscriptAdded = false;
     restoring = true;
@@ -3355,6 +3426,7 @@ function createRoomSessionInternal(
     send,
     markViewed,
     setTyping,
+    setNickname,
     view() {
       return view;
     },

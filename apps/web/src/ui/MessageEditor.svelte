@@ -79,7 +79,7 @@
   ondrop={(event) => event.preventDefault()}
   onblur={() => onTyping(false)}></div>
   <div class="marks" role="group" aria-label="Message formatting">
-    {#each marks as [mark, label, glyph]}
+    {#each marks as [mark, label, glyph] (mark)}
       <button type="button" class="quiet {mark}" aria-label={label} title={label} aria-pressed={active[mark]}
         onmousedown={(event) => event.preventDefault()} onclick={() => edit(() => toggleMark(mark))}>{glyph}</button>
     {/each}

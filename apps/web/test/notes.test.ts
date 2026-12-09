@@ -26,3 +26,16 @@ it('does not announce people a new guest finds in the room', () => {
   now = 5_000;
   expect(update(view('guest', [['Host', false], ['Moss', false], ['Wren', false]]))).toMatchObject([{ text: 'Wren joined' }]);
 });
+
+it('keeps join lines tied to the person and notes a rename once', () => {
+  const update = createPresenceNotes(false, () => 0);
+  const named = (alias: string) => ({ ...view('creator', [['moss', false]], 'm1'),
+    people: [{ memberId: 'me', alias: 'You', left: false }, { memberId: 'moss', alias, left: false }] }) as unknown as RoomView;
+  update(view('creator', []));
+  update(named('Moss'));
+  update(named('Ana'));
+  expect(update(named('Ana'))).toMatchObject([
+    { memberId: 'moss', kind: 'joined' },
+    { memberId: 'moss', kind: 'renamed', text: 'Moss is now Ana', after: 'm1' },
+  ]);
+});

@@ -40,7 +40,7 @@ async function withPages(browser: Browser, count: number, run: (pages: Page[], a
     await run(await Promise.all(contexts.map((context) => context.newPage())), (next) => { stage = next; });
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
-    throw new Error(`E2E failed at: ${stage}`);
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

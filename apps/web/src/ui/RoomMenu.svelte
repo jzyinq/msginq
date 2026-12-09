@@ -1,13 +1,34 @@
 <script lang="ts">
+  import { maxNicknameLength, validateNickname } from '@msginq/protocol';
+  import type { NicknameProblem } from '../room/nickname';
   import type { RoomPerson } from '../room/session';
   import { presenceLabel } from './connection';
   import ConnectionDetails from './ConnectionDetails.svelte';
 
-  let { people, colors, selfId, creator, link, readDetails, onReplace, onLeave }: {
+  let { people, colors, selfId, creator, link, readDetails, onRename, onReplace, onLeave }: {
     people: readonly RoomPerson[]; colors: ReadonlyMap<string, string>; selfId?: string; creator: boolean; link: string;
-    readDetails: () => string;    onReplace: () => void; onLeave: () => void;
+    readDetails: () => string; onRename: (name: string) => NicknameProblem | undefined; onReplace: () => void; onLeave: () => void;
   } = $props();
   let confirming = $state(false);
+  // The name being typed, while the reader is renaming themself.
+  let renaming = $state<string | null>(null);
+  let refusal = $state('');
+  const refusals: Record<NicknameProblem, string> = {
+    invalid: 'Use 1 to 24 characters.',
+    reserved: 'The app uses that name. Pick another.',
+    taken: 'Someone in this room is or was called that.',
+  };
+  const valid = (name: string) => { try { validateNickname(name); return true; } catch { return false; } };
+  function rename(event: SubmitEvent) {
+    event.preventDefault();
+    if (renaming === null || !valid(renaming)) return;
+    const problem = onRename(renaming);
+    if (problem) {
+      refusal = refusals[problem];
+      return;
+    }
+    renaming = null;
+  }
 </script>
 
 <div class="menu rise" id="room-menu" role="group" aria-label="Room menu">
@@ -16,8 +37,23 @@
     {#each people as person (person.memberId)}
       <li class="person" class:away={person.presence !== 'online' && person.memberId !== selfId}>
         <span class="dot" style:--tag={person.memberId === selfId ? 'var(--acc)' : colors.get(person.memberId)}></span>
-        <span class="name">{person.alias}</span>
-        {#if person.memberId === selfId && person.alias !== 'You'}<small>you</small>{/if}
+        {#if person.memberId === selfId && renaming !== null}
+          <form class="rename" onsubmit={rename}>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input aria-label="Your name" maxlength={maxNicknameLength} autocomplete="off" autofocus bind:value={renaming}
+              aria-invalid={refusal !== ''} aria-describedby={refusal ? 'rename-refusal' : undefined}
+              oninput={() => { refusal = ''; }}
+              onkeydown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); renaming = null; } }} />
+            <button type="submit" class="quiet" disabled={!valid(renaming)}>Save</button>
+            {#if refusal}<p id="rename-refusal" class="refusal" role="alert">{refusal}</p>{/if}
+          </form>
+        {:else}
+          <span class="name">{person.alias}</span>
+          {#if person.memberId === selfId}
+            {#if person.alias !== 'You'}<small>you</small>{/if}
+            <button type="button" class="edit quiet" onclick={() => { renaming = person.alias === 'You' ? '' : person.alias; refusal = ''; }}>Rename</button>
+          {/if}
+        {/if}
         {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person)}</small>{/if}
       </li>
     {/each}
@@ -47,6 +83,13 @@
   .dot { width:12px; height:12px; flex:none; border:1px solid var(--tag); background:var(--tag); }
   .away .dot { background:none; border-color:var(--mute); }
   small { color:var(--mute); font-size:15px; }
+  .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .edit { margin-left:auto; height:32px; padding:0 10px; font-size:15px; }
+  .rename { display:flex; flex:1; flex-wrap:wrap; gap:6px; min-width:0; }
+  .rename input { flex:1; }
+  .refusal { flex-basis:100%; margin:0; font-size:15px; color:var(--hot); }
+  .rename input { height:32px; min-width:0; }
+  .rename button { height:32px; padding:0 10px; font-size:15px; }
   input { width:100%; height:44px; padding:0 12px; border:1px solid var(--line); background:var(--bg); color:var(--ink); text-overflow:ellipsis; }
   .menu > .quiet { width:100%; margin-top:8px; }
   p { margin:14px 0 10px; }

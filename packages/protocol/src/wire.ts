@@ -154,6 +154,28 @@ export interface TypingFrame {
   readonly roomId: string;
   readonly typing: boolean;
 }
+/**
+ * The name a member chose for themself, sent straight to each peer. It is only
+ * a label: the member ID still says who someone is.
+ */
+export interface NicknameFrame {
+  readonly v: 1;
+  readonly type: 'nickname';
+  readonly roomId: string;
+  readonly nickname: string;
+}
+
+export const maxNicknameLength = 24;
+/** Trims the name and rejects empty, overlong or control-character names. */
+export function validateNickname(value: unknown): string {
+  if (typeof value !== 'string') invalid('invalid nickname');
+  const nickname = value.trim().replace(/\s+/gu, ' ');
+  if (nickname.length === 0 || [...nickname].length > maxNicknameLength ||
+      /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(nickname)) {
+    invalid('invalid nickname');
+  }
+  return nickname;
+}
 
 export interface OfferFrame {
   readonly v: 1;
@@ -299,6 +321,7 @@ export type DataFrame =
   | SyncDoneFrame
   | ReceiptFrame
   | TypingFrame
+  | NicknameFrame
   | MemberFrame
   | WelcomeFrame
   | RoomEndFrame
@@ -705,7 +728,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
 export function parseSignal(input: unknown): SignalFrame {
   if (isRecord(input) && (
     input.type === 'audience-request' || input.type === 'audience-assignment' || input.type === 'audience-rejected' ||
-    input.type === 'chat-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing'
+    input.type === 'chat-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing' ||
+    input.type === 'nickname'
   )) return invalid('data-channel frame in signaling input');
   const frame = parseSignedFrame(input);
   if (
@@ -845,6 +869,12 @@ export function parseData(input: unknown): DataFrame {
     if (type === 'sync-done') {
       const { roomId } = commonFrame(input, type, []);
       return { v: 1, type, roomId };
+    }
+    if (type === 'nickname') {
+      const { roomId } = commonFrame(input, type, ['nickname']);
+      const nickname = validateNickname(input.nickname);
+      if (nickname !== input.nickname) invalid('invalid nickname');
+      return { v: 1, type, roomId, nickname };
     }
     if (['audience-request', 'audience-assignment', 'audience-rejected', 'receipt', 'typing'].includes(type)) {
       const { roomId } = commonFrame(input, type, type === 'typing'

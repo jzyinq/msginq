@@ -1,0 +1,61 @@
+import { test, expect, type Page } from '@playwright/test';
+import { editor, leaveRoom, openRoom } from './helpers';
+
+async function rename(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Room menu' }).click();
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('Your name').fill(name);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.keyboard.press('Escape');
+}
+
+test('a renamed guest is shown by the new name, on earlier messages too', async ({ browser, baseURL }) => {
+  const creator = await browser.newContext();
+  const guest = await browser.newContext();
+  try {
+    const host = await creator.newPage();
+    const link = new URL(await openRoom(host, baseURL!, 'Opening')).hash;
+    const page = await guest.newPage();
+    await page.goto(`${baseURL}/${link}`);
+    await expect(page.getByText('Opening')).toBeVisible({ timeout: 30000 });
+    await editor(page).pressSequentially('Before the rename');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const earlier = host.locator('article').filter({ hasText: 'Before the rename' });
+    await expect(earlier).toBeVisible({ timeout: 30000 });
+    const former = (await earlier.locator('.author').textContent())!;
+
+    await page.getByRole('button', { name: 'Room menu' }).click();
+    await page.getByRole('button', { name: 'Rename' }).click();
+    await page.getByLabel('Your name').fill('host');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('alert')).toHaveText('The app uses that name. Pick another.');
+    await page.getByLabel('Your name').fill('Ana');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.keyboard.press('Escape');
+    await expect(earlier.locator('.author')).toHaveText('Ana', { timeout: 30000 });
+    await expect(host.getByText(`${former} is now Ana`)).toBeVisible();
+    await expect(host.getByText('Ana joined')).toBeVisible();
+
+    // The new name survives the guest's refresh.
+    await page.reload();
+    await expect(page.getByText('Before the rename')).toBeVisible({ timeout: 30000 });
+    await page.getByRole('button', { name: 'Room menu' }).click();
+    await expect(page.locator('#room-menu .name').filter({ hasText: 'Ana' })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await host.getByRole('button', { name: 'Room menu' }).click();
+    await host.getByRole('button', { name: 'Rename' }).click();
+    await host.getByLabel('Your name').fill(former.toLowerCase());
+    await host.getByRole('button', { name: 'Save' }).click();
+    await expect(host.getByRole('alert')).toHaveText('Someone in this room is or was called that.');
+    await host.keyboard.press('Escape');
+    await host.keyboard.press('Escape');
+    await rename(host, 'Bo');
+    await expect(page.locator('article').filter({ hasText: 'Opening' }).locator('.author')).toHaveText('Bo', { timeout: 30000 });
+    await leaveRoom(host);
+  } finally {
+    await creator.close();
+    await guest.close();
+  }
+});

@@ -94,7 +94,9 @@ async function instrument(context: BrowserContext) {
         const createOffer = this.createOffer.bind(this);
         const watchChannel = (channel: RTCDataChannel) => {
           channel.addEventListener('message', (event) => countChannelType('inbound', event.data));
-          const originalSend = channel.send.bind(channel);
+          // The lib declares send() as four overloads; the patch accepts the
+          // union the app may pass, so the original gets the same loose shape.
+          const originalSend = channel.send.bind(channel) as (data: string | ArrayBufferLike | Blob | ArrayBufferView) => void;
           channel.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
             countChannelType('outbound', typeof data === 'string' ? data : '');
             originalSend(data);
@@ -126,7 +128,7 @@ async function instrument(context: BrowserContext) {
           if (!event.candidate) return;
           diagnostics.localCandidateCount = Math.min(diagnostics.localCandidateCount + 1, 1000);
           const type = event.candidate.type;
-          if (['host', 'srflx', 'prflx', 'relay'].includes(type)) {
+          if (type && ['host', 'srflx', 'prflx', 'relay'].includes(type)) {
             diagnostics.localCandidateTypes[type] = Math.min((diagnostics.localCandidateTypes[type] ?? 0) + 1, 1000);
           }
         });

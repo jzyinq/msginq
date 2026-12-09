@@ -11,12 +11,14 @@ export type { Identity, Invite, InviteLink } from './invite';
 
 export {
   maxMessageOrder,
+  maxNicknameLength,
   maxSyncKnown,
   parseData,
   parseSignal,
   proveInvite,
   signFrame,
   validateChatText,
+  validateNickname,
   validateOpeningMessage,
   verifyFrame,
   verifyInviteProof,
