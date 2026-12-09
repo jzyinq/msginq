@@ -25,8 +25,8 @@
 </details>
 
 <style>
-  details { margin-top:12px; font-size:14px; text-align:left; max-width:100%; }
+  details { margin-top:12px; font-size:15px; text-align:left; max-width:100%; }
   summary { min-height:32px; line-height:32px; cursor:pointer; color:var(--mute); }
-  pre { margin:4px 0 8px; max-height:220px; overflow:auto; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--bg); font:12px/1.6 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
-  button { width:100%; border:1px solid var(--line); }
+  pre { margin:4px 0 8px; max-height:220px; overflow:auto; padding:10px 12px; border:1px solid var(--line); background:var(--bg); font:12px/1.6 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+  button { width:100%; }
 </style>

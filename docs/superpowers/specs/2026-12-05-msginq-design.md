@@ -13,7 +13,7 @@ Where this section differs from the rest of the document, this section applies.
 - **Without the creator.** Admitted guests keep chatting and can reconnect or refresh while the creator is away. Only the creator can admit people, so newcomers wait. The server tells members who holds a seat and how to reach them. It could lie about that, which can disrupt a room but not read or forge messages.
 - **Signed messages.** Authors sign each message together with its audience, and members pass messages on to others in that audience. A participant could therefore prove to someone else what a room key wrote.
 - **Message order.** The creator numbers each message when assigning its audience. While the creator is away, the sender uses the next number after those it has seen. Everyone sorts by number, then by message ID. A dishonest participant could misplace their own messages while the creator is away or by ignoring the assigned number.
-- **Appearance.** Near-black or white with forest green, following the device setting. The Geist typeface is served with the app.
+- **Appearance.** A squared, retro terminal look, following the device setting: “Phosphor” (green on near-black) or “Desktop” (dark green on office-PC gray). The six seats are shown as sockets, and messages form a log beside name tags. The Chakra Petch and Workbench typefaces are served with the app.
 
 ## What it’s for
 

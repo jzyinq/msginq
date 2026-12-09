@@ -69,6 +69,7 @@
 </script>
 
 <div class="box">
+<span class="caret" aria-hidden="true">&gt;</span>
 <!-- Paste and drop never insert foreign HTML, which could load remote images. -->
 <div class="editor" contenteditable="true" role="textbox" tabindex="0" aria-multiline="true" aria-label="Message" data-hint={hint} bind:this={root}
   onkeydown={keydown}
@@ -83,27 +84,27 @@
         onmousedown={(event) => event.preventDefault()} onclick={() => edit(() => toggleMark(mark))}>{glyph}</button>
     {/each}
   </div>
-  <button type="button" class="send" aria-label="Send message" disabled={!canSend || !value.trim()}
+  <button type="button" class="primary send" aria-label="Send message" disabled={!canSend || !value.trim()}
     onmousedown={(event) => event.preventDefault()} onclick={onSubmit}>
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
+    Send
   </button>
 </div>
 
 <style>
-  .box { display:flex; align-items:flex-end; gap:4px; padding:6px; border-radius:28px; background:var(--panel); border:1px solid var(--line); transition:border-color .16s; }
+  .box { display:flex; align-items:flex-end; gap:4px; padding:5px; background:var(--panel); border:2px solid var(--line); }
   .box:focus-within { border-color:var(--acc); }
-  .editor { flex:1; max-height:min(200px,30vh); overflow-y:auto; padding:10px 14px; white-space:pre-wrap; overflow-wrap:anywhere; cursor:text; outline:none; }
+  .caret { padding:9px 0 9px 10px; color:var(--acc); font-weight:700; }
+  .editor { flex:1; max-height:min(200px,30vh); overflow-y:auto; padding:9px 8px; white-space:pre-wrap; overflow-wrap:anywhere; cursor:text; outline:none; caret-color:var(--acc); }
   .editor:empty::before { content:attr(data-hint); color:var(--mute); }
   .editor :global(b), .editor :global(strong) { font-weight:700; }
   .editor :global(a) { text-decoration:underline; }
   .editor :global(font[face='monospace']), .editor :global(font[face='monospace'] *) { font-weight:400; font-style:normal; }
-  .editor :global(font[face='monospace']) { background:var(--soft); border-radius:5px; padding:1px 5px; }
-  .marks { display:flex; flex:none; }
-  .marks button { width:40px; color:var(--mute); }
+  .editor :global(font[face='monospace']) { background:var(--soft); padding:1px 5px; }
+  .marks { display:flex; flex:none; gap:4px; }
+  .marks button { width:44px; }
   .marks .bold { font-weight:700; }
   .marks .italic { font-style:italic; }
   .marks .code { font-family:monospace; }
-  .marks [aria-pressed='true'] { color:var(--ink); }
-  .send { flex:none; width:44px; height:44px; border-radius:50%; background:var(--acc); color:var(--on); display:grid; place-items:center; }
-  @media (max-width:600px) { .marks { display:none; } }
+  .send { flex:none; height:44px; padding:0 20px; }
+  @media (max-width:640px) { .marks { display:none; } }
 </style>

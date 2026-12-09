@@ -1,11 +1,10 @@
 <script lang="ts">
   import type { RoomPerson } from '../room/session';
-  import { avatarColor } from './avatar';
   import { presenceLabel } from './connection';
   import ConnectionDetails from './ConnectionDetails.svelte';
 
-  let { people, selfId, creator, link, readDetails, onReplace, onLeave }: {
-    people: readonly RoomPerson[]; selfId?: string; creator: boolean; link: string;
+  let { people, colors, selfId, creator, link, readDetails, onReplace, onLeave }: {
+    people: readonly RoomPerson[]; colors: ReadonlyMap<string, string>; selfId?: string; creator: boolean; link: string;
     readDetails: () => string;    onReplace: () => void; onLeave: () => void;
   } = $props();
   let confirming = $state(false);
@@ -16,7 +15,7 @@
   <ul aria-label="People">
     {#each people as person (person.memberId)}
       <li class="person" class:away={person.presence !== 'online' && person.memberId !== selfId}>
-        <span class="dot" style:background={person.memberId === selfId ? 'var(--acc)' : avatarColor(person.memberId)}></span>
+        <span class="dot" style:--tag={person.memberId === selfId ? 'var(--acc)' : colors.get(person.memberId)}></span>
         <span class="name">{person.alias}</span>
         {#if person.memberId === selfId && person.alias !== 'You'}<small>you</small>{/if}
         {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person)}</small>{/if}
@@ -41,17 +40,16 @@
 </div>
 
 <style>
-  .menu { position:absolute; z-index:5; top:66px; right:16px; width:min(288px,calc(100% - 32px)); max-height:calc(100% - 82px); overflow:auto; padding:16px; border-radius:20px; background:var(--panel); border:1px solid var(--line); }
-  h2, label { display:block; font-size:14px; font-weight:400; color:var(--mute); margin-bottom:6px; }
+  .menu { position:absolute; z-index:5; top:68px; right:0; width:min(304px,100%); max-height:calc(100% - 68px); overflow:auto; padding:18px; background:var(--panel); border:1px solid var(--line); }
+  h2, label { display:block; font-size:17px; font-weight:700; margin-bottom:6px; }
   ul { list-style:none; margin:0 0 14px; padding:0; }
-  .person { display:flex; align-items:center; gap:10px; padding:5px 0; }
-  .away { opacity:.6; }
-  .dot { width:10px; height:10px; border-radius:50%; flex:none; }
-  small { color:var(--mute); font-size:14px; }
-  input { width:100%; height:44px; padding:0 12px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--ink); text-overflow:ellipsis; }
-  .menu > .quiet { width:100%; margin-top:8px; border:1px solid var(--line); }
+  .person { display:flex; align-items:center; gap:10px; padding:4px 0; }
+  .dot { width:12px; height:12px; flex:none; border:1px solid var(--tag); background:var(--tag); }
+  .away .dot { background:none; border-color:var(--mute); }
+  small { color:var(--mute); font-size:15px; }
+  input { width:100%; height:44px; padding:0 12px; border:1px solid var(--line); background:var(--bg); color:var(--ink); text-overflow:ellipsis; }
+  .menu > .quiet { width:100%; margin-top:8px; }
   p { margin:14px 0 10px; }
   .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-  .pair button { height:44px; padding:0; border-radius:12px; }
-  .pair .quiet { border:1px solid var(--line); }
+  .pair button { height:44px; padding:0; }
 </style>

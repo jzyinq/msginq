@@ -10,7 +10,8 @@
     }
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
+    "@fontsource/workbench": "^5.3.1",
     "@msginq/protocol": "0.0.0",
     "svelte": "^5.60.2"
   },

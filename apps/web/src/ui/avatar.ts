@@ -1,8 +1,18 @@
-const colors = ['#f2c46d', '#a9d18e', '#e9a6c4', '#b9c7dd', '#ffb59e', '#9fd8d2', '#d3b8f0'];
+// All readable under near-black text, and none close to the accent green.
+const colors = ['#ffc94d', '#8fd6ff', '#ff9fb8', '#c9b6ff', '#ffab7a', '#e6e08a', '#9fe0dc'];
 
-/** The same person gets the same color everywhere in the room. */
-export function avatarColor(memberId: string): string {
-  let hash = 0;
-  for (const character of memberId) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-  return colors[hash % colors.length];
+/**
+ * Gives everyone a color of their own. Each person keeps a preferred color unless
+ * someone listed earlier has it, so colors stay put as people join.
+ */
+export function avatarColors(memberIds: readonly string[]): ReadonlyMap<string, string> {
+  const assigned = new Map<string, string>();
+  for (const memberId of memberIds) {
+    let hash = 0;
+    for (const character of memberId) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+    const taken = new Set(assigned.values());
+    const order = colors.map((_, index) => colors[(hash + index) % colors.length]);
+    assigned.set(memberId, order.find((color) => !taken.has(color)) ?? order[0]);
+  }
+  return assigned;
 }

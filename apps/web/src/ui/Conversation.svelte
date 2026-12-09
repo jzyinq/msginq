@@ -7,8 +7,8 @@
   import { formatReceiptSummary, formatRecipientStatus, undeliveredCount } from './receipt-presentation';
   import { observeViews } from './viewed';
 
-  let { view, notes, hint, canSend, draft = $bindable(''), onSend, onTyping, onViewed, children }: {
-    view: RoomView | null; notes: readonly PresenceNote[]; hint: string; canSend: boolean; draft: string;
+  let { view, colors, notes, hint, canSend, draft = $bindable(''), onSend, onTyping, onViewed, children }: {
+    view: RoomView | null; colors: ReadonlyMap<string, string>; notes: readonly PresenceNote[]; hint: string; canSend: boolean; draft: string;
     onSend: (text: string) => Promise<void>; onTyping: (typing: boolean) => void;
     onViewed: (messageId: string, authorId: string) => void; children?: Snippet;
   } = $props();
@@ -70,7 +70,7 @@
         {@const own = message.authorId === view?.selfId}
         {@const follows = transcript[index - 1]?.authorId === message.authorId && !notes.some((note) => note.after === transcript[index - 1].id)}
         <article class="rise" class:own class:follows data-message-id={message.id} data-author-id={message.authorId}>
-          {#if !own && !follows}<span class="author">{alias(message.authorId)}</span>{/if}
+          {#if !follows}<span class="author" style:background={own ? null : colors.get(message.authorId)}>{own ? 'You' : alias(message.authorId)}</span>{/if}
           <div class="bubble">{#each linkAddresses(formatMessage(message.text)) as part}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
           {#if own && message.receipts && (message.id === lastOwn || undeliveredCount(message.receipts) > 0)}
             {#if message.receipts.waiting}
@@ -101,28 +101,36 @@
 </footer>
 
 <style>
-  .timeline { flex:1; overflow-y:auto; padding:12px 16px; }
-  .column { max-width:720px; min-height:100%; margin:0 auto; display:flex; flex-direction:column; justify-content:flex-end; }
+  .timeline { flex:1; overflow-y:auto; padding:16px; }
+  .column { max-width:820px; min-height:100%; margin:0 auto; display:flex; flex-direction:column; justify-content:flex-end; }
   .log { display:flex; flex-direction:column; }
-  article { display:flex; flex-direction:column; align-items:flex-start; margin-top:14px; }
-  article.follows { margin-top:4px; }
-  article.own { align-items:flex-end; }
-  .author { font-size:14px; color:var(--mute); padding:0 16px 3px; }
-  .bubble { max-width:min(82%,520px); padding:10px 16px; border-radius:22px; background:var(--panel); white-space:pre-wrap; overflow-wrap:anywhere; }
-  .own .bubble { background:var(--acc); color:var(--on); }
+  /* Name tags on the left, everyone's messages in one column beside them. */
+  article { display:grid; grid-template-columns:92px minmax(0,1fr); align-items:start; justify-items:start; margin-top:14px; }
+  article.follows { margin-top:2px; }
+  .author { min-width:80px; max-width:88px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; margin-top:8px; font-size:15px; line-height:26px; font-weight:700; color:#14120f; }
+  .own .author { background:var(--acc); color:var(--on); }
+  .bubble { grid-column:2; max-width:100%; padding:8px 14px; background:var(--panel); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .own .bubble { background:var(--soft); }
   .bubble a { text-decoration:underline; }
   .bubble strong { font-weight:700; }
-  .bubble code { font-family:monospace; background:color-mix(in srgb,currentColor 16%,transparent); border-radius:5px; padding:1px 5px; }
-  .status { font-size:13px; color:var(--mute); padding:4px 14px 0; text-align:right; }
+  .bubble code { font-family:monospace; background:color-mix(in srgb,currentColor 16%,transparent); padding:1px 5px; }
+  .status { grid-column:2; font-size:14px; color:var(--mute); padding-top:3px; }
   summary { cursor:pointer; list-style:none; }
   summary::-webkit-details-marker { display:none; }
-  .note { align-self:center; padding:12px 0 0; font-size:14px; color:var(--mute); }
-  .typing { min-height:26px; padding:4px 16px 0; font-size:14px; color:var(--mute); }
+  .note { margin:12px 0 0 92px; font-size:15px; color:var(--mute); }
+  .typing { min-height:30px; padding:6px 0 0 92px; font-size:15px; color:var(--hot); }
   footer { flex:none; padding:0 16px max(14px,env(safe-area-inset-bottom)); }
-  .composer { position:relative; max-width:720px; margin:0 auto; }
+  .composer { position:relative; max-width:820px; margin:0 auto; }
   /* The delay skips late messages that are already in view. */
-  .missed { position:absolute; bottom:calc(100% + 8px); left:50%; translate:-50%; white-space:nowrap; padding:8px 16px; border-radius:18px; background:var(--panel); border:1px solid var(--line); color:inherit; font-size:14px; cursor:pointer; animation:appear .5s step-end; }
+  .missed { position:absolute; bottom:calc(100% + 8px); left:50%; translate:-50%; white-space:nowrap; min-height:40px; padding:0 16px; background:var(--panel); border:2px solid var(--hot); font-size:15px; animation:appear .5s step-end; }
   @keyframes appear { from { visibility:hidden; } }
-  .error { padding:0 16px 8px; font-size:14px; }
-  .promise { margin-top:10px; text-align:center; font-size:13px; color:var(--mute); }
+  .error { padding-bottom:8px; font-size:15px; color:var(--hot); }
+  .promise { margin-top:8px; font-size:14px; color:var(--mute); }
+  @media (max-width:640px) {
+    article { grid-template-columns:minmax(0,1fr); }
+    .author { margin-top:0; }
+    .bubble, .status { grid-column:1; }
+    .note { margin-left:0; }
+    .typing { padding-left:0; }
+  }
 </style>

@@ -18,6 +18,8 @@ const advertiseLocalhost: Plugin = {
 };
 
 export default defineConfig({
+  // The security policy blocks fonts and images inlined as data: URLs.
+  build: { assetsInlineLimit: 0 },
   plugins: [svelte(), tailwindcss(), advertiseLocalhost],
   server: {
     // Not "localhost", which may bind ::1: Firefox gathers no ICE candidates for

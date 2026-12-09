@@ -3,7 +3,7 @@
   import { decodeInvite, type InviteLink } from '@msginq/protocol';
   import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
-  import { avatarColor } from './ui/avatar';
+  import { avatarColors } from './ui/avatar';
   import { copyText } from './ui/clipboard';
   import { connectionTrouble, formatDiagnostics } from './ui/connection';
   import ConnectionDetails from './ui/ConnectionDetails.svelte';
@@ -49,6 +49,8 @@
   const inRoom = $derived(screen === 'joined' || (creator && started));
   const alone = $derived(creator && others.length === 0);
   const full = $derived(people.length >= 6);
+  const colors = $derived(avatarColors((view?.people ?? [])
+    .filter((person) => person.memberId !== view?.selfId).map((person) => person.memberId)));
   // Once someone has joined, a message needs someone there to receive it.
   const deserted = $derived(alone && view !== null && !view.composerAvailable && notes.length > 0);
   const hint = $derived(
@@ -341,25 +343,26 @@
 <svelte:head><meta name="description" content="Private chat for up to six people. No accounts, and nothing left behind." /></svelte:head>
 
 <div class="app">
-  <header>
+  <header class:open={inRoom}>
     {#if inRoom}
       <div class="people" role="group" aria-label="{people.length} of 6 people in this room">
         {#each people as person (person.memberId)}
           {@const self = person.memberId === view?.selfId}
-          <span class="avatar" class:self class:away={!self && person.presence !== 'online'} title={self ? 'You' : person.alias}
-            style:background={self ? null : avatarColor(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
+          <span class="avatar seat" class:self class:away={!self && person.presence !== 'online'} title={self ? 'You' : person.alias}
+            style:--tag={self ? null : colors.get(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
         {/each}
+        {#each { length: Math.max(0, 6 - people.length) }}<span class="seat free" aria-hidden="true"></span>{/each}
         <span class="count">{people.length} of 6</span>
       </div>
+      <div class="tools" bind:this={menuArea}>
       {#if creator && !alone}
         <button type="button" class="primary copy" disabled={full} onclick={() => void copyInvite()}>{full ? 'Full' : 'Copy link'}</button>
       {/if}
-      <div bind:this={menuArea}>
         <button type="button" class="quiet more" aria-label="Room menu" aria-expanded={menuOpen} aria-controls="room-menu" onclick={() => { menuOpen = !menuOpen; }}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="10" r="1.8" /><circle cx="10" cy="10" r="1.8" /><circle cx="16" cy="10" r="1.8" /></svg>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
         </button>
         {#if menuOpen}
-          <RoomMenu {people} selfId={view?.selfId} {creator} {link} {readDetails} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
+          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
         {/if}
       </div>
     {/if}
@@ -368,13 +371,13 @@
 
   {#if screen === 'joining'}
     <main class="center" role="status">
-      <span class="ring"></span>
-      <h1>{returning ? 'Back to your room' : hostAway ? 'Waiting for the host' : 'Taking you in'}</h1>
+      <span class="cursor" aria-hidden="true"></span>
+      <h1 class="display">{returning ? 'Back to your room' : hostAway ? 'Waiting for the host' : 'Taking you in'}</h1>
       <p>{returning ? 'One moment.' : hostAway ? 'They’ve stepped away. You’ll join as soon as they’re back.' : 'No account, no name needed.'}</p>
     </main>
   {:else if screen === 'failed' && failure}
     <main class="center rise" role="alert">
-      <h1>{failure.title}</h1>
+      <h1 class="display">{failure.title}</h1>
       <p>{failure.message}</p>
       {#if failure.retry && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Try again</button>{/if}
       <button type="button" class={failure.retry ? 'quiet alternative' : 'primary'} onclick={goHome}>Open your own room</button>
@@ -382,33 +385,31 @@
     </main>
   {:else if screen === 'over'}
     <main class="center rise" role="status">
-      <h1>{ending === 'left' ? 'You’ve left.' : ending === 'lost' ? 'Connection lost' : 'All gone.'}</h1>
+      <h1 class="display">{ending === 'left' ? 'You’ve left.' : ending === 'lost' ? 'Connection lost' : 'All gone.'}</h1>
       <p>{ending === 'left' ? 'Your copy of the conversation is gone too.' : ending === 'lost' ? 'You were away too long, so the messages on this device were cleared.' : 'The room is closed, and every message in it has disappeared.'}</p>
       {#if ending === 'lost' && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Join again</button>{/if}
       <button type="button" class={ending === 'lost' && invite ? 'quiet alternative' : 'primary'} onclick={goHome}>Open a new room</button>
       {#if ending === 'lost'}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else}
-    <Conversation {view} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
+    <Conversation {view} {colors} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
       onSend={send} onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
       {#if started && alone}
         <section class="prompt rise">
-          <h2>{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>
+          <h2 class="display">{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>
           <p>{copied ? 'Same link for everyone. They’ll appear here when they open it.' : 'Copy the link, send it to your people, and talk.'}</p>
           <button type="button" class="primary" onclick={() => void copyInvite()}>{copied ? 'Copy link again' : 'Copy invite link'}</button>
         </section>
       {/if}
     </Conversation>
     <section class="intro" class:gone={!creator || started} inert={!creator || started}>
-      <h1>
-        <svg aria-hidden="true" viewBox="0 0 26 26"><path d="M13 2a11 11 0 1 1-5.6 20.5L2.6 24l1.3-5A11 11 0 0 1 13 2Z" fill="var(--acc)" /><circle cx="13" cy="11.5" r="2.6" fill="var(--on)" /><path d="M11.8 12h2.4l1 5.5h-4.4Z" fill="var(--on)" /></svg>
-        msg.inq.pm
-      </h1>
+      <h1>msg.inq.pm</h1>
       <p>Private chat for up to six people. No accounts, and nothing left behind when you’re done.</p>
-      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>
-        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 13a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7L11.3 5" /><path d="M13 9a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7L10.7 17" /></svg>
-        Copy invite link
-      </button>
+      <div class="sockets" role="img" aria-label="Six seats. The first one is yours.">
+        <span class="yours">You</span>
+        {#each { length: 5 }}<span>free</span>{/each}
+      </div>
+      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>Copy invite link</button>
     </section>
   {/if}
 
@@ -417,32 +418,37 @@
 
 <style>
   .app { position:relative; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
-  header { flex:none; min-height:68px; display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 24px; }
-  .people { display:flex; align-items:center; }
-  .avatar { width:34px; height:34px; margin-left:-6px; border-radius:50%; border:2px solid var(--bg); display:grid; place-items:center; font-size:14px; font-weight:600; color:#1c211e; animation:pop .36s cubic-bezier(.2,1.4,.4,1); transition:opacity .2s; }
-  .self { background:var(--acc); color:var(--on); }
-  .away { opacity:.45; }
-  .count { margin:0 8px 0 12px; font-size:14px; color:var(--mute); white-space:nowrap; }
-  .copy { height:44px; padding:0 18px; }
-  .more { width:44px; border-radius:50%; display:grid; place-items:center; }
-  .trouble { flex:none; align-self:center; max-width:calc(100% - 32px); display:flex; align-items:center; gap:10px; padding:8px 16px; border-radius:18px; background:var(--panel); border:1px solid var(--line); font-size:14px; }
-  .trouble span { flex:none; width:8px; height:8px; border-radius:50%; background:#e0a030; animation:breathe 1.8s infinite; }
-  .center { flex:1; display:grid; place-content:center; justify-items:center; gap:16px; padding:24px 24px 92px; text-align:center; }
-  .center h1 { font-size:36px; line-height:1.1; font-weight:600; letter-spacing:-.03em; text-wrap:balance; }
-  .center p { max-width:38ch; color:var(--mute); text-wrap:balance; }
+  header { flex:none; min-height:69px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 24px; }
+  .open { border-bottom:1px solid var(--line); }
+  .people { display:flex; align-items:center; gap:4px; }
+  .seat { width:32px; height:32px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
+  .self { --tag:var(--acc); color:var(--on); }
+  .away { background:none; border-color:var(--mute); color:var(--ink); }
+  .free { background:none; border:1px dashed var(--line); animation:none; }
+  .count { margin-left:10px; font-size:15px; color:var(--mute); white-space:nowrap; }
+  .tools { display:flex; gap:8px; }
+  .copy { height:44px; padding:0 20px; }
+  .more { width:44px; display:grid; place-items:center; }
+  .trouble { flex:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); font-size:15px; line-height:1.35; }
+  .trouble span { flex:none; width:10px; height:10px; background:var(--hot); animation:blink 1.1s steps(1) infinite; }
+  .center { flex:1; display:grid; place-content:center; justify-items:start; gap:16px; padding:24px 24px 92px; }
+  .center p { max-width:38ch; color:var(--mute); }
+  .center h1 { max-width:14em; }
   .alternative { padding:0 20px; }
-  .ring { width:72px; height:72px; border-radius:50%; border:3px dashed var(--acc); animation:breathe 1.8s infinite; }
-  .prompt { margin-bottom:auto; padding:20px 0; display:grid; justify-items:center; gap:8px; text-align:center; }
-  .prompt h2 { font-size:28px; line-height:1.15; font-weight:600; letter-spacing:-.025em; }
-  .prompt p { color:var(--mute); text-wrap:balance; }
+  .cursor { width:34px; height:56px; background:var(--acc); animation:blink 1.1s steps(1) infinite; }
+  .prompt { margin-bottom:auto; padding:24px 0; display:grid; justify-items:start; gap:10px; }
+  .prompt p { color:var(--mute); }
   .prompt button { margin-top:8px; }
-  .intro { position:absolute; inset:68px 16px 110px; display:grid; place-content:center; justify-items:center; gap:24px; text-align:center; transition:opacity .45s ease,translate .6s var(--ease),visibility .6s; }
-  .intro.gone { opacity:0; visibility:hidden; translate:0 -56px; }
-  .intro h1 { display:flex; align-items:center; gap:.3em; font-size:clamp(38px,8vw,58px); line-height:1.1; font-weight:600; letter-spacing:-.03em; }
-  .intro h1 svg { width:1.55em; height:1.55em; flex:none; }
-  .intro p { max-width:34ch; font-size:18px; color:var(--mute); text-wrap:balance; }
-  .intro button { height:64px; padding:0 34px; border-radius:32px; font-size:19px; display:flex; align-items:center; gap:12px; }
-  .toasts { position:absolute; z-index:6; top:72px; left:16px; right:16px; display:grid; justify-items:center; pointer-events:none; }
-  .toast { padding:10px 20px; border-radius:22px; background:var(--ink); color:var(--bg); font-weight:500; text-align:center; }
-  @media (max-width:600px) { header { padding-inline:12px; } .count { display:none; } }
+  .intro { position:absolute; inset:0 0 118px; display:grid; place-content:center; justify-items:start; gap:26px; padding:24px; transition:opacity .3s steps(4),visibility .3s; }
+  .intro.gone { opacity:0; visibility:hidden; }
+  .intro h1 { font:400 clamp(48px,17vw,150px)/1 var(--display); color:var(--acc); white-space:nowrap; }
+  .intro p { max-width:40ch; font-size:20px; line-height:1.45; }
+  .sockets { display:flex; gap:clamp(5px,1.5vw,10px); }
+  .sockets span { width:clamp(40px,13vw,76px); height:clamp(40px,13vw,76px); padding:5px 6px; display:flex; align-items:flex-end; border:2px dashed var(--line); color:var(--mute); font-size:15px; line-height:1.2; font-weight:700; }
+  .sockets .yours { border:2px solid var(--acc); background:var(--acc); color:var(--on); }
+  .intro button { height:64px; padding:0 36px; font-size:21px; }
+  .toasts { position:absolute; z-index:6; top:80px; left:16px; right:16px; display:grid; justify-items:center; pointer-events:none; }
+  .toast { padding:10px 18px; background:var(--ink); color:var(--bg); font-weight:700; }
+  @media (max-width:640px) { header { padding-inline:12px; } .count { display:none; } .people { gap:3px; } .seat { width:24px; height:30px; font-size:14px; } .intro p { font-size:18px; } }
+  @media (max-height:600px) { .sockets { display:none; } .intro { gap:18px; } .intro h1 { font-size:clamp(40px,14vh,90px); } }
 </style>
