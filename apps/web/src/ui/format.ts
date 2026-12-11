@@ -117,3 +117,23 @@ export function linkAddresses(parts: readonly MessagePart[]): readonly DisplayPa
     return result;
   });
 }
+
+export interface ImageLink { readonly href: string; readonly host: string }
+
+const imageExtension = /\.(?:png|jpe?g|gif|webp|avif)$/iu;
+export const maxImageLinks = 4;
+
+/**
+ * HTTPS links whose path ends like an image file, at most a few per message.
+ * Guessed from the address alone: asking the server would reveal the reader.
+ */
+export function imageLinks(parts: readonly DisplayPart[]): readonly ImageLink[] {
+  const links = new Map<string, ImageLink>();
+  for (const part of parts) {
+    if (!part.href || links.size >= maxImageLinks) continue;
+    const url = new URL(part.href);
+    if (url.protocol !== 'https:' || url.username || url.password || !imageExtension.test(url.pathname)) continue;
+    links.set(url.href, { href: url.href, host: url.hostname });
+  }
+  return [...links.values()];
+}

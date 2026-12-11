@@ -17,7 +17,7 @@ http://{$APP_DOMAIN} {
 	redir @insecure https://{$APP_DOMAIN}{uri} 308
 
 	header {
-		Content-Security-Policy "default-src 'self'; base-uri 'none'; connect-src 'self' wss://{$APP_DOMAIN}; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self'; upgrade-insecure-requests"
+		Content-Security-Policy "default-src 'self'; base-uri 'none'; connect-src 'self' wss://{$APP_DOMAIN}; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data: https:; object-src 'none'; script-src 'self'; style-src 'self'; upgrade-insecure-requests"
 		Referrer-Policy no-referrer
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff

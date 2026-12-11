@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import type { RoomView } from '../room/session';
-  import { formatMessage, linkAddresses, type DisplayPart } from './format';
+  import { formatMessage, imageLinks, linkAddresses, type DisplayPart } from './format';
   import MessageEditor from './MessageEditor.svelte';
+  import RemoteImage from './RemoteImage.svelte';
   import type { PresenceNote } from './notes';
   import { formatReceiptSummary, formatRecipientStatus, undeliveredCount } from './receipt-presentation';
   import { observeViews } from './viewed';
@@ -68,10 +69,12 @@
       {@render presence(undefined)}
       {#each transcript as message, index (message.id)}
         {@const own = message.authorId === view?.selfId}
+        {@const parts = linkAddresses(formatMessage(message.text))}
         {@const follows = transcript[index - 1]?.authorId === message.authorId && !notes.some((note) => note.after === transcript[index - 1].id)}
         <article class="rise" class:own class:follows data-message-id={message.id} data-author-id={message.authorId}>
           {#if !follows}<span class="author" style:background={own ? null : colors.get(message.authorId)}>{own ? 'You' : alias(message.authorId)}</span>{/if}
-          <div class="bubble">{#each linkAddresses(formatMessage(message.text)) as part, index (index)}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
+          <div class="bubble">{#each parts as part, index (index)}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
+          {#each imageLinks(parts) as link (link.href)}<div class="images"><RemoteImage {link} /></div>{/each}
           {#if own && message.receipts && (message.id === lastOwn || undeliveredCount(message.receipts) > 0)}
             {#if message.receipts.waiting}
               <span class="status">{formatReceiptSummary(message.receipts)}</span>
@@ -114,6 +117,7 @@
   .bubble a { text-decoration:underline; }
   .bubble strong { font-weight:700; }
   .bubble code { font-family:monospace; background:color-mix(in srgb,currentColor 16%,transparent); padding:1px 5px; }
+  .images { grid-column:2; max-width:100%; }
   .status { grid-column:2; font-size:14px; color:var(--mute); padding-top:3px; }
   summary { cursor:pointer; list-style:none; }
   summary::-webkit-details-marker { display:none; }
@@ -129,7 +133,7 @@
   @media (max-width:640px) {
     article { grid-template-columns:minmax(0,1fr); }
     .author { margin-top:0; }
-    .bubble, .status { grid-column:1; }
+    .bubble, .images, .status { grid-column:1; }
     .note { margin-left:0; }
     .typing { padding-left:0; }
   }

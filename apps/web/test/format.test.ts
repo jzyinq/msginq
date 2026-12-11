@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { formatMessage, linkAddresses, serializeMessage, type MessagePart } from '../src/ui/format';
+import { formatMessage, imageLinks, linkAddresses, maxImageLinks, serializeMessage, type MessagePart } from '../src/ui/format';
 
 it('unsafe_content_never_creates_html_or_remote_images', () => {
   const input = '<img src="https://evil.test/x"> [bad](javascript:alert) [ok](https://example.com)';
@@ -55,4 +55,17 @@ it('makes plain web addresses clickable without swallowing punctuation', () => {
     { type: 'strong', text: 'https://example.com', href: 'https://example.com/' },
     { type: 'text', text: ' now' },
   ]);
+});
+
+it('offers only https image addresses as images, a few per message', () => {
+  const links = (text: string) => imageLinks(linkAddresses(formatMessage(text)));
+  expect(links('look https://i.example.com/a/Cat.PNG?size=2#x, and [this](https://example.com/b.webp)')).toEqual([
+    { href: 'https://i.example.com/a/Cat.PNG?size=2#x', host: 'i.example.com' },
+    { href: 'https://example.com/b.webp', host: 'example.com' },
+  ]);
+  expect(links('http://example.com/a.png https://example.com/a.png.html https://example.com/?f=a.png')).toEqual([]);
+  expect(links('https://user:pass@example.com/a.png `https://example.com/code.png`')).toEqual([]);
+  expect(links('https://example.com/a.png https://example.com/a.png')).toHaveLength(1);
+  expect(links([1, 2, 3, 4, 5].map((n) => `https://example.com/${n}.gif`).join(' '))).toHaveLength(maxImageLinks);
+  expect(links('https://xn--80ak6aa92e.com/a.jpg')[0].host).toBe('xn--80ak6aa92e.com');
 });
