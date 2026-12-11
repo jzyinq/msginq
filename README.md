@@ -19,6 +19,9 @@ through TURN, keeping participants' IP addresses private from each other.
   slip itself into a connection. Authors sign each message together with its
   audience, and members pass messages on to others in that audience. The
   creator numbers messages; everyone sorts by that number.
+- **Reactions.** A reaction is signed like a message and goes only to the
+  people who can see that message, who pass it on to anyone who was away. A
+  message takes up to 10 different emoji, and a room up to 256 reactions.
 - **Absence and refresh.** A tab keeps its keys and membership, never messages,
   in session storage, so a refresh returns to the same room as the same person.
   The others send back what it missed. Anyone can be unreachable for up to 30

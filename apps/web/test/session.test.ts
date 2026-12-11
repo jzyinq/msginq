@@ -5,6 +5,8 @@ import {
   createInvite,
   decodeInvite,
   keyId,
+  maxReactionKinds,
+  reactionEmoji,
   signFrame,
   verifyFrame,
   type DataFrame,
@@ -633,16 +635,21 @@ describe('creator-controlled room sessions', () => {
     await creator.enter(null);
     expect(creator.view()).toMatchObject({ state: 'waiting', composerAvailable: true, selfId: creatorIdentity.keyId });
     await creator.send('first');
-    await creator.send('second');
-    expect(creator.view().transcript).toMatchObject([{ kind: 'opening', text: 'first\nsecond' }]);
+    await creator.send('second\nline');
+    expect(creator.view().transcript).toMatchObject([{ kind: 'opening', text: 'first\nsecond\nline' }]);
     await expect(creator.send('x'.repeat(8190))).rejects.toThrow('invalid-text');
     const invite = await decodeInvite(new URL(creator.invite().url).hash);
     const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => 1000));
     hub.bindIdentity('guest-socket', guestIdentity);
     await guest.enter(invite);
-    await vi.waitFor(() => expect(guest.view().transcript).toMatchObject([{ text: 'first\nsecond' }]));
+    await vi.waitFor(() => expect(guest.view().transcript).toMatchObject([{ text: 'first\nsecond\nline' }]));
+    // Each message keeps its own line breaks and takes its own reactions.
+    const openingId = `opening:${creatorIdentity.keyId}`;
+    expect(guest.view().transcript[0].parts).toEqual([
+      { id: `${openingId}:0`, text: 'first' }, { id: `${openingId}:1`, text: 'second\nline' },
+    ]);
     await creator.send('third');
-    expect(creator.view().transcript.map((entry) => entry.text)).toEqual(['first\nsecond', 'third']);
+    expect(creator.view().transcript.map((entry) => entry.text)).toEqual(['first\nsecond\nline', 'third']);
     expect(guest.view().people.find((person) => person.memberId === guest.view().selfId)?.alias).toMatch(/^[A-Z][a-z]+$/);
     guest.closing();
     expect(hub.commands.some((command) => command.type === 'closing')).toBe(true);
@@ -1013,6 +1020,92 @@ describe('creator-controlled room sessions', () => {
     expect(nameIn(guest, hostId)).toBe('Host');
     await guestPeer.receive({ v: 1, type: 'nickname', roomId, nickname: 'Bo' });
     await vi.waitFor(() => expect(nameIn(guest, hostId)).toBe('Bo'));
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('shares reactions with the message’s audience, follows renames, and brings them back after a reload', async () => {
+    const room = await connectedRoom();
+    const { creator, guest, hub, peers, now } = room;
+    await creator.send('Who is driving?');
+    await vi.waitFor(() => expect(texts(guest)).toContain('Who is driving?'));
+    const messageId = creator.view().transcript.at(-1)!.id;
+    const guestId = guest.view().selfId!;
+    const hostId = creator.view().selfId!;
+    const reactionsIn = (session: RoomSession) => session.view().transcript.find((entry) => entry.id === messageId)?.reactions;
+    const namesIn = (session: RoomSession) => (reactionsIn(session) ?? []).map(({ emoji, memberIds }) =>
+      [emoji, memberIds.map((id) => session.view().people.find((person) => person.memberId === id)?.alias)]);
+
+    expect(await guest.react(messageId, '👍', true)).toBeUndefined();
+    expect(reactionsIn(guest)).toEqual([{ emoji: '👍', memberIds: [guestId] }]);
+    await vi.waitFor(() => expect(reactionsIn(creator)).toEqual([{ emoji: '👍', memberIds: [guestId] }]));
+    now.value += 1;
+    expect(await creator.react(messageId, '👍', true)).toBeUndefined();
+    now.value += 1;
+    expect(await creator.react(messageId, '🎉', true)).toBeUndefined();
+    await vi.waitFor(() => expect(reactionsIn(guest)).toEqual([
+      { emoji: '👍', memberIds: [guestId, hostId] }, { emoji: '🎉', memberIds: [hostId] },
+    ]));
+    expect(hub.commands.some((command) => JSON.stringify(command).includes('reaction'))).toBe(false);
+
+    // Reactions name people by member ID, so a new name shows on old reactions at once.
+    expect(guest.setNickname('Ana')).toBeUndefined();
+    await vi.waitFor(() => expect(namesIn(creator)).toEqual([['👍', ['Ana', 'You']], ['🎉', ['You']]]));
+
+    expect(await guest.react(messageId, '👍', false)).toBeUndefined();
+    await vi.waitFor(() => expect(reactionsIn(creator)?.[0]).toEqual({ emoji: '👍', memberIds: [hostId] }));
+    expect(await guest.react(messageId, 'not-an-emoji', true)).toBeUndefined();
+    expect(reactionsIn(guest)).toHaveLength(2);
+
+    const invite = await decodeInvite(new URL(creator.invite().url).hash);
+    const reloaded = createRoomSession({ ...dependencies(undefined, hub, peers, () => now.value) });
+    await reloaded.restore(room.saved.guest!, invite);
+    await vi.waitFor(() => expect(reactionsIn(reloaded)).toEqual([
+      { emoji: '👍', memberIds: [hostId] }, { emoji: '🎉', memberIds: [hostId] },
+    ]));
+    await reloaded.leave();
+    await creator.leave();
+    await guest.leave();
+  });
+
+  it('accepts reactions only from their signer, waits for their message, and keeps to the limits', async () => {
+    const { creator, guest, peers, creatorIdentity } = await connectedRoom();
+    const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
+    const roomId = guestPeer.options.roomId;
+    const own = guest.view().selfId!;
+    const hostId = creatorIdentity.keyId;
+    const reactionsTo = (id: string) => guest.view().transcript
+      .flatMap((entry) => [entry, ...(entry.parts ?? [])]).find((item) => item.id === id)?.reactions;
+    const receiveReaction = async (changes: object, signer = creatorIdentity) => guestPeer.receive({
+      v: 1, type: 'reaction-message', roomId, token: await signFrame(signer, {
+        v: 1, type: 'reaction', roomId, messageId: `opening:${hostId}:0`, reactorMemberId: hostId,
+        emoji: '👀', on: true, at: 5, ...changes,
+      }),
+    });
+    await receiveReaction({}, await createIdentity());
+    await receiveReaction({ reactorMemberId: own });
+    // The opening takes reactions line by line, and only for lines it has.
+    await receiveReaction({ messageId: `opening:${hostId}` });
+    await receiveReaction({ messageId: `opening:${hostId}:1` });
+    expect(guest.view().transcript[0].parts).toEqual([{ id: `opening:${hostId}:0`, text: 'Opening' }]);
+    expect(reactionsTo(`opening:${hostId}:0`)).toBeUndefined();
+    await receiveReaction({});
+    await vi.waitFor(() => expect(reactionsTo(`opening:${hostId}:0`)).toEqual([{ emoji: '👀', memberIds: [hostId] }]));
+
+    // A reaction can arrive before its message.
+    await receiveReaction({ messageId: 'later' });
+    await guestPeer.receive({
+      v: 1, type: 'chat-message', roomId, token: await signFrame(creatorIdentity, {
+        v: 1, type: 'chat', roomId, messageId: 'later', authorMemberId: hostId, recipients: [own], order: 5, text: 'Later',
+      }),
+    });
+    await vi.waitFor(() => expect(reactionsTo('later')).toEqual([{ emoji: '👀', memberIds: [hostId] }]));
+
+    const emoji = reactionEmoji.map(([glyph]) => glyph).filter((glyph) => glyph !== '👀');
+    for (const glyph of emoji.slice(0, maxReactionKinds - 1)) expect(await guest.react('later', glyph, true)).toBeUndefined();
+    expect(await guest.react('later', emoji[maxReactionKinds], true)).toBe('message-full');
+    expect(await guest.react('later', '👀', true)).toBeUndefined();
+    expect(reactionsTo('later')).toHaveLength(maxReactionKinds);
     await creator.leave();
     await guest.leave();
   });

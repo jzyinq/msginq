@@ -9,11 +9,16 @@ export {
 } from './invite';
 export type { Identity, Invite, InviteLink } from './invite';
 
+export { isReactionEmoji, reactionEmoji } from './emoji';
+
 export {
   maxMessageOrder,
+  maxReactionKinds,
+  maxRoomReactions,
   maxNicknameLength,
   maxRoomSize,
   maxSyncKnown,
+  openingSeparator,
   parseData,
   parseSignal,
   proveInvite,
@@ -27,6 +32,8 @@ export {
 export type {
   ChatFrame,
   ChatMessageFrame,
+  ReactionFrame,
+  ReactionMessageFrame,
   AnswerFrame,
   DataFrame,
   JoinChallengeFrame,

@@ -1812,6 +1812,7 @@ class InMemoryRoomService implements RoomService {
       const verified = await this.verify(token, state.publicKey);
       if (
         verified.type === 'chat' ||
+        verified.type === 'reaction' ||
         verified.type === 'member' ||
         verified.type === 'welcome' ||
         verified.type === 'socket-auth' ||

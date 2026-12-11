@@ -411,7 +411,7 @@
     </main>
   {:else}
     <Conversation {view} {colors} {notes} {hint} {selfName} onRename={rename} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
-      onSend={send} onUploadImage={uploadImage}
+      onSend={send} onUploadImage={uploadImage} onReact={async (id, emoji, on) => session?.react(id, emoji, on)}
       onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
       {#if started && alone}
         <section class="prompt rise">

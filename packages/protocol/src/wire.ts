@@ -14,6 +14,7 @@ import {
   validatePublicJwk,
 } from './invite';
 import type { Identity } from './invite';
+import { isReactionEmoji } from './emoji';
 
 export interface JoinChallengeFrame {
   readonly v: 1;
@@ -98,6 +99,36 @@ export interface ChatMessageFrame {
   /** The author's creator-signed membership. Absent for the creator. */
   readonly author?: { readonly credential: string; readonly publicKey: JsonWebKey };
 }
+/**
+ * One person's reaction to a message, signed so that anyone who can see the
+ * message can pass it on. The newest `at` for a person and emoji wins.
+ */
+export interface ReactionFrame {
+  readonly v: 1;
+  readonly type: 'reaction';
+  readonly roomId: string;
+  readonly messageId: string;
+  readonly reactorMemberId: string;
+  readonly emoji: string;
+  /** Added, or taken back. */
+  readonly on: boolean;
+  /** Milliseconds since 1970, by the reactor's clock. */
+  readonly at: number;
+}
+export interface ReactionMessageFrame {
+  readonly v: 1;
+  readonly type: 'reaction-message';
+  readonly roomId: string;
+  /** The signed reaction frame. */
+  readonly token: string;
+  /** The reactor's creator-signed membership. Absent for the creator. */
+  readonly author?: { readonly credential: string; readonly publicKey: JsonWebKey };
+}
+/** The most different emoji on one message. */
+export const maxReactionKinds = 10;
+/** The most reactions in a room, counting only those that are on. */
+export const maxRoomReactions = 256;
+
 /** Asks for messages the sender is entitled to but does not have. */
 export interface SyncRequestFrame {
   readonly v: 1;
@@ -133,9 +164,15 @@ export function validateChatText(value: unknown): string {
   }
   return value;
 }
+/**
+ * Separates the messages that make up the opening: everything the creator
+ * wrote before anyone joined. A control character no message may contain, so
+ * a message's own line breaks stay inside it.
+ */
+export const openingSeparator = '\u001e';
 export function validateOpeningMessage(value: unknown): string {
   if (typeof value !== 'string' || encodeUtf8(value).byteLength > 8192 ||
-      /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value)) {
+      /[\u0000-\u0008\u000b-\u001d\u001f\u007f]/u.test(value)) {
     invalid('invalid welcome opening message');
   }
   return value;
@@ -291,6 +328,7 @@ export interface SocketAuthFrame {
 
 export type SignedFrame =
   | ChatFrame
+  | ReactionFrame
   | JoinChallengeFrame
   | SeatReservationFrame
   | MemberFrame
@@ -317,6 +355,7 @@ export type DataFrame =
   | AudienceAssignmentFrame
   | AudienceRejectedFrame
   | ChatMessageFrame
+  | ReactionMessageFrame
   | SyncRequestFrame
   | SyncDoneFrame
   | ReceiptFrame
@@ -699,7 +738,25 @@ function parseSignedFrame(input: unknown): SignedFrame {
         authorMemberId: requireIdentifier(input.authorMemberId, 'author member ID'),
         recipients: requireRecipients(input.recipients),
         order: requireMessageOrder(input.order),
-        text: validateChatText(input.text),
+        // The opening joins several messages, so it may hold their separator.
+        text: typeof input.messageId === 'string' && input.messageId.startsWith('opening:') && input.text !== ''
+          ? validateOpeningMessage(input.text) : validateChatText(input.text),
+      };
+    }
+    case 'reaction': {
+      const { roomId } = commonFrame(input, 'reaction', ['messageId', 'reactorMemberId', 'emoji', 'on', 'at']);
+      if (!isReactionEmoji(input.emoji)) invalid('invalid reaction emoji');
+      if (typeof input.on !== 'boolean') invalid('invalid reaction state');
+      if (typeof input.at !== 'number' || !Number.isSafeInteger(input.at) || input.at < 0) invalid('invalid reaction time');
+      return {
+        v: 1,
+        type: 'reaction',
+        roomId,
+        messageId: requireIdentifier(input.messageId, 'message ID'),
+        reactorMemberId: requireIdentifier(input.reactorMemberId, 'reactor member ID'),
+        emoji: input.emoji,
+        on: input.on,
+        at: input.at,
       };
     }
     case 'socket-auth': {
@@ -730,12 +787,13 @@ function parseSignedFrame(input: unknown): SignedFrame {
 export function parseSignal(input: unknown): SignalFrame {
   if (isRecord(input) && (
     input.type === 'audience-request' || input.type === 'audience-assignment' || input.type === 'audience-rejected' ||
-    input.type === 'chat-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing' ||
+    input.type === 'chat-message' || input.type === 'reaction-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing' ||
     input.type === 'nickname'
   )) return invalid('data-channel frame in signaling input');
   const frame = parseSignedFrame(input);
   if (
     frame.type === 'chat' ||
+    frame.type === 'reaction' ||
     frame.type === 'member' ||
     frame.type === 'welcome' ||
     frame.type === 'roster' ||
@@ -851,10 +909,10 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
 export function parseData(input: unknown): DataFrame {
   if (isRecord(input) && typeof input.type === 'string') {
     const type = input.type;
-    if (type === 'chat-message') {
+    if (type === 'chat-message' || type === 'reaction-message') {
       const hasAuthor = Object.prototype.hasOwnProperty.call(input, 'author');
       const { roomId } = commonFrame(input, type, hasAuthor ? ['token', 'author'] : ['token']);
-      const token = requireText(input.token, 'chat token', maxControlCredentialBytes);
+      const token = requireText(input.token, `${type === 'chat-message' ? 'chat' : 'reaction'} token`, maxControlCredentialBytes);
       parseCompactJws(token, 'ES256', 64);
       if (!hasAuthor) return { v: 1, type, roomId, token };
       if (!isRecord(input.author)) invalid('invalid chat author');

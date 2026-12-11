@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createIdentity,
+  isReactionEmoji,
   maxRoomSize,
+  openingSeparator,
+  reactionEmoji,
   parseData,
   parseSignal,
   proveInvite,
@@ -460,5 +463,46 @@ describe('wire protocol', () => {
     for (const order of [-1, 1.5, '1', undefined]) expect(() => parseData({ ...frames[1], order })).toThrow();
     expect(() => parseData({ ...frames[3], known: Array(1001).fill('m') })).toThrow();
     expect(() => parseData({ ...frames[5], authorMemberId: 'spoofed' })).toThrow();
+  });
+
+  it('signs reactions with an emoji from the shared set and keeps them off signaling', async () => {
+    const identity = await createIdentity();
+    const reaction = {
+      v: 1, type: 'reaction', roomId: 'room-1', messageId: 'm1', reactorMemberId: 'a', emoji: '👍', on: true, at: 1_700_000_000_000,
+    } as const;
+    const token = await signFrame(identity, reaction);
+    expect(await verifyFrame(token, identity.publicKey)).toEqual(reaction);
+    expect(() => parseSignal(reaction)).toThrow();
+    for (const changes of [{ emoji: 'A' }, { emoji: '👍👍' }, { emoji: '🫠' }, { on: 'yes' }, { at: -1 }, { at: 1.5 }, { extra: 1 }]) {
+      await expect(signFrame(identity, { ...reaction, ...changes } as never)).rejects.toThrow();
+    }
+    const message = { v: 1, type: 'reaction-message', roomId: 'room-1', token };
+    expect(parseData(message)).toEqual(message);
+    expect(() => parseSignal(message)).toThrow();
+    expect(() => parseData({ ...message, author: { credential: token } })).toThrow();
+    expect(() => parseData({ ...message, token: 'not-a-token' })).toThrow();
+  });
+
+  it('lets only the opening hold the separator between its messages', async () => {
+    const identity = await createIdentity();
+    const chat = {
+      v: 1, type: 'chat', roomId: 'room-1', messageId: 'opening:k', authorMemberId: 'k', recipients: [], order: 0,
+      text: `first${openingSeparator}second\nline`,
+    } as const;
+    expect(await verifyFrame(await signFrame(identity, chat), identity.publicKey)).toEqual(chat);
+    await expect(signFrame(identity, { ...chat, messageId: 'm1', recipients: ['a'], order: 1 })).rejects.toThrow();
+    await expect(signFrame(identity, { ...chat, text: '' })).rejects.toThrow();
+  });
+
+  it('lists each reaction emoji once, each a single emoji', () => {
+    const emoji = reactionEmoji.map(([glyph]) => glyph);
+    expect(new Set(emoji).size).toBe(emoji.length);
+    // Built at run time: the v flag is newer than the TypeScript target.
+    const single = new RegExp('^\\p{RGI_Emoji}$', 'v');
+    for (const glyph of emoji) {
+      expect(glyph).toMatch(single);
+      expect(isReactionEmoji(glyph)).toBe(true);
+    }
+    expect(isReactionEmoji('x')).toBe(false);
   });
 });

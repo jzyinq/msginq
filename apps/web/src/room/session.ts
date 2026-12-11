@@ -3,9 +3,11 @@ import {
   decodeInvite,
   exportIdentity,
   importIdentity,
+  isReactionEmoji,
   keyId,
   maxMessageOrder,
   maxSyncKnown,
+  openingSeparator,
   resolveInvite,
   signFrame,
   validateChatText,
@@ -20,6 +22,8 @@ import {
   type Invite,
   type InviteLink,
   type MemberFrame,
+  type ReactionFrame,
+  type ReactionMessageFrame,
   type RosterDataFrame,
   type RosterFrame,
   type RosterMemberFrame,
@@ -35,6 +39,7 @@ import {
 import { createAudienceAssignments, type AudienceAssignment } from './audience';
 import { nicknameKey, nicknameProblem, type NicknameProblem } from './nickname';
 import { createReceipts, type MessageReceipts } from './receipts';
+import { createReactions, type MessageReaction, type ReactionProblem } from './reactions';
 import {
   createMesh,
   type Mesh,
@@ -64,6 +69,8 @@ const resendTicks = 3;
 const unknownConnection = 'away';
 const defaultBaseUrl = 'https://msg.inq.pm/';
 const maxReceivedMessages = 4096;
+// Reactions to messages this tab does not have yet.
+const maxPendingReactions = 256;
 // Covers relay setup on both sides. A shorter limit could abandon a slow
 // connection that is about to succeed.
 const defaultPairTimeoutMs = 12_000;
@@ -109,6 +116,20 @@ export interface RoomTranscriptEntry {
   /** Arrived after messages that come later in the conversation. */
   readonly late?: boolean;
   readonly receipts?: MessageReceipts | null;
+  /** Emoji people reacted with, by member ID. Names come from `people`, so renames show at once. */
+  readonly reactions?: readonly MessageReaction[];
+  /**
+   * The messages in the opening. What the creator wrote before anyone joined
+   * arrives as one opening, so each of those messages takes its own reactions.
+   */
+  readonly parts?: readonly OpeningPart[];
+}
+
+export interface OpeningPart {
+  /** The opening's ID, a colon and the message's number from 0. Messages are only ever added, so numbers stay put. */
+  readonly id: string;
+  readonly text: string;
+  readonly reactions?: readonly MessageReaction[];
 }
 
 export interface RoomComposerView {
@@ -218,6 +239,11 @@ export interface RoomSession {
    * the name cannot be used, if it cannot.
    */
   setNickname(nickname: string): NicknameProblem | undefined;
+  /**
+   * Adds or takes back this tab's reaction to a message, for everyone who can
+   * see the message. Returns which limit stops it, if one does.
+   */
+  react(messageId: string, emoji: string, on: boolean): Promise<ReactionProblem | undefined>;
 }
 
 interface Participant {
@@ -496,6 +522,10 @@ function createRoomSessionInternal(
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
   let receipts = createReceipts();
+  let reactions = createReactions();
+  let pendingReactions: ReactionMessageFrame[] = [];
+  // One reaction at a time, so that quick clicks are signed in order.
+  let reactionQueue: Promise<unknown> = Promise.resolve();
   interface SignedChat {
     readonly frame: ChatFrame;
     readonly token: string;
@@ -670,10 +700,19 @@ function createRoomSessionInternal(
       role,
       ...(selfId ? { selfId } : {}),
       people,
-      transcript: view.transcript.map((entry) => ({
-        ...entry,
-        ...(receipts.snapshot(entry.id) ? { receipts: receipts.snapshot(entry.id) } : {}),
-      })),
+      transcript: view.transcript.map(({ reactions: _, ...entry }) => {
+        const reactedTo = (id: string) => {
+          const reacted = reactions.forMessage(id);
+          return reacted.length ? { reactions: reacted } : {};
+        };
+        return {
+          ...entry,
+          ...(receipts.snapshot(entry.id) ? { receipts: receipts.snapshot(entry.id) } : {}),
+          ...(entry.parts
+            ? { parts: entry.parts.map(({ reactions: __, ...part }) => ({ ...part, ...reactedTo(part.id) })) }
+            : reactedTo(entry.id)),
+        };
+      }),
       composer: { available },
       composerAvailable: available,
       serverOnline: signaling !== undefined,
@@ -690,6 +729,12 @@ function createRoomSessionInternal(
     publish(nextState, error);
   };
 
+  /** The opening as shown: one text, and each message in it as a part that takes its own reactions. */
+  const openingFields = (openingId: string, raw: string): Pick<RoomTranscriptEntry, 'text' | 'parts'> => {
+    const messages = raw.split(openingSeparator);
+    return { text: messages.join('\n'), parts: messages.map((text, index) => ({ id: `${openingId}:${index}`, text })) };
+  };
+
   const addOpeningTranscript = (memberId: string, openingMessage: string): void => {
     if (openingTranscriptAdded || openingMessage.length === 0) return;
     openingTranscriptAdded = true;
@@ -701,7 +746,7 @@ function createRoomSessionInternal(
       transcript: [{
         id: openingId,
         authorId: memberId,
-        text: openingMessage,
+        ...openingFields(openingId, openingMessage),
         kind: 'opening',
         order: 0,
         ...(receipts.snapshot(openingId) ? { receipts: receipts.snapshot(openingId) } : {}),
@@ -711,7 +756,7 @@ function createRoomSessionInternal(
 
   /** Messages written before anyone has joined become the opening message. */
   const extendOpening = (memberId: string, messageText: string): void => {
-    const combined = openingMessage ? `${openingMessage}\n${messageText}` : messageText;
+    const combined = openingMessage ? `${openingMessage}${openingSeparator}${messageText}` : messageText;
     try {
       validateOpeningMessage(combined);
     } catch {
@@ -722,7 +767,7 @@ function createRoomSessionInternal(
     view = {
       ...view,
       transcript: view.transcript.map((entry) =>
-        entry.kind === 'opening' ? { ...entry, text: combined } : entry),
+        entry.kind === 'opening' ? { ...entry, ...openingFields(entry.id, combined) } : entry),
     };
     publish();
   };
@@ -782,6 +827,8 @@ function createRoomSessionInternal(
     deliveryTimer = undefined;
     outgoing.clear();
     receipts = createReceipts();
+    reactions = createReactions();
+    pendingReactions = [];
     for (const pending of [...pendingSends.values()]) pending.reject(new Error('room-ended'));
     pendingSends.clear();
     history.clear();
@@ -1139,6 +1186,7 @@ function createRoomSessionInternal(
         creatorKeyId ?? participant.memberId,
         frame.openingMessage,
       );
+      void acceptPendingReactions(current);
       if (frame.openingMessage.length > 0) {
         sendReceivedReceipt(`opening:${creatorKeyId ?? participant.memberId}`,
           creatorKeyId ?? participant.memberId, 'delivered');
@@ -1208,6 +1256,10 @@ function createRoomSessionInternal(
     }
     if (frame.type === 'chat-message') {
       await acceptChat(frame, current);
+      return;
+    }
+    if (frame.type === 'reaction-message') {
+      await acceptReaction(frame, current);
       return;
     }
     if (frame.type === 'sync-request') {
@@ -1301,30 +1353,48 @@ function createRoomSessionInternal(
     return true;
   };
 
-  /** Checks a message's author and audience. It may come from anyone in the room. */
-  const acceptChat = async (message: ChatMessageFrame, isCurrent: () => boolean): Promise<void> => {
+  /** Checks who signed a passed-on message or reaction: the creator, or a member the creator admitted. */
+  const verifyAuthored = async (
+    message: ChatMessageFrame | ReactionMessageFrame, isCurrent: () => boolean,
+  ): Promise<{ authorId: string; member?: MemberFrame; frame: Awaited<ReturnType<typeof verifyFrame>> } | undefined> => {
     const creatorKey = creatorPublicKey();
-    if (!creatorKey || !creatorKeyId || !roomId) return;
+    if (!creatorKey || !creatorKeyId || !roomId) return undefined;
     let authorId = creatorKeyId;
     let member: MemberFrame | undefined;
-    let frame: Awaited<ReturnType<typeof verifyFrame>>;
     try {
       if (message.author) {
         member = verifiedMembers.get(message.author.credential);
         if (!member) {
           const verified = await verifyFrame(message.author.credential, creatorKey);
-          if (verified.type !== 'member' || verified.roomId !== roomId) return;
+          if (verified.type !== 'member' || verified.roomId !== roomId) return undefined;
           member = verified;
-          if (!isCurrent()) return;
+          if (!isCurrent()) return undefined;
           verifiedMembers.set(message.author.credential, verified);
         }
-        if (await keyId(message.author.publicKey) !== member.guestKeyId) return;
+        if (await keyId(message.author.publicKey) !== member.guestKeyId) return undefined;
         authorId = member.memberId;
       }
-      frame = await verifyFrame(message.token, message.author?.publicKey ?? creatorKey);
+      const frame = await verifyFrame(message.token, message.author?.publicKey ?? creatorKey);
+      return { authorId, ...(member ? { member } : {}), frame };
     } catch {
-      return;
+      return undefined;
     }
+  };
+
+  /** Someone who came and went while this tab was away. */
+  const rememberMember = (member: MemberFrame | undefined, author: ChatMessageFrame['author']): void => {
+    if (!member || !author || participants.has(member.guestKeyId)) return;
+    participants.set(member.guestKeyId, {
+      memberId: member.memberId, keyId: member.guestKeyId, role: 'guest', alias: member.alias,
+      credential: author.credential, publicKey: author.publicKey, presence: 'offline',
+    });
+  };
+
+  /** Checks a message's author and audience. It may come from anyone in the room. */
+  const acceptChat = async (message: ChatMessageFrame, isCurrent: () => boolean): Promise<void> => {
+    const verified = await verifyAuthored(message, isCurrent);
+    if (!verified || !creatorKeyId) return;
+    const { authorId, member, frame } = verified;
     const own = ownMemberId();
     if (!isCurrent() || !own || frame.type !== 'chat' || frame.roomId !== roomId ||
         frame.authorMemberId !== authorId) return;
@@ -1333,13 +1403,7 @@ function createRoomSessionInternal(
     const opening = frame.messageId === `opening:${creatorKeyId}`;
     if (opening ? !!member || frame.order !== 0 || frame.recipients.length > 0
       : frame.order === 0 || (authorId !== own && !frame.recipients.includes(own))) return;
-    if (member && message.author && !participants.has(member.guestKeyId)) {
-      // Someone who came and went while this tab was away.
-      participants.set(member.guestKeyId, {
-        memberId: member.memberId, keyId: member.guestKeyId, role: 'guest', alias: member.alias,
-        credential: message.author.credential, publicKey: message.author.publicKey, presence: 'offline',
-      });
-    }
+    rememberMember(member, message.author);
     if (opening) {
       if (role === 'creator') openingMessage = frame.text;
       addOpeningTranscript(authorId, frame.text);
@@ -1350,6 +1414,91 @@ function createRoomSessionInternal(
     }
     if (!existing) history.set(frame.messageId, { frame, token: message.token, ...(message.author ? { author: message.author } : {}) });
     if (authorId !== own) sendReceivedReceipt(frame.messageId, authorId, 'delivered');
+    await acceptPendingReactions(isCurrent);
+  };
+
+  /**
+   * Who can see what a reaction is for: a message's author and audience, or
+   * everyone for a message in the opening. Undefined if this tab does not have it.
+   */
+  const audienceOfMessage = (messageId: string): readonly string[] | 'everyone' | undefined => {
+    const opening = view.transcript.find((entry) => entry.kind === 'opening');
+    if (opening && messageId.startsWith(`${opening.id}:`)) {
+      const line = messageId.slice(opening.id.length + 1);
+      return /^(?:0|[1-9]\d{0,3})$/u.test(line) && Number(line) < (opening.parts?.length ?? 0) ? 'everyone' : undefined;
+    }
+    const entry = view.transcript.find((item) => item.id === messageId);
+    const message = history.get(messageId)?.frame;
+    return entry?.kind === 'chat' && message ? [message.authorMemberId, ...message.recipients] : undefined;
+  };
+
+  /** Checks a reaction's signer and that they can see the message. It may come from anyone in the room. */
+  const acceptReaction = async (message: ReactionMessageFrame, isCurrent: () => boolean): Promise<void> => {
+    const verified = await verifyAuthored(message, isCurrent);
+    if (!verified || !isCurrent() || !ownMemberId()) return;
+    const { authorId, member, frame } = verified;
+    if (frame.type !== 'reaction' || frame.roomId !== roomId || frame.reactorMemberId !== authorId) return;
+    const audience = audienceOfMessage(frame.messageId);
+    if (!audience) {
+      // The message may still be on its way.
+      if (pendingReactions.length < maxPendingReactions &&
+          !pendingReactions.some((pending) => pending.token === message.token)) pendingReactions.push(message);
+      return;
+    }
+    if (audience !== 'everyone' && !audience.includes(authorId)) return;
+    rememberMember(member, message.author);
+    if (reactions.apply({ frame, token: message.token, ...(message.author ? { author: message.author } : {}) })) {
+      publish(view.state);
+    }
+  };
+
+  /** Tries waiting reactions again once a message arrives; those still without theirs wait on. */
+  const acceptPendingReactions = async (isCurrent: () => boolean): Promise<void> => {
+    if (!pendingReactions.length) return;
+    const waiting = pendingReactions;
+    pendingReactions = [];
+    for (const message of waiting) {
+      if (!isCurrent()) return;
+      await acceptReaction(message, isCurrent);
+    }
+  };
+
+  const reactionMessage = ({ token, author }: { token: string; author?: ReactionMessageFrame['author'] }): ReactionMessageFrame =>
+    ({ v: 1, type: 'reaction-message', roomId: roomId!, token, ...(author ? { author } : {}) });
+
+  const react = (messageId: string, emoji: string, on: boolean): Promise<ReactionProblem | undefined> => {
+    const run = async (): Promise<ReactionProblem | undefined> => {
+      const own = ownMemberId();
+      const audience = audienceOfMessage(messageId);
+      if (roomTerminal || !identity || !roomId || !own || !inRoom(view.state) || !isReactionEmoji(emoji) ||
+          !audience || (audience !== 'everyone' && !audience.includes(own))) return undefined;
+      const previous = reactions.latest(messageId, own, emoji);
+      if ((previous?.on ?? false) === on) return undefined;
+      const frame: ReactionFrame = {
+        v: 1, type: 'reaction', roomId, messageId, reactorMemberId: own, emoji, on,
+        at: Math.max(Math.floor(currentTime()), (previous?.at ?? -1) + 1),
+      };
+      const problem = reactions.problem(frame);
+      if (problem) return problem;
+      const epoch = roomEpoch;
+      const token = await signFrame(identity, frame);
+      if (epoch !== roomEpoch || roomTerminal) return undefined;
+      const self = participants.get(identity.keyId);
+      const signed = { frame, token, ...(role === 'guest' && self?.credential
+        ? { author: { credential: self.credential, publicKey: self.publicKey } } : {}) };
+      if (!reactions.apply(signed)) return reactions.problem(frame);
+      publish(view.state);
+      // Straight to those who can see the message; anyone away gets it when they sync.
+      for (const participant of participants.values()) {
+        if (participant.keyId === identity.keyId ||
+            (audience !== 'everyone' && !audience.includes(participant.memberId))) continue;
+        peerOf(participant)?.send(reactionMessage(signed));
+      }
+      return undefined;
+    };
+    const result = reactionQueue.then(run);
+    reactionQueue = result.catch(() => undefined);
+    return result;
   };
 
   /** The opening goes into the history once it is final, so that it can be passed on. */
@@ -1409,6 +1558,15 @@ function createRoomSessionInternal(
       if (index % 50 === 49) await new Promise((resolve) => setTimeout(resolve, 50));
       if (!roomId || peerOf(participant) !== peer ||
           !peer.send({ v: 1, type: 'chat-message', roomId, token, ...(author ? { author } : {}) })) return;
+    }
+    // Every reaction to a message they can see, taken-back ones too, so that late copies cannot undo them.
+    const visible = reactions.all().filter(({ frame }) => {
+      const audience = audienceOfMessage(frame.messageId);
+      return audience === 'everyone' || (audience?.includes(participant.memberId) ?? false);
+    });
+    for (const [index, reaction] of visible.entries()) {
+      if (index % 50 === 49) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!roomId || peerOf(participant) !== peer || !peer.send(reactionMessage(reaction))) return;
     }
     sendReceiptsTo(participant);
     if (roomId) peer.send({ v: 1, type: 'sync-done', roomId });
@@ -3483,6 +3641,7 @@ function createRoomSessionInternal(
     markViewed,
     setTyping,
     setNickname,
+    react,
     view() {
       return view;
     },

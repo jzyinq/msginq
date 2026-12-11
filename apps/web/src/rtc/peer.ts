@@ -708,7 +708,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (!authenticated) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
     if ((frame.type === 'audience-request' || frame.type === 'audience-assignment' ||
-      frame.type === 'audience-rejected' || frame.type === 'chat-message' ||
+      frame.type === 'audience-rejected' || frame.type === 'chat-message' || frame.type === 'reaction-message' ||
       frame.type === 'sync-request' || frame.type === 'sync-done' ||
       frame.type === 'typing' || frame.type === 'nickname' || frame.type === 'receipt') && !localAdmitted) return false;
     if (frame.type === 'audience-request') {
@@ -717,7 +717,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (frame.type === 'audience-assignment' || frame.type === 'audience-rejected') {
       return options.localRole === 'guest' && options.remoteRole === 'creator';
     }
-    if (frame.type === 'chat-message' || frame.type === 'typing' || frame.type === 'nickname' || frame.type === 'receipt' ||
+    if (frame.type === 'chat-message' || frame.type === 'reaction-message' || frame.type === 'typing' || frame.type === 'nickname' || frame.type === 'receipt' ||
         frame.type === 'sync-request' || frame.type === 'sync-done') {
       return true;
     }
@@ -1203,7 +1203,7 @@ export function createPeer(options: PeerOptions): PeerSession {
     if (parsed.roomId !== options.roomId) return false;
     if (provisionalGuest && promotedMemberId === undefined) return false;
     if ((parsed.type === 'audience-request' || parsed.type === 'audience-assignment' ||
-      parsed.type === 'audience-rejected' || parsed.type === 'chat-message' ||
+      parsed.type === 'audience-rejected' || parsed.type === 'chat-message' || parsed.type === 'reaction-message' ||
       parsed.type === 'sync-request' || parsed.type === 'sync-done' ||
       parsed.type === 'typing' || parsed.type === 'nickname' || parsed.type === 'receipt') &&
       !localAdmitted) return false;
