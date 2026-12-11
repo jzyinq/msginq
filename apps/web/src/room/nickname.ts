@@ -26,3 +26,18 @@ export function nicknameProblem(input: string, taken: Iterable<string>): Nicknam
   for (const name of taken) if (nicknameKey(name) === key) return 'taken';
   return undefined;
 }
+
+/** What each problem means to the person typing the name. */
+export const nicknameRefusals: Record<NicknameProblem, string> = {
+  invalid: 'Use 1 to 24 characters.',
+  reserved: 'The app uses that name. Pick another.',
+  taken: 'Someone in this room is or was called that.',
+};
+
+/**
+ * The name everyone else sees for you. The host's own entry is labeled You,
+ * while the others call them Host until they choose a name.
+ */
+export function ownName(alias: string): string {
+  return alias === 'You' ? 'Host' : alias;
+}

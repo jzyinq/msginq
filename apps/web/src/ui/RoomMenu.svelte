@@ -1,6 +1,6 @@
 <script lang="ts">
   import { maxNicknameLength, validateNickname } from '@msginq/protocol';
-  import type { NicknameProblem } from '../room/nickname';
+  import { nicknameRefusals, ownName, type NicknameProblem } from '../room/nickname';
   import type { RoomPerson } from '../room/session';
   import { presenceLabel } from './connection';
   import ConnectionDetails from './ConnectionDetails.svelte';
@@ -13,18 +13,19 @@
   // The name being typed, while the reader is renaming themself.
   let renaming = $state<string | null>(null);
   let refusal = $state('');
-  const refusals: Record<NicknameProblem, string> = {
-    invalid: 'Use 1 to 24 characters.',
-    reserved: 'The app uses that name. Pick another.',
-    taken: 'Someone in this room is or was called that.',
-  };
   const valid = (name: string) => { try { validateNickname(name); return true; } catch { return false; } };
   function rename(event: SubmitEvent) {
     event.preventDefault();
     if (renaming === null || !valid(renaming)) return;
+    const current = people.find((person) => person.memberId === selfId);
+    // Keeping the name you have, Host included, is no rename.
+    if (current && renaming.trim() === ownName(current.alias)) {
+      renaming = null;
+      return;
+    }
     const problem = onRename(renaming);
     if (problem) {
-      refusal = refusals[problem];
+      refusal = nicknameRefusals[problem];
       return;
     }
     renaming = null;
@@ -48,10 +49,10 @@
             {#if refusal}<p id="rename-refusal" class="refusal" role="alert">{refusal}</p>{/if}
           </form>
         {:else}
-          <span class="name">{person.alias}</span>
+          <span class="name">{person.memberId === selfId ? ownName(person.alias) : person.alias}</span>
           {#if person.memberId === selfId}
-            {#if person.alias !== 'You'}<small>you</small>{/if}
-            <button type="button" class="edit quiet" onclick={() => { renaming = person.alias === 'You' ? '' : person.alias; refusal = ''; }}>Rename</button>
+            <small>you</small>
+            <button type="button" class="edit quiet" onclick={() => { renaming = ownName(person.alias); refusal = ''; }}>Rename</button>
           {/if}
         {/if}
         {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person)}</small>{/if}

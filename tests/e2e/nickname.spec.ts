@@ -59,3 +59,45 @@ test('a renamed guest is shown by the new name, on earlier messages too', async 
     await guest.close();
   }
 });
+
+test('people rename themselves from the tab on the message box', async ({ browser, baseURL }) => {
+  const creator = await browser.newContext();
+  const guest = await browser.newContext();
+  try {
+    const host = await creator.newPage();
+    const link = new URL(await openRoom(host, baseURL!, 'Opening')).hash;
+    const page = await guest.newPage();
+    await page.goto(`${baseURL}/${link}`);
+    await expect(page.getByText('Opening')).toBeVisible({ timeout: 30000 });
+    await expect(host.getByRole('button', { name: 'Change name, now Host' })).toBeVisible();
+
+    // The guest starts with the name the others see, ready to replace.
+    const tab = page.getByRole('button', { name: /^Change name, now / });
+    const former = (await tab.getAttribute('aria-label'))!.replace('Change name, now ', '');
+    await tab.click();
+    await expect(page.getByLabel('Your name')).toHaveValue(former);
+    await page.keyboard.type('Host');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toHaveText('The app uses that name. Pick another.');
+    await page.getByLabel('Your name').fill('Bo');
+    await page.keyboard.press('Escape');
+    await expect(page.getByLabel('Your name')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: `Change name, now ${former}` })).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Your name').fill('Ana');
+    await page.getByRole('button', { name: 'Save name' }).click();
+    await expect(page.getByRole('button', { name: 'Change name, now Ana' })).toBeVisible();
+    await expect(host.getByText(`${former} is now Ana`)).toBeVisible({ timeout: 30000 });
+
+    // Keeping Host is allowed, though nobody may pick it.
+    await host.getByRole('button', { name: 'Change name, now Host' }).click();
+    await host.keyboard.press('Enter');
+    await expect(host.getByRole('alert')).toHaveCount(0);
+    await expect(host.getByLabel('Your name')).toHaveCount(0);
+    await leaveRoom(host);
+  } finally {
+    await creator.close();
+    await guest.close();
+  }
+});

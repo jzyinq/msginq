@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeInvite, maxRoomSize, type InviteLink } from '@msginq/protocol';
+  import { ownName } from './room/nickname';
   import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColors } from './ui/avatar';
@@ -45,6 +46,9 @@
 
   const people = $derived((view?.people ?? []).filter((person) => !person.left));
   const others = $derived(people.filter((person) => person.memberId !== view?.selfId));
+  const me = $derived(people.find((person) => person.memberId === view?.selfId));
+  const selfName = $derived(me ? ownName(me.alias) : undefined);
+  const rename = (name: string) => session?.setNickname(name);
   const creator = $derived(screen === 'home');
   const inRoom = $derived(screen === 'joined' || (creator && started));
   const alone = $derived(creator && others.length === 0);
@@ -376,7 +380,7 @@
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
         </button>
         {#if menuOpen}
-          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onRename={(name) => session?.setNickname(name)} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
+          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onRename={rename} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
         {/if}
       </div>
     {/if}
@@ -406,7 +410,7 @@
       {#if ending === 'lost'}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else}
-    <Conversation {view} {colors} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
+    <Conversation {view} {colors} {notes} {hint} {selfName} onRename={rename} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
       onSend={send} onUploadImage={uploadImage}
       onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
       {#if started && alone}

@@ -4,15 +4,19 @@
   import { formatMessage, formatTyping, imageLinks, linkAddresses, withoutHostedImages, type DisplayPart } from './format';
   import { prepareImage, uploadProblem } from './image-upload';
   import MessageEditor from './MessageEditor.svelte';
+  import NameTab from './NameTab.svelte';
+  import type { NicknameProblem } from '../room/nickname';
   import RemoteImage from './RemoteImage.svelte';
   import type { PresenceNote } from './notes';
   import { formatReceiptSummary, formatRecipientStatus, undeliveredCount } from './receipt-presentation';
   import { observeViews } from './viewed';
 
-  let { view, colors, notes, hint, canSend, draft = $bindable(''), onSend, onUploadImage, onTyping, onViewed, children }: {
+  let { view, colors, notes, hint, canSend, draft = $bindable(''), selfName, onRename, onSend, onUploadImage, onTyping, onViewed, children }: {
     view: RoomView | null; colors: ReadonlyMap<string, string>; notes: readonly PresenceNote[]; hint: string; canSend: boolean; draft: string;
     onSend: (text: string) => Promise<void>; onUploadImage: (image: Blob) => Promise<string>; onTyping: (typing: boolean) => void;
     onViewed: (messageId: string, authorId: string) => void; children?: Snippet;
+    /** The name others see for the reader, shown once they are in a room. */
+    selfName?: string; onRename: (name: string) => NicknameProblem | undefined;
   } = $props();
   let timeline: HTMLElement;
   let sending = $state(false);
@@ -114,6 +118,7 @@
   <div class="composer">
     {#if missed.length}<button class="missed" type="button" onclick={showMissed}>↑ {missed.length === 1 ? 'An earlier message' : `${missed.length} earlier messages`} just arrived</button>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{:else if uploading}<p class="uploading" role="status">Uploading image…</p>{/if}
+    {#if selfName}<NameTab name={selfName} {onRename} />{/if}
     <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} onImage={uploadImage} />
     <p class="promise">Messages are end-to-end encrypted and never saved. Pasted images are not encrypted and stay on the server until the room ends.</p>
   </div>

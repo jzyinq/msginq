@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { nicknameProblem } from '../src/room/nickname';
+import { nicknameProblem, ownName } from '../src/room/nickname';
 
 it('refuses malformed, reserved and taken names, however they are written', () => {
   expect(nicknameProblem('  ', [])).toBe('invalid');
@@ -11,4 +11,9 @@ it('refuses malformed, reserved and taken names, however they are written', () =
   expect(nicknameProblem('ＡＮＡ', ['Moss', 'Ana'])).toBe('taken');
   expect(nicknameProblem('Hostess', ['Moss'])).toBeUndefined();
   expect(nicknameProblem('Ana B', ['Ana'])).toBeUndefined();
+});
+
+it('shows the host their own name as the others see it', () => {
+  expect(ownName('You')).toBe('Host');
+  expect(ownName('Moss')).toBe('Moss');
 });
