@@ -71,6 +71,18 @@ test('people rename themselves from the tab on the message box', async ({ browse
     await expect(page.getByText('Opening')).toBeVisible({ timeout: 30000 });
     await expect(host.getByRole('button', { name: 'Change name, now Host' })).toBeVisible();
 
+    // The tab and the message box share one border color, focused or not.
+    const borders = () => host.evaluate(() => ['.tab', '.box'].map((selector) =>
+      getComputedStyle(document.querySelector(selector)!).borderTopColor));
+    const [restTab, restBox] = await borders();
+    expect(restTab).toBe(restBox);
+    await editor(host).focus();
+    const [focusTab, focusBox] = await borders();
+    expect(focusTab).toBe(focusBox);
+    expect(focusBox).not.toBe(restBox);
+    await host.getByRole('button', { name: 'Change name, now Host' }).focus();
+    expect(new Set(await borders()).size).toBe(1);
+
     // The guest starts with the name the others see, ready to replace.
     const tab = page.getByRole('button', { name: /^Change name, now / });
     const former = (await tab.getAttribute('aria-label'))!.replace('Change name, now ', '');

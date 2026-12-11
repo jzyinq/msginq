@@ -118,8 +118,10 @@
   <div class="composer">
     {#if missed.length}<button class="missed" type="button" onclick={showMissed}>↑ {missed.length === 1 ? 'An earlier message' : `${missed.length} earlier messages`} just arrived</button>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{:else if uploading}<p class="uploading" role="status">Uploading image…</p>{/if}
-    {#if selfName}<NameTab name={selfName} {onRename} />{/if}
-    <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} onImage={uploadImage} />
+    <div class="entry">
+      {#if selfName}<NameTab name={selfName} {onRename} />{/if}
+      <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} onImage={uploadImage} />
+    </div>
     <p class="promise">Messages are end-to-end encrypted and never saved. Pasted images are not encrypted and stay on the server until the room ends.</p>
   </div>
 </footer>
@@ -146,6 +148,9 @@
   .typing { min-height:30px; padding:6px 0 0 92px; font-size:15px; color:var(--hot); }
   footer { flex:none; padding:0 16px max(14px,env(safe-area-inset-bottom)); }
   .composer { position:relative; max-width:820px; margin:0 auto; }
+  /* The name tab and the message box read as one control: focus in either lights both. */
+  .entry:focus-within :global(.box), .entry:focus-within :global(.tab) { border-color:var(--acc); }
+  .entry:focus-within :global(.tab) { border-bottom-color:var(--panel); }
   /* The delay skips late messages that are already in view. */
   .missed { position:absolute; bottom:calc(100% + 8px); left:50%; translate:-50%; white-space:nowrap; min-height:40px; padding:0 16px; background:var(--panel); border:2px solid var(--hot); font-size:15px; animation:appear .5s step-end; }
   @keyframes appear { from { visibility:hidden; } }

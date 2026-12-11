@@ -76,7 +76,7 @@
   .row { display:flex; flex-wrap:wrap-reverse; align-items:flex-start; column-gap:12px; }
   .tab { position:relative; z-index:1; margin-bottom:-2px; display:flex; align-items:center; gap:8px; max-width:100%; height:34px; padding:0 10px 0 12px; background:var(--panel); color:var(--ink); border:2px solid var(--line); border-bottom-color:var(--panel); font-size:15px; }
   button.tab:hover .name { text-decoration:underline; }
-  .editing { gap:4px; height:auto; padding:3px 3px 5px 12px; border-color:var(--acc); border-bottom-color:var(--panel); }
+  .editing { gap:4px; height:auto; padding:3px 3px 5px 12px; }
   .mark { flex:none; width:10px; height:10px; background:var(--acc); }
   .editing .mark { margin-right:4px; }
   .as { color:var(--mute); }
