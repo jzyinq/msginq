@@ -45,9 +45,19 @@ export interface SignalServer {
   readonly server: Server;
   readonly service: RoomService;
   readonly images: ImageStore;
+  /** Totals for the server's own log: counts only, nothing about who. */
+  usage(): SignalUsage;
   listen(port?: number, host?: string): Promise<AddressInfo>;
   start(port?: number, host?: string): Promise<AddressInfo>;
   close(): Promise<void>;
+}
+
+export interface SignalUsage {
+  readonly connections: number;
+  readonly rooms: number;
+  readonly members: number;
+  readonly images: number;
+  readonly imageBytes: number;
 }
 
 export function isAllowedSignalOrigin(
@@ -829,10 +839,17 @@ export function createSignalServer(
       });
     });
 
+  const usage = (): SignalUsage => {
+    const { rooms, members } = service.usage();
+    const stored = images.usage();
+    return { connections: activeConnections, rooms, members, images: stored.images, imageBytes: stored.bytes };
+  };
+
   return {
     server,
     service,
     images,
+    usage,
     listen,
     start: listen,
     close,

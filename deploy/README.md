@@ -53,6 +53,10 @@ To replace the TURN key, run `configure.sh` on the server again, then
 - Update the container images with `docker compose pull && docker compose up -d`
   in `~/msginq`. This can end open rooms.
 - `docker compose ps` and `docker compose logs` show the state of the services.
+- Once a minute, signaling logs one line of totals: connections, rooms, members,
+  images, image MB, and its memory use. Read them with
+  `docker compose logs signal | grep usage`. They hold counts only, and the log
+  keeps about five days of them.
 
 ## Privacy
 

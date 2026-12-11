@@ -2,7 +2,7 @@
   import type { ImageLink } from './format';
 
   // An outside image is fetched only when the reader asks: its host sees
-  // whoever loads it. Images on this app's server load at once.
+  // whoever loads it. Images on this app's server load when scrolled into view.
   let { link }: { link: ImageLink } = $props();
   let requested = $state(false);
   let status = $state<'loading' | 'shown' | 'failed'>('loading');
@@ -20,12 +20,12 @@
     <span class="source" title={link.href}>{#if link.hosted}Image no longer available.{:else}Couldn't load the image from <b>{link.host}</b>.{/if}</span>
   {:else}
     <button type="button" class="open" aria-label={`View ${alt.toLowerCase()} larger`} onclick={() => viewer?.showModal()}>
-      <img src={link.href} {alt} referrerpolicy="no-referrer" class:loading={status === 'loading'}
+      <img src={link.href} {alt} loading="lazy" referrerpolicy="no-referrer" class:loading={status === 'loading'}
         onload={() => { status = 'shown'; }} onerror={() => { status = 'failed'; }} />
     </button>
     <!-- Clicking the dark area around the image closes it. -->
     <dialog bind:this={viewer} aria-label={alt} onclick={(event) => { if (event.target === viewer) viewer?.close(); }}>
-      <img src={link.href} {alt} referrerpolicy="no-referrer" />
+      <img src={link.href} {alt} loading="lazy" referrerpolicy="no-referrer" />
       <div class="actions">
         <a href={link.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open in new tab</a>
         <button type="button" class="quiet" onclick={() => viewer?.close()}>Close</button>
@@ -43,7 +43,8 @@
   .warning { grid-column:1 / -1; font-size:14px; color:var(--mute); }
   .open { display:block; grid-column:1 / -1; padding:0; cursor:zoom-in; }
   .open img { display:block; max-width:100%; max-height:320px; }
-  img.loading { display:none; }
+  /* Hidden but laid out: a lazy image with display:none is never fetched. */
+  img.loading { visibility:hidden; width:1px; height:1px; }
   dialog { margin:auto; max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); padding:12px; background:var(--panel); color:var(--ink); border:2px solid var(--line); }
   dialog::backdrop { background:color-mix(in srgb,#000 80%,transparent); }
   dialog img { display:block; max-width:100%; max-height:calc(100dvh - 120px); margin:0 auto; }

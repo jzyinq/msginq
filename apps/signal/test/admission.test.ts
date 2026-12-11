@@ -142,6 +142,22 @@ describe('signaling state machine', () => {
     expect(count(creatorSocket, 'seat-pending')).toBe(0);
   });
 
+  it('counts rooms and seated members for the usage log', async () => {
+    const service = createRoomService({ now: () => 1_500 });
+    expect(service.usage()).toEqual({ rooms: 0, members: 0 });
+    const creator = await createIdentity();
+    const creatorSocket = connection('creator');
+    const roomId = await authenticate(service, creatorSocket, creator, 'open');
+    expect(service.usage()).toEqual({ rooms: 1, members: 1 });
+    const guest = await createIdentity();
+    await reserve(service, creatorSocket, creator, roomId, guest);
+    // A reserved seat is not a member until the creator admits the guest.
+    expect(service.usage()).toEqual({ rooms: 1, members: 1 });
+    await authenticate(service, connection('guest'), guest, 'join', roomId);
+    await authorize(service, creatorSocket, creator, roomId, guest);
+    expect(service.usage()).toEqual({ rooms: 1, members: 2 });
+  });
+
   it('keeps the existing guest routed when a replacement fails key proof', async () => {
     const service = createRoomService({ now: () => 2_000 });
     const creator = await createIdentity();

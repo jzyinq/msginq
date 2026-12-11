@@ -223,6 +223,21 @@ describe('signaling network budgets', () => {
     await expect.poll(connectAndWait, { timeout: 3_000 }).toBe(true);
   });
 
+  it('reports totals for the usage log', async () => {
+    const signal = createSignalServer({ origin: 'http://chat.example.test' });
+    servers.push(signal);
+    expect(signal.usage()).toEqual({ connections: 0, rooms: 0, members: 0, images: 0, imageBytes: 0 });
+    const address = await signal.listen(0, '127.0.0.1');
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, { origin: 'http://chat.example.test' });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('open', () => resolve());
+      socket.once('error', reject);
+    });
+    await expect.poll(() => signal.usage().connections).toBe(1);
+    socket.close();
+    await expect.poll(() => signal.usage().connections).toBe(0);
+  });
+
   it('bounds outbound queues and reclaims a closed socket for churn', async () => {
     const signal = createSignalServer({
       origin: 'http://chat.example.test',

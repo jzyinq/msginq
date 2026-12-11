@@ -1,7 +1,9 @@
 /** The server refuses larger images. */
 export const maxUploadBytes = 4 * 1024 * 1024;
-const maxSide = 2560;
-const qualities = [0.9, 0.8, 0.65, 0.5];
+// The chat shows images at most 320 px tall and the viewer fits the screen;
+// 2048 px covers that on high-density displays at a fraction of the bytes.
+const maxSide = 2048;
+const qualities = [0.8, 0.7, 0.6, 0.5];
 
 export function imageFiles(data: DataTransfer | null): File[] {
   return Array.from(data?.files ?? []).filter((file) => /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/u.test(file.type));

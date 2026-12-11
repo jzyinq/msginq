@@ -17,7 +17,10 @@ services:
     image: node:22-alpine
     user: node
     init: true
-    command: ["node", "/app/signal.mjs"]
+    # The JavaScript heap needs about 15 MB with 1000 connections open. The cap
+    # keeps it from growing into the room the images need (they are held
+    # outside the heap): 700 MB of images + 192 MB of heap fits in mem_limit.
+    command: ["node", "--max-old-space-size=192", "/app/signal.mjs"]
     environment:
       SIGNAL_ENV: production
       SIGNAL_ORIGIN: https://${APP_DOMAIN:?Set APP_DOMAIN}

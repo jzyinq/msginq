@@ -174,6 +174,14 @@ export interface RoomService {
   sweep(nowMs: number): void;
   snapshot(roomId: string): RoomSnapshot | null;
   getRoom(roomId: string): RoomSnapshot | null;
+  /** Totals for the server's own log: counts only, nothing about who. */
+  usage(): RoomUsage;
+}
+
+export interface RoomUsage {
+  readonly rooms: number;
+  /** Creators plus admitted guests, connected or not. */
+  readonly members: number;
 }
 
 interface SocketChallenge {
@@ -761,6 +769,15 @@ class InMemoryRoomService implements RoomService {
 
   public getRoom(roomId: string): RoomSnapshot | null {
     return this.snapshot(roomId);
+  }
+
+  public usage(): RoomUsage {
+    let members = 0;
+    for (const room of this.rooms.values()) {
+      members += 1;
+      for (const claim of room.guestClaims.values()) if (claim.status === 'active') members += 1;
+    }
+    return { rooms: this.rooms.size, members };
   }
 
   private socket(connection: Connection): SocketState {
