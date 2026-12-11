@@ -1,3 +1,4 @@
+import { maxRoomSize } from '@msginq/protocol';
 import type { RoomState } from '../room/session';
 
 export interface EntryFailure {
@@ -12,7 +13,7 @@ export function entryFailure(state: RoomState, error?: string): EntryFailure {
     return { title: 'This room is gone', message: 'It has ended, and nothing in it was kept.', retry: false };
   }
   if (state === 'full') {
-    return { title: 'The room is full', message: 'Six people are already inside. Try again when someone leaves.', retry: true };
+    return { title: 'The room is full', message: `All ${maxRoomSize} seats are taken. Try again when someone leaves.`, retry: true };
   }
   if (error === 'turn-unavailable') {
     return { title: 'Can’t connect right now', message: 'A service the room needs is unavailable. Try again in a moment.', retry: true };

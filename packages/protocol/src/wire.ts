@@ -343,7 +343,9 @@ const maxCompactTokenBytes = 256 * 1024;
 const maxSdpBytes = 128 * 1024;
 const maxWelcomeCredentialBytes = 16 * 1024;
 const maxControlCredentialBytes = 64 * 1024;
-const maxRosterMembers = 5;
+/** The most people a room holds, its creator included. */
+export const maxRoomSize = 12;
+const maxRosterMembers = maxRoomSize - 1;
 
 function invalid(message: string): never {
   throw new TypeError(message);

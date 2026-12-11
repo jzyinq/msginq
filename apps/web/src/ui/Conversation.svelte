@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import type { RoomView } from '../room/session';
-  import { formatMessage, imageLinks, linkAddresses, withoutHostedImages, type DisplayPart } from './format';
+  import { formatMessage, formatTyping, imageLinks, linkAddresses, withoutHostedImages, type DisplayPart } from './format';
   import { prepareImage, uploadProblem } from './image-upload';
   import MessageEditor from './MessageEditor.svelte';
   import RemoteImage from './RemoteImage.svelte';
@@ -106,7 +106,7 @@
         {@render presence(message.id)}
       {/each}
     </div>
-    <p class="typing" role="status" aria-live="polite" aria-atomic="true">{#if view?.typingMembers.length}{view.typingMembers.map((member) => member.alias).join(', ')} typing…{/if}</p>
+    <p class="typing" role="status" aria-live="polite" aria-atomic="true">{formatTyping((view?.typingMembers ?? []).map((member) => member.alias))}</p>
   </div>
 </main>
 

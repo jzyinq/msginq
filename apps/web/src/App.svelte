@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { decodeInvite, type InviteLink } from '@msginq/protocol';
+  import { decodeInvite, maxRoomSize, type InviteLink } from '@msginq/protocol';
   import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColors } from './ui/avatar';
@@ -48,7 +48,13 @@
   const creator = $derived(screen === 'home');
   const inRoom = $derived(screen === 'joined' || (creator && started));
   const alone = $derived(creator && others.length === 0);
-  const full = $derived(people.length >= 6);
+  const full = $derived(people.length >= maxRoomSize);
+  // You come first, as on the intro, so narrow screens that show only the
+  // first few people always show you.
+  const seated = $derived([
+    ...people.filter((person) => person.memberId === view?.selfId),
+    ...people.filter((person) => person.memberId !== view?.selfId),
+  ]);
   const colors = $derived(avatarColors((view?.people ?? [])
     .filter((person) => person.memberId !== view?.selfId).map((person) => person.memberId)));
   // Once someone has joined, a message needs someone there to receive it.
@@ -347,19 +353,20 @@
   });
 </script>
 
-<svelte:head><meta name="description" content="Private chat for up to six people. No accounts, and nothing left behind." /></svelte:head>
+<svelte:head><meta name="description" content="Private chat for up to twelve people. No accounts, and nothing left behind." /></svelte:head>
 
 <div class="app">
   <header class:open={inRoom}>
     {#if inRoom}
-      <div class="people" role="group" aria-label="{people.length} of 6 people in this room">
-        {#each people as person (person.memberId)}
+      <div class="people" role="group" aria-label="{people.length} of {maxRoomSize} people in this room">
+        {#each seated as person, index (person.memberId)}
           {@const self = person.memberId === view?.selfId}
           <span class="avatar seat" class:self class:away={!self && person.presence !== 'online'} title={self ? 'You' : person.alias}
+            class:past3={index >= 3} class:past6={index >= 6}
             style:--tag={self ? null : colors.get(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
         {/each}
-        {#each { length: Math.max(0, 6 - people.length) }}<span class="seat free" aria-hidden="true"></span>{/each}
-        <span class="count">{people.length} of 6</span>
+        {#each { length: Math.max(0, maxRoomSize - people.length) }}<span class="seat free" aria-hidden="true"></span>{/each}
+        <span class="count">{people.length} of {maxRoomSize}</span>
       </div>
       <div class="tools" bind:this={menuArea}>
       {#if creator && !alone}
@@ -412,10 +419,10 @@
     </Conversation>
     <section class="intro" class:gone={!creator || started} inert={!creator || started}>
       <h1>msg.inq.pm</h1>
-      <p>Private chat for up to six people. No accounts, and nothing left behind when you’re done.</p>
-      <div class="sockets" role="img" aria-label="Six seats. The first one is yours.">
+      <p>Private chat for up to twelve people. No accounts, and nothing left behind when you’re done.</p>
+      <div class="sockets" role="img" aria-label="Twelve seats. The first one is yours.">
         <span class="yours">You</span>
-        {#each { length: 5 }}<span>free</span>{/each}
+        {#each { length: maxRoomSize - 1 }}<span>free</span>{/each}
       </div>
       <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>Copy invite link</button>
     </section>
@@ -428,8 +435,8 @@
   .app { position:relative; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
   header { flex:none; min-height:69px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 24px; }
   .open { border-bottom:1px solid var(--line); }
-  .people { display:flex; align-items:center; gap:4px; }
-  .seat { width:32px; height:32px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
+  .people { display:flex; align-items:center; gap:4px; min-width:0; }
+  .seat { flex:none; width:28px; height:28px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
   .self { --tag:var(--acc); color:var(--on); }
   .away { background:none; border-color:var(--mute); color:var(--ink); }
   .free { background:none; border:1px dashed var(--line); animation:none; }
@@ -451,12 +458,15 @@
   .intro.gone { opacity:0; visibility:hidden; }
   .intro h1 { font:400 clamp(48px,17vw,150px)/1 var(--display); color:var(--acc); white-space:nowrap; }
   .intro p { max-width:40ch; font-size:20px; line-height:1.45; }
-  .sockets { display:flex; gap:clamp(5px,1.5vw,10px); }
-  .sockets span { width:clamp(40px,13vw,76px); height:clamp(40px,13vw,76px); padding:5px 6px; display:flex; align-items:flex-end; border:2px dashed var(--line); color:var(--mute); font-size:15px; line-height:1.2; font-weight:700; }
+  .sockets { display:grid; grid-template-columns:repeat(6,auto); gap:clamp(5px,1.5vw,10px); }
+  .sockets span { width:clamp(36px,12vw,64px); height:clamp(36px,12vw,64px); padding:5px 6px; display:flex; align-items:flex-end; border:2px dashed var(--line); color:var(--mute); font-size:15px; line-height:1.2; font-weight:700; }
   .sockets .yours { border:2px solid var(--acc); background:var(--acc); color:var(--on); }
   .intro button { height:64px; padding:0 36px; font-size:21px; }
   .toasts { position:absolute; z-index:6; top:80px; left:16px; right:16px; display:grid; justify-items:center; pointer-events:none; }
   .toast { padding:10px 18px; background:var(--ink); color:var(--bg); font-weight:700; }
-  @media (max-width:640px) { header { padding-inline:12px; } .count { display:none; } .people { gap:3px; } .seat { width:24px; height:30px; font-size:14px; } .intro p { font-size:18px; } }
-  @media (max-height:600px) { .sockets { display:none; } .intro { gap:18px; } .intro h1 { font-size:clamp(40px,14vh,90px); } }
+  /* Twelve seats no longer fit beside the tools: show who is here, then the count. */
+  @media (max-width:760px) { .free, .past6 { display:none; } }
+  @media (max-width:640px) { header { padding-inline:12px; } .people { gap:3px; } .seat { width:24px; height:30px; font-size:14px; } .count { margin-left:6px; font-size:14px; } .intro p { font-size:18px; } }
+  @media (max-width:420px) { .past3 { display:none; } }
+  @media (max-height:680px) { .sockets { display:none; } .intro { gap:18px; } .intro h1 { font-size:clamp(40px,14vh,90px); } }
 </style>

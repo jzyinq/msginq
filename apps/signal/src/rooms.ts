@@ -1,5 +1,6 @@
 import {
   keyId,
+  maxRoomSize,
   type AnswerFrame,
   type JoinChallengeFrame,
   type MemberFrame,
@@ -33,7 +34,8 @@ const missedHeartbeats = 4;
 const heartbeatIntervalMs = 5_000;
 const maxSignalBytes = 256 * 1024;
 const maxOpaqueProofBytes = 64 * 1024;
-const maxConnectionsPerRoom = 8;
+// Everyone in a full room, plus room for a refresh to overlap its old socket.
+const maxConnectionsPerRoom = maxRoomSize + 2;
 const maxCommandsPerWindow = 60;
 const maxOutstandingCommands = 256;
 const commandRateWindowMs = 1_000;
@@ -446,11 +448,16 @@ class InMemoryRoomService implements RoomService {
       options.heartbeatIntervalMs ?? heartbeatIntervalMs,
       'heartbeat interval',
     );
-    this.maxGuests = boundedInteger(options.maxGuests ?? 5, 1, 5, 'guest limit');
+    this.maxGuests = boundedInteger(
+      options.maxGuests ?? maxRoomSize - 1,
+      1,
+      maxRoomSize - 1,
+      'guest limit',
+    );
     this.maxConnections = boundedInteger(
       options.maxConnectionsPerRoom ?? maxConnectionsPerRoom,
       1,
-      8,
+      maxConnectionsPerRoom,
       'connection limit',
     );
     this.maxCommands = boundedInteger(

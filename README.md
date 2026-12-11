@@ -1,6 +1,6 @@
 # msg.inq.pm
 
-Temporary, account-free group chat for up to six people. Everyone joins with the
+Temporary, account-free group chat for up to twelve people. Everyone joins with the
 room's one shared link, and the room ends when its creator leaves. Messages travel on
 authenticated, end-to-end encrypted WebRTC data channels. All connections go
 through TURN, keeping participants' IP addresses private from each other.

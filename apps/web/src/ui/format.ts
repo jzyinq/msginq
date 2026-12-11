@@ -160,3 +160,10 @@ export function withoutHostedImages(parts: readonly DisplayPart[], links: readon
   }).filter((part) => part.text);
   return trimmed;
 }
+
+/** Names up to three people typing, then counts the rest, so a busy room stays on one line. */
+export function formatTyping(names: readonly string[]): string {
+  if (names.length === 0) return '';
+  if (names.length <= 3) return `${names.join(', ')} typing…`;
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} others typing…`;
+}

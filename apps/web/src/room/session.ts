@@ -11,6 +11,7 @@ import {
   validateChatText,
   validateNickname,
   validateOpeningMessage,
+  maxRoomSize,
   verifyFrame,
   type ChatFrame,
   type ChatMessageFrame,
@@ -547,7 +548,7 @@ function createRoomSessionInternal(
     pending: { peer: PeerSession; message: SignalingMessage; generation: number },
   ): void => {
     pendingGuestAuthentications.delete(keyIdValue);
-    if (pendingGuestAuthentications.size >= 5) {
+    if (pendingGuestAuthentications.size >= maxRoomSize - 1) {
       const oldest = pendingGuestAuthentications.keys().next().value;
       if (oldest !== undefined) {
         const evicted = pendingGuestAuthentications.get(oldest);

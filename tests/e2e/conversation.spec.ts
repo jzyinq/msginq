@@ -192,8 +192,8 @@ test('one click copies the shared link, and a replaced link stops working', asyn
 });
 
 test('a guest can refresh back into a full room', async ({ browser, baseURL }) => {
-  test.setTimeout(120_000);
-  const contexts = await Promise.all(Array.from({ length: 7 }, () => browser.newContext()));
+  test.setTimeout(300_000);
+  const contexts = await Promise.all(Array.from({ length: 13 }, () => browser.newContext()));
   let stage = 'setup';
   try {
     const [host, extra, ...guests] = await Promise.all(contexts.map((context) => context.newPage()));
@@ -203,7 +203,7 @@ test('a guest can refresh back into a full room', async ({ browser, baseURL }) =
       await expect(guest.getByText('Full room')).toBeVisible({ timeout: 30000 });
     }
     await expect(host.getByRole('button', { name: 'Full', exact: true })).toBeDisabled();
-    stage = 'seventh person is turned away';
+    stage = 'thirteenth person is turned away';
     await extra.goto(link);
     await expect(extra.getByRole('heading', { name: 'The room is full' })).toBeVisible({ timeout: 10000 });
     await send(host, 'the room survives');
@@ -211,9 +211,9 @@ test('a guest can refresh back into a full room', async ({ browser, baseURL }) =
     stage = 'refresh';
     await guests[0].reload();
     await expect(guests[0].getByText('Full room')).toBeVisible({ timeout: 30000 });
-    await expect.poll(async () => (await names(host)).length).toBe(6);
+    await expect.poll(async () => (await names(host)).length).toBe(12);
     await send(guests[0], 'back again');
-    for (const page of [host, guests[4]]) await expect(page.getByText('back again')).toBeVisible({ timeout: 30000 });
+    for (const page of [host, guests[10]]) await expect(page.getByText('back again')).toBeVisible({ timeout: 30000 });
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
     throw new Error(`E2E failed at: ${stage}`, { cause: error });

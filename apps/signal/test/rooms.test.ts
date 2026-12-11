@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createIdentity,
+  maxRoomSize,
   signFrame,
   type Identity,
 } from '@msginq/protocol';
@@ -385,33 +386,34 @@ describe('in-memory signaling rooms', () => {
     }
   });
 
-  it('pending_claims_and_reconnect_reserve_five_guest_slots', async () => {
+  it('pending_claims_and_reconnect_reserve_every_guest_slot', async () => {
     let now = 10_000;
     const service = createRoomService({ now: () => now });
     const creator = await createIdentity();
     const creatorSocket = connection('creator-1');
     const roomId = await authenticate(service, creatorSocket, creator, 'open');
+    const guestLimit = maxRoomSize - 1;
     const guests = await Promise.all(
-      Array.from({ length: 6 }, () => createIdentity()),
+      Array.from({ length: maxRoomSize }, () => createIdentity()),
     );
 
-    for (const [index, guest] of guests.slice(0, 5).entries()) {
+    for (const [index, guest] of guests.slice(0, guestLimit).entries()) {
       const token = await reservationToken(creator, roomId, guest, index);
       await service.handle(creatorSocket, { type: 'reserve', token });
       expect(lastMessage(creatorSocket).type).toBe('seat-pending');
     }
 
-    const sixth = await reservationToken(creator, roomId, guests[5], 5);
-    await service.handle(creatorSocket, { type: 'reserve', token: sixth });
+    const extra = await reservationToken(creator, roomId, guests[guestLimit], guestLimit);
+    await service.handle(creatorSocket, { type: 'reserve', token: extra });
     expect(lastMessage(creatorSocket)).toMatchObject({ type: 'room-full' });
 
     const retry = await reservationToken(creator, roomId, guests[0], 0);
     await service.handle(creatorSocket, { type: 'reserve', token: retry });
     expect(lastMessage(creatorSocket).type).toBe('seat-pending');
-    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: 5 });
+    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: guestLimit });
 
     const guestSockets: TestConnection[] = [];
-    for (const [index, guest] of guests.slice(0, 5).entries()) {
+    for (const [index, guest] of guests.slice(0, guestLimit).entries()) {
       const guestSocket = connection(`guest-${index}`);
       guestSockets.push(guestSocket);
       await authenticate(
@@ -430,12 +432,12 @@ describe('in-memory signaling rooms', () => {
     service.disconnect(guestSockets[0].id);
     now += 1_799_000;
     service.sweep(now);
-    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: 5 });
+    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: guestLimit });
 
     const retrySocket = connection('guest-0-reconnect');
     await authenticate(service, retrySocket, guests[0], 'join', roomId);
     expect(messagesOf(retrySocket, 'guest-connected')).toHaveLength(1);
-    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: 5 });
+    expect(service.snapshot(roomId)).toMatchObject({ guestSlots: guestLimit });
   });
 
   it('unreachable_creator_and_signed_end_stop_admission', async () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createIdentity,
+  maxRoomSize,
   parseData,
   parseSignal,
   proveInvite,
@@ -406,7 +407,7 @@ describe('wire protocol', () => {
     })).toThrow();
     expect(() => parseData({
       ...roster,
-      members: Array.from({ length: 6 }, (_, index) => ({
+      members: Array.from({ length: maxRoomSize }, (_, index) => ({
         ...roster.members[0],
         memberId: `member-${index}`,
       })),
@@ -447,7 +448,7 @@ describe('wire protocol', () => {
       expect(() => parseSignal(frame)).toThrow();
     }
     expect(() => parseData({ ...frames[1], recipients: ['a', 'a'] })).toThrow();
-    expect(() => parseData({ ...frames[1], recipients: ['a', 'b', 'c', 'd', 'e', 'f'] })).toThrow();
+    expect(() => parseData({ ...frames[1], recipients: Array.from({ length: maxRoomSize }, (_, index) => `member-${index}`) })).toThrow();
     expect(() => parseData({ ...frames[2], reason: 'other' })).toThrow();
     expect(() => parseData({ ...frames[2], extra: true })).toThrow();
     for (const nickname of ['', '   ', ' Ana', 'Ana  B', 'a'.repeat(25), 'Ana\u0000', 'An\u202ea', 7]) {

@@ -12,6 +12,7 @@ export type { Identity, Invite, InviteLink } from './invite';
 export {
   maxMessageOrder,
   maxNicknameLength,
+  maxRoomSize,
   maxSyncKnown,
   parseData,
   parseSignal,

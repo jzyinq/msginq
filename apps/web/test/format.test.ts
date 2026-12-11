@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { formatMessage, imageLinks, linkAddresses, maxImageLinks, serializeMessage, type MessagePart } from '../src/ui/format';
+import { formatMessage, formatTyping, imageLinks, linkAddresses, maxImageLinks, serializeMessage, type MessagePart } from '../src/ui/format';
 
 it('unsafe_content_never_creates_html_or_remote_images', () => {
   const input = '<img src="https://evil.test/x"> [bad](javascript:alert) [ok](https://example.com)';
@@ -80,4 +80,11 @@ it('recognizes images uploaded to this app by their address alone', () => {
   expect(links(`https://evil.example/i/${id}`)).toEqual([]);
   expect(links(`https://msg.inq.pm/i/short https://msg.inq.pm/i/${id}?x=1 https://msg.inq.pm/i/${id}/more`)).toEqual([]);
   expect(links(`https://msg.inq.pm/i/${id}.png`)).toEqual([{ href: `https://msg.inq.pm/i/${id}.png`, host: 'msg.inq.pm', hosted: false }]);
+});
+
+it('typing_line_names_a_few_people_then_counts_the_rest', () => {
+  expect(formatTyping([])).toBe('');
+  expect(formatTyping(['Ada'])).toBe('Ada typing…');
+  expect(formatTyping(['Ada', 'Bo', 'Cy'])).toBe('Ada, Bo, Cy typing…');
+  expect(formatTyping(['Ada', 'Bo', 'Cy', 'Di', 'Ed'])).toBe('Ada, Bo and 3 others typing…');
 });
