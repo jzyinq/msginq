@@ -30,8 +30,10 @@ export type PutResult =
   | { readonly ok: false; readonly error: 'ticket-invalid' | 'image-too-large' | 'image-type' | 'image-room-full' | 'image-storage-full' };
 
 export const defaultMaxImageBytes = 4 * 1024 * 1024;
-export const defaultMaxRoomImageBytes = 100 * 1024 * 1024;
-export const defaultMaxTotalImageBytes = 1024 * 1024 * 1024;
+export const defaultMaxRoomImageBytes = 200 * 1024 * 1024;
+// The server has about 1.28 GB of RAM and no swap; this leaves room for the
+// rest of signaling, Caddy, cloudflared and the system.
+export const defaultMaxTotalImageBytes = 700 * 1024 * 1024;
 const defaultTicketLifetimeMs = 60_000;
 const maxTicketsPerRoom = 16;
 

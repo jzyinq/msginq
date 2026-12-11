@@ -28,7 +28,7 @@ through TURN, keeping participants' IP addresses private from each other.
   the browser, then uploaded to signaling with a single-use ticket that only a
   seated member can get. It is **not** end-to-end encrypted: signaling keeps it
   in memory until the room ends, and anyone with its `/i/…` link can open it
-  until then. Limits: 4 MB per image, 100 MB per room, 1 GiB in all. Links to
+  until then. Limits: 4 MB per image, 200 MB per room, 700 MB in all. Links to
   images elsewhere load only when the reader clicks, because the image's host
   would see their IP address.
 - **Trust.** Signaling knows who holds a seat and can disrupt a room, but cannot
