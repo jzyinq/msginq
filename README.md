@@ -24,9 +24,16 @@ through TURN, keeping participants' IP addresses private from each other.
   The others send back what it missed. Anyone can be unreachable for up to 30
   minutes. A closed page has 30 seconds to come back, after which a guest's seat
   is released, or the room ends if it was the creator's.
+- **Images.** A pasted or dropped image is shrunk and stripped of metadata in
+  the browser, then uploaded to signaling with a single-use ticket that only a
+  seated member can get. It is **not** end-to-end encrypted: signaling keeps it
+  in memory until the room ends, and anyone with its `/i/…` link can open it
+  until then. Limits: 4 MB per image, 100 MB per room, 1 GiB in all. Links to
+  images elsewhere load only when the reader clicks, because the image's host
+  would see their IP address.
 - **Trust.** Signaling knows who holds a seat and can disrupt a room, but cannot
-  read or forge messages. TURN sees connection addresses and timing. Everyone
-  trusts the code served by msg.inq.pm.
+  read or forge messages. It can see pasted images. TURN sees connection
+  addresses and timing. Everyone trusts the code served by msg.inq.pm.
 
 ## Local development
 

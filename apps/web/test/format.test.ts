@@ -60,12 +60,24 @@ it('makes plain web addresses clickable without swallowing punctuation', () => {
 it('offers only https image addresses as images, a few per message', () => {
   const links = (text: string) => imageLinks(linkAddresses(formatMessage(text)));
   expect(links('look https://i.example.com/a/Cat.PNG?size=2#x, and [this](https://example.com/b.webp)')).toEqual([
-    { href: 'https://i.example.com/a/Cat.PNG?size=2#x', host: 'i.example.com' },
-    { href: 'https://example.com/b.webp', host: 'example.com' },
+    { href: 'https://i.example.com/a/Cat.PNG?size=2#x', host: 'i.example.com', hosted: false },
+    { href: 'https://example.com/b.webp', host: 'example.com', hosted: false },
   ]);
   expect(links('http://example.com/a.png https://example.com/a.png.html https://example.com/?f=a.png')).toEqual([]);
   expect(links('https://user:pass@example.com/a.png `https://example.com/code.png`')).toEqual([]);
   expect(links('https://example.com/a.png https://example.com/a.png')).toHaveLength(1);
   expect(links([1, 2, 3, 4, 5].map((n) => `https://example.com/${n}.gif`).join(' '))).toHaveLength(maxImageLinks);
   expect(links('https://xn--80ak6aa92e.com/a.jpg')[0].host).toBe('xn--80ak6aa92e.com');
+});
+
+it('recognizes images uploaded to this app by their address alone', () => {
+  const origin = 'https://msg.inq.pm';
+  const id = 'AbCdEfGhIjKlMnOpQrStUv';
+  const links = (text: string, from = origin) => imageLinks(linkAddresses(formatMessage(text)), from);
+  expect(links(`https://msg.inq.pm/i/${id}`)).toEqual([{ href: `https://msg.inq.pm/i/${id}`, host: 'msg.inq.pm', hosted: true }]);
+  expect(links(`http://localhost:5173/i/${id}`, 'http://localhost:5173')[0].hosted).toBe(true);
+  expect(links(`https://msg.inq.pm/i/${id}`, 'https://other.example')).toEqual([]);
+  expect(links(`https://evil.example/i/${id}`)).toEqual([]);
+  expect(links(`https://msg.inq.pm/i/short https://msg.inq.pm/i/${id}?x=1 https://msg.inq.pm/i/${id}/more`)).toEqual([]);
+  expect(links(`https://msg.inq.pm/i/${id}.png`)).toEqual([{ href: `https://msg.inq.pm/i/${id}.png`, host: 'msg.inq.pm', hosted: false }]);
 });

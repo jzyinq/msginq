@@ -1,21 +1,23 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import type { RoomView } from '../room/session';
-  import { formatMessage, imageLinks, linkAddresses, type DisplayPart } from './format';
+  import { formatMessage, imageLinks, linkAddresses, withoutHostedImages, type DisplayPart } from './format';
+  import { prepareImage, uploadProblem } from './image-upload';
   import MessageEditor from './MessageEditor.svelte';
   import RemoteImage from './RemoteImage.svelte';
   import type { PresenceNote } from './notes';
   import { formatReceiptSummary, formatRecipientStatus, undeliveredCount } from './receipt-presentation';
   import { observeViews } from './viewed';
 
-  let { view, colors, notes, hint, canSend, draft = $bindable(''), onSend, onTyping, onViewed, children }: {
+  let { view, colors, notes, hint, canSend, draft = $bindable(''), onSend, onUploadImage, onTyping, onViewed, children }: {
     view: RoomView | null; colors: ReadonlyMap<string, string>; notes: readonly PresenceNote[]; hint: string; canSend: boolean; draft: string;
-    onSend: (text: string) => Promise<void>; onTyping: (typing: boolean) => void;
+    onSend: (text: string) => Promise<void>; onUploadImage: (image: Blob) => Promise<string>; onTyping: (typing: boolean) => void;
     onViewed: (messageId: string, authorId: string) => void; children?: Snippet;
   } = $props();
   let timeline: HTMLElement;
   let sending = $state(false);
   let error = $state('');
+  let uploading = $state(0);
   const transcript = $derived(view?.transcript ?? []);
   const lastOwn = $derived(transcript.filter((message) => message.authorId === view?.selfId).at(-1)?.id);
   // Late messages slot in above newer ones, where they are easy to miss.
@@ -41,6 +43,18 @@
     seen = new Set(seen).add(id);
     onViewed(id, author);
   }));
+
+  async function uploadImage(file: File): Promise<string | undefined> {
+    if (!canSend) return undefined;
+    uploading += 1;
+    error = '';
+    try {
+      return await onUploadImage(await prepareImage(file));
+    } catch (problem) {
+      error = uploadProblem(problem);
+      return undefined;
+    } finally { uploading -= 1; }
+  }
 
   async function send() {
     if (sending || !draft.trim() || !canSend) return;
@@ -70,11 +84,13 @@
       {#each transcript as message, index (message.id)}
         {@const own = message.authorId === view?.selfId}
         {@const parts = linkAddresses(formatMessage(message.text))}
+        {@const images = imageLinks(parts, location.origin)}
+        {@const text = withoutHostedImages(parts, images)}
         {@const follows = transcript[index - 1]?.authorId === message.authorId && !notes.some((note) => note.after === transcript[index - 1].id)}
         <article class="rise" class:own class:follows data-message-id={message.id} data-author-id={message.authorId}>
           {#if !follows}<span class="author" style:background={own ? null : colors.get(message.authorId)}>{own ? 'You' : alias(message.authorId)}</span>{/if}
-          <div class="bubble">{#each parts as part, index (index)}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>
-          {#each imageLinks(parts) as link (link.href)}<div class="images"><RemoteImage {link} /></div>{/each}
+          {#if text.length}<div class="bubble">{#each text as part, index (index)}{#if part.href}<a href={part.href} title={part.href} target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{@render styled(part)}</a>{:else}{@render styled(part)}{/if}{/each}</div>{/if}
+          {#each images as link (link.href)}<div class="images"><RemoteImage {link} /></div>{/each}
           {#if own && message.receipts && (message.id === lastOwn || undeliveredCount(message.receipts) > 0)}
             {#if message.receipts.waiting}
               <span class="status">{formatReceiptSummary(message.receipts)}</span>
@@ -97,9 +113,9 @@
 <footer>
   <div class="composer">
     {#if missed.length}<button class="missed" type="button" onclick={showMissed}>↑ {missed.length === 1 ? 'An earlier message' : `${missed.length} earlier messages`} just arrived</button>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} />
-    <p class="promise">End-to-end encrypted. Messages are never saved.</p>
+    {#if error}<p class="error" role="alert">{error}</p>{:else if uploading}<p class="uploading" role="status">Uploading image…</p>{/if}
+    <MessageEditor bind:value={draft} {hint} canSend={canSend && !sending} onSubmit={() => void send()} {onTyping} onImage={uploadImage} />
+    <p class="promise">Messages are end-to-end encrypted and never saved. Pasted images are not encrypted and stay on the server until the room ends.</p>
   </div>
 </footer>
 
@@ -129,6 +145,7 @@
   .missed { position:absolute; bottom:calc(100% + 8px); left:50%; translate:-50%; white-space:nowrap; min-height:40px; padding:0 16px; background:var(--panel); border:2px solid var(--hot); font-size:15px; animation:appear .5s step-end; }
   @keyframes appear { from { visibility:hidden; } }
   .error { padding-bottom:8px; font-size:15px; color:var(--hot); }
+  .uploading { padding-bottom:8px; font-size:15px; color:var(--mute); }
   .promise { margin-top:8px; font-size:14px; color:var(--mute); }
   @media (max-width:640px) {
     article { grid-template-columns:minmax(0,1fr); }

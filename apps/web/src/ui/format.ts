@@ -118,22 +118,45 @@ export function linkAddresses(parts: readonly MessagePart[]): readonly DisplayPa
   });
 }
 
-export interface ImageLink { readonly href: string; readonly host: string }
+export interface ImageLink {
+  readonly href: string;
+  readonly host: string;
+  /** Uploaded to this app's own server, which already sees members' addresses. */
+  readonly hosted: boolean;
+}
 
 const imageExtension = /\.(?:png|jpe?g|gif|webp|avif)$/iu;
+const hostedImagePath = /^\/i\/[A-Za-z0-9_-]{22}$/u;
 export const maxImageLinks = 4;
 
 /**
- * HTTPS links whose path ends like an image file, at most a few per message.
+ * Images uploaded to this app's server, given its origin, and other HTTPS
+ * links whose path ends like an image file, at most a few per message.
  * Guessed from the address alone: asking the server would reveal the reader.
  */
-export function imageLinks(parts: readonly DisplayPart[]): readonly ImageLink[] {
+export function imageLinks(parts: readonly DisplayPart[], origin?: string): readonly ImageLink[] {
   const links = new Map<string, ImageLink>();
   for (const part of parts) {
-    if (!part.href || links.size >= maxImageLinks) continue;
+    if (!part.href || part.type === 'code' || links.size >= maxImageLinks) continue;
     const url = new URL(part.href);
-    if (url.protocol !== 'https:' || url.username || url.password || !imageExtension.test(url.pathname)) continue;
-    links.set(url.href, { href: url.href, host: url.hostname });
+    if (url.username || url.password) continue;
+    const hosted = url.origin === origin && hostedImagePath.test(url.pathname) && !url.search;
+    if (!hosted && (url.protocol !== 'https:' || !imageExtension.test(url.pathname))) continue;
+    links.set(url.href, { href: url.href, host: url.hostname, hosted });
   }
   return [...links.values()];
+}
+
+/** The text to show around images from this app's server, without their addresses. */
+export function withoutHostedImages(parts: readonly DisplayPart[], links: readonly ImageLink[]): readonly DisplayPart[] {
+  const hosted = new Set(links.filter((link) => link.hosted).map((link) => link.href));
+  if (!hosted.size) return parts;
+  const kept = parts.filter((part) => !part.href || !hosted.has(new URL(part.href).href));
+  const trimmed = kept.map((part, index) => {
+    let text = part.text;
+    if (index === 0) text = text.trimStart();
+    if (index === kept.length - 1) text = text.trimEnd();
+    return { ...part, text };
+  }).filter((part) => part.text);
+  return trimmed;
 }

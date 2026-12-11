@@ -11,6 +11,7 @@ import {
   verifyFrame as protocolVerifyFrame,
 } from '@msginq/protocol';
 
+import type { ImageStore } from './images';
 import {
   issueTurnConfig,
   TURN_CREDENTIAL_LIFETIME_MS,
@@ -123,6 +124,10 @@ export type SignalCommand =
     }
   | {
       readonly type: 'leave';
+    }
+  | {
+      readonly type: 'upload';
+      readonly requestId: string;
     };
 
 export type SignalInput = SignalCommand | SignalFrame;
@@ -143,6 +148,8 @@ export interface RoomServiceOptions {
   readonly maxConnectionsPerRoom?: number;
   readonly maxCommandsPerWindow?: number;
   readonly maxOutstandingCommands?: number;
+  /** Where pasted images are kept. Without it, uploads are refused. */
+  readonly images?: ImageStore;
 }
 
 export type SignalServerMessage = Readonly<Record<string, unknown>>;
@@ -377,6 +384,7 @@ class InMemoryRoomService implements RoomService {
   private nextRoomSequence = 0;
 
   private readonly turn?: TurnConfig;
+  private readonly images?: ImageStore;
   private readonly turnIssuer?: () => Promise<RTCIceServer[]>;
   private activeTurnRequests = 0;
 
@@ -413,6 +421,7 @@ class InMemoryRoomService implements RoomService {
     this.verify = options.verifyFrame ?? protocolVerifyFrame;
     this.roomIdPrefix = randomIdentifier();
     this.turn = options.turn;
+    this.images = options.images;
     if (options.turn && options.turnIssuer) {
       throw new TypeError('TURN configurations are mutually exclusive');
     }
@@ -535,6 +544,9 @@ class InMemoryRoomService implements RoomService {
             return;
           case 'leave':
             this.leave(state, input);
+            return;
+          case 'upload':
+            this.issueUploadTicket(state, input);
             return;
           default:
             this.sendError(state, 'unsupported-command');
@@ -2138,6 +2150,56 @@ class InMemoryRoomService implements RoomService {
     this.sendTurn(state, room, true);
   }
 
+  /** Lets a member who holds a seat upload one image to the room. */
+  private issueUploadTicket(
+    state: SocketState,
+    input: SignalInput,
+  ): void {
+    if (!isRecord(input) || input.type !== 'upload') {
+      this.sendError(state, 'invalid-frame', state.roomId);
+      return;
+    }
+    requireExactKeys(input, ['type', 'requestId']);
+    const requestId = input.requestId;
+    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/u.test(requestId)) {
+      this.sendError(state, 'invalid-frame', state.roomId);
+      return;
+    }
+    if (!this.images) {
+      this.sendError(state, 'unsupported-command', state.roomId);
+      return;
+    }
+    if (
+      !state.authenticated ||
+      !state.roomId ||
+      !state.keyId ||
+      !this.socketIsCurrent(state)
+    ) {
+      this.sendError(state, 'socket-auth-required', state.roomId);
+      return;
+    }
+    const room = this.rooms.get(state.roomId);
+    if (!room || !this.roomLeaseIsLive(room, this.currentTime(), state)) {
+      return;
+    }
+    this.expireClaims(room, this.currentTime());
+    const seated = state.role === 'creator'
+      ? room.creatorConnectionId === state.connectionId
+      : room.guestClaims.get(state.keyId)?.connectionId === state.connectionId;
+    if (!seated) {
+      this.send(state.connection, copyMessage('upload-refused', {
+        roomId: room.roomId,
+        requestId,
+        reason: 'not-seated',
+      }));
+      return;
+    }
+    const issued = this.images.issueTicket(room.roomId);
+    this.send(state.connection, issued.ok
+      ? copyMessage('upload-ticket', { roomId: room.roomId, requestId, ticket: issued.ticket })
+      : copyMessage('upload-refused', { roomId: room.roomId, requestId, reason: issued.error }));
+  }
+
   private leave(
     state: SocketState,
     input: SignalInput,
@@ -2362,6 +2424,7 @@ class InMemoryRoomService implements RoomService {
     room.status = 'ended';
     room.accepting = false;
     this.rooms.delete(room.roomId);
+    this.images?.deleteRoom(room.roomId);
     if (room.inviteId) this.invites.delete(room.inviteId);
     this.endedRooms.set(room.roomId, {
       ...(room.inviteId ? { inviteId: room.inviteId } : {}),

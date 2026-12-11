@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { applyShortcut, clearEditor, hasMark, insertPlainText, readEditor, toggleMark, writeEditor, type Mark } from './editor';
+  import { imageFiles } from './image-upload';
 
-  let { value = $bindable(''), hint, canSend, onSubmit, onTyping }: {
+  let { value = $bindable(''), hint, canSend, onSubmit, onTyping, onImage }: {
     value: string; hint: string; canSend: boolean; onSubmit: () => void; onTyping: (typing: boolean) => void;
+    /** Uploads a pasted or dropped image and returns its address, or nothing if it failed. */
+    onImage?: (image: File) => Promise<string | undefined>;
   } = $props();
   const marks = [['bold', 'Bold', 'B'], ['italic', 'Italic', 'I'], ['code', 'Code', '<>']] as const;
   let root: HTMLElement;
@@ -46,6 +49,29 @@
     updateActive();
     sync();
   }
+  /** Puts each image's address where the caret is, once it has uploaded. */
+  async function attach(files: File[]) {
+    for (const file of files.slice(0, 4)) {
+      const address = await onImage?.(file);
+      if (!address) continue;
+      edit(() => insertPlainText(`${value && !/\s$/u.test(value) ? '\n' : ''}${address}`));
+    }
+  }
+  function paste(event: ClipboardEvent) {
+    event.preventDefault();
+    const files = imageFiles(event.clipboardData);
+    if (files.length && onImage) {
+      void attach(files);
+      return;
+    }
+    insertPlainText(event.clipboardData?.getData('text/plain') ?? '');
+    sync();
+  }
+  function drop(event: DragEvent) {
+    event.preventDefault();
+    const files = imageFiles(event.dataTransfer);
+    if (files.length && onImage) void attach(files);
+  }
   function input(event: Event) {
     if (event instanceof InputEvent && event.inputType === 'insertText' && !event.isComposing &&
         /[*`)]$/u.test(event.data ?? '')) applyShortcut();
@@ -70,13 +96,14 @@
 
 <div class="box">
 <span class="caret" aria-hidden="true">&gt;</span>
-<!-- Paste and drop never insert foreign HTML, which could load remote images. -->
+<!-- Paste and drop never insert foreign HTML, which could load remote images.
+     Pasted or dropped image files are uploaded, and their address is inserted. -->
 <div class="editor" contenteditable="true" role="textbox" tabindex="0" aria-multiline="true" aria-label="Message" data-hint={hint} bind:this={root}
   onkeydown={keydown}
   onbeforeinput={(event) => { if (/^format(?!Bold|Italic|FontName)/u.test(event.inputType)) event.preventDefault(); }}
   oninput={input}
-  onpaste={(event) => { event.preventDefault(); insertPlainText(event.clipboardData?.getData('text/plain') ?? ''); sync(); }}
-  ondrop={(event) => event.preventDefault()}
+  onpaste={paste}
+  ondrop={drop}
   onblur={() => onTyping(false)}></div>
   <div class="marks" role="group" aria-label="Message formatting">
     {#each marks as [mark, label, glyph] (mark)}

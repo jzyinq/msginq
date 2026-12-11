@@ -26,7 +26,8 @@ services:
     env_file: secrets/turn.env
     volumes:
       - ./signal:/app:ro
-    mem_limit: 384m
+    # Pasted images live in memory, up to 1 GiB in all, until their room ends.
+    mem_limit: 1536m
 
   caddy:
     <<: *service

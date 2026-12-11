@@ -16,6 +16,7 @@ import {
   type SignalInput,
   type SignalServerMessage,
 } from './rooms';
+import { ImageStore, imageIdPattern, type PutResult } from './images';
 
 const defaultMaxPayloadBytes = 256 * 1024;
 const defaultMaxConnections = 1_024;
@@ -43,6 +44,7 @@ export interface SignalServerOptions extends RoomServiceOptions {
 export interface SignalServer {
   readonly server: Server;
   readonly service: RoomService;
+  readonly images: ImageStore;
   listen(port?: number, host?: string): Promise<AddressInfo>;
   start(port?: number, host?: string): Promise<AddressInfo>;
   close(): Promise<void>;
@@ -120,6 +122,99 @@ function writeText(
   response.setHeader('cache-control', 'no-store');
   response.setHeader('content-length', Buffer.byteLength(body));
   response.end(body);
+}
+
+const uploadErrorStatus: Record<Exclude<PutResult, { ok: true }>['error'], number> = {
+  'ticket-invalid': 401,
+  'image-too-large': 413,
+  'image-type': 415,
+  'image-room-full': 507,
+  'image-storage-full': 507,
+};
+
+/** Reads at most limit bytes. Resolves null if the body is larger. */
+function readBody(request: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    request.on('data', (chunk: Buffer) => {
+      if (done) return;
+      size += chunk.byteLength;
+      if (size > limit) {
+        done = true;
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks, size));
+    });
+    request.on('error', (error) => {
+      if (done) return;
+      done = true;
+      reject(error);
+    });
+  });
+}
+
+async function receiveImage(
+  request: IncomingMessage,
+  response: ServerResponse,
+  images: ImageStore,
+): Promise<void> {
+  const ticket = request.headers['x-upload-ticket'];
+  if (typeof ticket !== 'string' || !imageIdPattern.test(ticket) || !images.ticketIsValid(ticket)) {
+    response.setHeader('connection', 'close');
+    writeText(response, 401, '{"error":"ticket-invalid"}');
+    return;
+  }
+  const declared = Number(request.headers['content-length']);
+  let body: Buffer | null = null;
+  if (!(declared > images.maxImageBytes)) {
+    try {
+      body = await readBody(request, images.maxImageBytes);
+    } catch {
+      return;
+    }
+  }
+  if (!body) {
+    // Stop the rest of an oversized upload once the answer is out.
+    response.setHeader('connection', 'close');
+    response.once('finish', () => request.destroy());
+    writeText(response, 413, '{"error":"image-too-large"}');
+    return;
+  }
+  const stored = images.put(ticket, body);
+  if (stored.ok) writeText(response, 201, JSON.stringify({ id: stored.id }));
+  else writeText(response, uploadErrorStatus[stored.error], JSON.stringify({ error: stored.error }));
+}
+
+function serveImage(
+  request: IncomingMessage,
+  response: ServerResponse,
+  images: ImageStore,
+  id: string,
+): void {
+  const image = images.get(id);
+  if (!image) {
+    writeText(response, 404, '{"error":"not-found"}');
+    return;
+  }
+  response.statusCode = 200;
+  response.setHeader('content-type', image.mime);
+  response.setHeader('content-length', image.bytes.byteLength);
+  response.setHeader('content-disposition', 'inline');
+  // Gone when the room ends, so neither browsers nor Cloudflare keep copies.
+  response.setHeader('cache-control', 'private, no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  response.setHeader('content-security-policy', "default-src 'none'; sandbox");
+  response.setHeader('cross-origin-resource-policy', 'same-origin');
+  response.setHeader('referrer-policy', 'no-referrer');
+  response.end(request.method === 'HEAD' ? undefined : image.bytes);
 }
 
 function rejectUpgrade(
@@ -497,8 +592,9 @@ export function createSignalServer(
     16 * 1024 * 1024,
     'outbound byte limit',
   );
+  const images = options.images ?? new ImageStore();
   const service =
-    options.roomService ?? createRoomService(stripServerOptions(options));
+    options.roomService ?? createRoomService({ ...stripServerOptions(options), images });
   const webSocketServer = new WebSocketServer({
     noServer: true,
     maxPayload: maxPayloadBytes,
@@ -517,6 +613,22 @@ export function createSignalServer(
       (request.method === 'GET' || request.method === 'HEAD')
     ) {
       writeText(response, 200, request.method === 'HEAD' ? '' : healthBody);
+      return;
+    }
+    if (path === '/i' && request.method === 'POST') {
+      if (!allowedOrigin(request, options)) {
+        response.setHeader('connection', 'close');
+        writeText(response, 403, '{"error":"forbidden"}');
+        return;
+      }
+      void receiveImage(request, response, images).catch(() => {
+        if (!response.headersSent) writeText(response, 500, '{"error":"request-failed"}');
+      });
+      return;
+    }
+    const imagePath = /^\/i\/([^/]+)$/u.exec(path);
+    if (imagePath && (request.method === 'GET' || request.method === 'HEAD')) {
+      serveImage(request, response, images, imagePath[1]);
       return;
     }
     if (path === '/signal') {
@@ -720,6 +832,7 @@ export function createSignalServer(
   return {
     server,
     service,
+    images,
     listen,
     start: listen,
     close,
@@ -729,3 +842,4 @@ export function createSignalServer(
 export { createSignalServer as createServer };
 export * from './rooms';
 export * from './turn';
+export * from './images';

@@ -68,7 +68,8 @@ try {
   web = await preview({
     root: 'apps/web', configFile: false,
     preview: { host: '127.0.0.1', port: webPort, strictPort: true,
-      proxy: { '/signal': { target: `ws://127.0.0.1:${signalPort}`, ws: true } } },
+      proxy: { '/signal': { target: `ws://127.0.0.1:${signalPort}`, ws: true },
+        '^/i(?:/|$)': { target: `http://127.0.0.1:${signalPort}` } } },
   });
   if (interrupted) throw new Error('Fixture interrupted');
   outputDir = await mkdtemp(join(process.env.TMPDIR || tmpdir(), 'msginq-e2e-'));

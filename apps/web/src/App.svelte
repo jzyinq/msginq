@@ -243,6 +243,13 @@
     await room.send(text);
   }
 
+  // Pasting an image on the start page opens the room, as sending does.
+  async function uploadImage(image: Blob) {
+    const room = creator ? await openRoom() : session;
+    if (!room) throw new Error('no room');
+    return room.uploadImage(image);
+  }
+
   function fail(reason: EntryFailure) {
     disposeSession();
     if (!reason.retry) keepHash('');
@@ -393,7 +400,8 @@
     </main>
   {:else}
     <Conversation {view} {colors} {notes} {hint} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
-      onSend={send} onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
+      onSend={send} onUploadImage={uploadImage}
+      onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
       {#if started && alone}
         <section class="prompt rise">
           <h2 class="display">{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>

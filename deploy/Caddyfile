@@ -29,6 +29,15 @@ http://{$APP_DOMAIN} {
 		reverse_proxy signal:8787
 	}
 
+	# Pasted images: uploaded with a ticket from signaling, kept until the room ends.
+	@images path /i /i/*
+	handle @images {
+		request_body {
+			max_size 5MB
+		}
+		reverse_proxy signal:8787
+	}
+
 	handle /healthz {
 		reverse_proxy signal:8787
 	}

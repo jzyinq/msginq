@@ -160,6 +160,8 @@ export interface SessionDependencies {
   readonly createIdentity?: () => Promise<Identity>;
   readonly openingMessage?: string;
   readonly baseUrl?: string;
+  /** For tests. */
+  readonly fetch?: typeof fetch;
   readonly iceServers?: readonly RTCIceServer[];
   readonly now?: () => number;
   readonly createPeer?: (options: PeerOptions) => PeerSession;
@@ -203,6 +205,11 @@ export interface RoomSession {
   view(): RoomView;
   diagnostics(): RoomDiagnostics;
   send(text: string): Promise<void>;
+  /**
+   * Uploads an image to the room's server and returns its address. Anyone with
+   * the address can open the image until the room ends; it is not encrypted.
+   */
+  uploadImage(image: Blob): Promise<string>;
   markViewed(messageId: string, authorId: string): void;
   setTyping(typing: boolean): void;
   /**
@@ -317,6 +324,13 @@ function parseIceServers(value: unknown): RTCIceServer[] {
       ...(credential === undefined ? {} : { credential }),
     };
   });
+}
+
+/** Why an image could not be uploaded, such as image-room-full. */
+export class ImageUploadError extends Error {
+  public constructor(public readonly reason: string) {
+    super(`image upload failed: ${reason}`);
+  }
 }
 
 function randomIdentifier(): string {
@@ -1561,6 +1575,46 @@ function createRoomSessionInternal(
       });
       if (!request()) settle(() => resolve(placeLocally()));
     });
+  };
+
+  const uploadImage = async (image: Blob): Promise<string> => {
+    const connection = signaling;
+    if (!connection || !inRoom(view.state)) throw new ImageUploadError('offline');
+    const requestId = randomIdentifier();
+    const ticket = await new Promise<string>((resolve, reject) => {
+      const finish = (outcome: () => void): void => {
+        clearTimeout(timer);
+        unsubscribe();
+        stopClose();
+        outcome();
+      };
+      const timer = setTimeout(() => finish(() => reject(new ImageUploadError('offline'))), 10_000);
+      const stopClose = connection.onClose(() => finish(() => reject(new ImageUploadError('offline'))));
+      const unsubscribe = connection.subscribe((message) => {
+        if (message.requestId !== requestId) return;
+        if (isMessageType(message, 'upload-ticket') && typeof message.ticket === 'string') {
+          const value = message.ticket;
+          finish(() => resolve(value));
+        } else if (isMessageType(message, 'upload-refused')) {
+          finish(() => reject(new ImageUploadError(String(message.reason))));
+        }
+      });
+      connection.send({ type: 'upload', requestId }).catch(() => finish(() => reject(new ImageUploadError('offline'))));
+    });
+    const base = dependencies.baseUrl ?? defaultBaseUrl;
+    const response = await (dependencies.fetch ?? fetch)(new URL('/i', base), {
+      method: 'POST',
+      headers: { 'x-upload-ticket': ticket, 'content-type': image.type || 'application/octet-stream' },
+      body: image,
+    }).catch(() => { throw new ImageUploadError('offline'); });
+    const result: unknown = await response.json().catch(() => ({}));
+    const field = (name: string): unknown =>
+      typeof result === 'object' && result !== null ? (result as Record<string, unknown>)[name] : undefined;
+    const id = field('id');
+    if (!response.ok || typeof id !== 'string' || !/^[A-Za-z0-9_-]{22}$/u.test(id)) {
+      throw new ImageUploadError(String(field('error') ?? 'failed'));
+    }
+    return new URL(`/i/${id}`, base).href;
   };
 
   const send = async (messageText: string): Promise<void> => {
@@ -3424,6 +3478,7 @@ function createRoomSessionInternal(
     },
     leave,
     send,
+    uploadImage,
     markViewed,
     setTyping,
     setNickname,
