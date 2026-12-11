@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { inviteLink, names, openRoom } from './helpers';
 
 async function send(page: Page, text: string): Promise<void> {
@@ -30,8 +30,8 @@ test('multi-line messages arrive and the timeline follows new ones', async ({ br
     stage = 'own message returns to the end';
     await send(guest, 'guest reply');
     await expect(guest.getByText('guest reply')).toBeInViewport();
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -143,8 +143,8 @@ test('an invite opens in a tab that already shows the app', async ({ browser, ba
     guest.once('dialog', (dialog) => dialog.accept());
     await guest.goto(`${baseURL}/#broken`);
     await expect(guest.getByRole('heading', { name: 'This link doesn’t work' })).toBeVisible();
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

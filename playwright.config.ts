@@ -5,12 +5,16 @@ export default defineConfig({
   workers: 1,
   timeout: 60_000,
   outputDir: process.env.E2E_OUTPUT_DIR,
-  reporter: 'line',
+  // The JSON report and the failure artifacts land in the run's log folder
+  // (see run.ts); passing tests keep only their browser.log.
+  reporter: process.env.E2E_LOG_DIR
+    ? [['line'], ['json', { outputFile: `${process.env.E2E_LOG_DIR}/report.json` }]]
+    : 'line',
   use: {
     baseURL: process.env.E2E_BASE_URL,
     headless: true,
-    trace: 'off',
-    screenshot: 'off',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
     video: 'off',
     // Full Chromium, not the headless shell, which lacks the tab focus and
     // visibility the receipts depend on. CHROME_PATH can name another build.

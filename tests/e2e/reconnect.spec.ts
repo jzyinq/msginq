@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from './fixtures';
 import { names, openRoom } from './helpers';
 
 async function instrument(context: BrowserContext, shortenFirstGrant = false) {
@@ -113,8 +113,8 @@ test('admitted guest reconnects in the same tab over a new relay pair', async ({
     await host.getByLabel('Message', { exact: true }).fill('Host after reconnect');
     await host.getByRole('button', { name: 'Send message' }).click();
     await expect(guest.locator('article').filter({ hasText: 'Host after reconnect' })).toBeVisible({ timeout: 30000 });
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -162,8 +162,8 @@ test('active guest renews a short TURN grant and rebinds over coturn', async ({ 
     await host.getByLabel('Message', { exact: true }).fill('Host after renewal');
     await host.getByRole('button', { name: 'Send message' }).click();
     await expect(guest.locator('article').filter({ hasText: 'Host after renewal' })).toBeVisible({ timeout: 30000 });
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }

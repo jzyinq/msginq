@@ -16,8 +16,20 @@ each run.
 Everything is removed afterwards, including on Ctrl+C. If a run is killed, remove
 its container by hand: they carry the label `msginq.e2e`.
 
-Playwright records no traces, screenshots, or videos, and its results folder is
-deleted after the run.
+## Logs
+
+Each run keeps its logs in `/tmp/msginq-e2e/<time>/` (`E2E_LOG_ROOT` moves it),
+with `/tmp/msginq-e2e/latest` pointing at the newest. The last 20 runs are kept.
+
+- `run.log`: everything Playwright printed, failures with their causes included.
+- `report.json`: the JSON report.
+- `results/<test>/browser.log`: each browser's console, page errors, failed
+  requests and signaling socket opens and closes, tagged `ctx0`, `ctx1`… in the
+  order the test created them.
+- `results/<test>/trace.zip` and `test-failed-*.png`, for failed tests only:
+  `npx playwright show-trace <path>` opens the trace.
+
+The rooms are throwaway ones on loopback, but traces do hold their invite links.
 
 ## Against Cloudflare TURN
 

@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from './fixtures';
 import { leaveRoom, names, openRoom } from './helpers';
 
 async function observeRelay(context: BrowserContext) {
@@ -104,8 +104,8 @@ test('two guests exchange messages and old invites end with the creator', async 
       await expect(old.getByRole('heading', { name: 'This room is gone' })).toBeVisible();
       await old.close();
     }
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await guestB.close();
     await guestA.close();

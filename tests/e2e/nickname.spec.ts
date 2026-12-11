@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { editor, leaveRoom, openRoom } from './helpers';
 
 async function rename(page: Page, name: string) {

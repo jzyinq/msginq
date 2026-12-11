@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from './fixtures';
 import { openRoom } from './helpers';
 
 const diagnosticMode = process.env.E2E_DIAGNOSTICS === '1';

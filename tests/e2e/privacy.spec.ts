@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from './fixtures';
 import { leaveRoom, openRoom } from './helpers';
 
 test('preview and chat do not expose or persist room secrets', async ({ browser, baseURL, request }) => {

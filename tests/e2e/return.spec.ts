@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Page } from './fixtures';
 import { editor, inviteLink, names, openRoom } from './helpers';
 
 const bubbles = (page: Page) => page.locator('.bubble').allInnerTexts();

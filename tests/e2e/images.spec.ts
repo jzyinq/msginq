@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './fixtures';
 import { editor, inviteLink, leaveRoom, openRoom } from './helpers';
 
 // A 1×1 PNG.
@@ -41,8 +41,8 @@ test('image links load only when the reader asks', async ({ browser, baseURL }) 
     const own = host.locator('article').filter({ hasText: 'see https://images.example.test/cat.png' });
     await expect(own.getByRole('button', { name: 'Load image' })).toHaveCount(2);
     expect(requested).toHaveLength(2);
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -111,8 +111,8 @@ test('a pasted image uploads, shows for everyone and ends with the room', async 
     stage = 'image is deleted when the room ends';
     await leaveRoom(host);
     await expect.poll(async () => (await request.get(address)).status(), { timeout: 15000 }).toBe(404);
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -136,8 +136,8 @@ test('pasting an image on the start page opens the room', async ({ browser, base
     await guest.goto(await inviteLink(host));
     await expect(guest.locator('article').filter({ hasText: 'first image' }).getByRole('img', { name: 'Shared image' }))
       .toBeVisible({ timeout: 30000 });
-  } catch {
-    throw new Error(`E2E failed at: ${stage}`);
+  } catch (error) {
+    throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
