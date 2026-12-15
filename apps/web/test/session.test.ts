@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { hostName } from '../src/room/nickname';
 
 import {
   createIdentity,
@@ -1017,7 +1018,7 @@ describe('creator-controlled room sessions', () => {
     for (const nickname of [guestDefault, 'You', 'Someone']) {
       await guestPeer.receive({ v: 1, type: 'nickname', roomId, nickname });
     }
-    expect(nameIn(guest, hostId)).toBe('Host');
+    expect(nameIn(guest, hostId)).toBe(hostName(hostId));
     await guestPeer.receive({ v: 1, type: 'nickname', roomId, nickname: 'Bo' });
     await vi.waitFor(() => expect(nameIn(guest, hostId)).toBe('Bo'));
     await creator.leave();
@@ -1050,7 +1051,7 @@ describe('creator-controlled room sessions', () => {
 
     // Reactions name people by member ID, so a new name shows on old reactions at once.
     expect(guest.setNickname('Ana')).toBeUndefined();
-    await vi.waitFor(() => expect(namesIn(creator)).toEqual([['👍', ['Ana', 'You']], ['🎉', ['You']]]));
+    await vi.waitFor(() => expect(namesIn(creator)).toEqual([['👍', ['Ana', hostName(hostId)]], ['🎉', [hostName(hostId)]]]));
 
     expect(await guest.react(messageId, '👍', false)).toBeUndefined();
     await vi.waitFor(() => expect(reactionsIn(creator)?.[0]).toEqual({ emoji: '👍', memberIds: [hostId] }));

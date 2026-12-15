@@ -37,7 +37,7 @@ import {
   type Welcome,
 } from './admission';
 import { createAudienceAssignments, type AudienceAssignment } from './audience';
-import { nicknameKey, nicknameProblem, type NicknameProblem } from './nickname';
+import { defaultNames, hostName, nicknameKey, nicknameProblem, type NicknameProblem } from './nickname';
 import { createReceipts, type MessageReceipts } from './receipts';
 import { createReactions, type MessageReaction, type ReactionProblem } from './reactions';
 import {
@@ -373,17 +373,12 @@ function randomIdentifier(): string {
     .replace(/=+$/u, '');
 }
 
-const guestNames = [
-  'Juniper', 'Moss', 'Cedar', 'Coral', 'Fern', 'Amber', 'Wren', 'Hazel', 'Reed', 'Sage', 'Flint', 'Clover',
-  'Heron', 'Maple', 'Pebble', 'Thistle', 'Aspen', 'Finch', 'Olive', 'Willow', 'Birch', 'Lark', 'Poppy', 'Rowan',
-];
-
 /** `used` holds name keys, so a generated name never echoes a chosen one. */
 function pickGuestName(used: ReadonlySet<string>): string {
-  const offset = globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % guestNames.length;
+  const offset = globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % defaultNames.length;
   for (let round = 1; ; round += 1) {
-    for (let index = 0; index < guestNames.length; index += 1) {
-      const name = guestNames[(offset + index) % guestNames.length];
+    for (let index = 0; index < defaultNames.length; index += 1) {
+      const name = defaultNames[(offset + index) % defaultNames.length];
       const alias = round === 1 ? name : `${name} ${round}`;
       if (!used.has(nicknameKey(alias))) return alias;
     }
@@ -2779,7 +2774,7 @@ function createRoomSessionInternal(
           memberId: identity.keyId,
           keyId: identity.keyId,
           role: 'creator',
-          alias: 'You',
+          alias: hostName(identity.keyId),
           publicKey: identity.publicKey,
           presence: 'online',
         });
@@ -2852,7 +2847,7 @@ function createRoomSessionInternal(
             memberId: creatorKeyId,
             keyId: creatorKeyId,
             role: 'creator',
-            alias: 'Host',
+            alias: hostName(creatorKeyId),
             publicKey: invite?.creatorKey as JsonWebKey,
             connectionId: creatorConnectionId,
             presence: 'pending',
@@ -3515,7 +3510,7 @@ function createRoomSessionInternal(
     restoring = true;
     iceServers = [...initialIceServers];
     participants.set(creatorKeyId, {
-      memberId: creatorKeyId, keyId: creatorKeyId, role: 'creator', alias: creator ? 'You' : 'Host',
+      memberId: creatorKeyId, keyId: creatorKeyId, role: 'creator', alias: hostName(creatorKeyId),
       publicKey: link.creatorKey, presence: creator ? 'online' : 'offline',
       ...(creator ? {} : { connectionId: unknownConnection }),
     });

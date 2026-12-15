@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { nicknameProblem, ownName } from '../src/room/nickname';
+import { defaultNames, hostName, nicknameProblem } from '../src/room/nickname';
 
 it('refuses malformed, reserved and taken names, however they are written', () => {
   expect(nicknameProblem('  ', [])).toBe('invalid');
@@ -13,7 +13,9 @@ it('refuses malformed, reserved and taken names, however they are written', () =
   expect(nicknameProblem('Ana B', ['Ana'])).toBeUndefined();
 });
 
-it('shows the host their own name as the others see it', () => {
-  expect(ownName('You')).toBe('Host');
-  expect(ownName('Moss')).toBe('Moss');
+it('gives the host a default name that everyone derives alike from its key', () => {
+  const names = ['key-a', 'key-b', 'key-c', 'key-d', 'key-e', 'key-f'].map(hostName);
+  for (const name of names) expect(defaultNames).toContain(name);
+  expect(hostName('key-a')).toBe(names[0]);
+  expect(new Set(names).size).toBeGreaterThan(1);
 });

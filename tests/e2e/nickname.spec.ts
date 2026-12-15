@@ -69,7 +69,9 @@ test('people rename themselves from the tab on the message box', async ({ browse
     const page = await guest.newPage();
     await page.goto(`${baseURL}/${link}`);
     await expect(page.getByText('Opening')).toBeVisible({ timeout: 30000 });
-    await expect(host.getByRole('button', { name: 'Change name, now Host' })).toBeVisible();
+    const hostTab = host.getByRole('button', { name: /^Change name, now / });
+    await expect(hostTab).toBeVisible();
+    const hostDefault = (await hostTab.getAttribute('aria-label'))!.replace('Change name, now ', '');
 
     // The tab and the message box share one border color, focused or not.
     const borders = () => host.evaluate(() => ['.tab', '.box'].map((selector) =>
@@ -80,7 +82,7 @@ test('people rename themselves from the tab on the message box', async ({ browse
     const [focusTab, focusBox] = await borders();
     expect(focusTab).toBe(focusBox);
     expect(focusBox).not.toBe(restBox);
-    await host.getByRole('button', { name: 'Change name, now Host' }).focus();
+    await hostTab.focus();
     expect(new Set(await borders()).size).toBe(1);
 
     // The guest starts with the name the others see, ready to replace.
@@ -102,8 +104,8 @@ test('people rename themselves from the tab on the message box', async ({ browse
     await expect(page.getByRole('button', { name: 'Change name, now Ana' })).toBeVisible();
     await expect(host.getByText(`${former} is now Ana`)).toBeVisible({ timeout: 30000 });
 
-    // Keeping Host is allowed, though nobody may pick it.
-    await host.getByRole('button', { name: 'Change name, now Host' }).click();
+    // Keeping your default name is no rename.
+    await host.getByRole('button', { name: `Change name, now ${hostDefault}` }).click();
     await host.keyboard.press('Enter');
     await expect(host.getByRole('alert')).toHaveCount(0);
     await expect(host.getByLabel('Your name')).toHaveCount(0);
@@ -127,6 +129,43 @@ test('a host renamed before anyone joins is shown by that name to newcomers', as
     const opening = page.locator('article').filter({ hasText: 'Opening' });
     await expect(opening).toBeVisible({ timeout: 30000 });
     await expect(opening.locator('.author')).toHaveText('Bo', { timeout: 30000 });
+    await expect(opening.locator('.host')).toHaveText('host');
+    await leaveRoom(host);
+  } finally {
+    await creator.close();
+    await guest.close();
+  }
+});
+
+test('the host has a default name like everyone, marked with a host tag', async ({ browser, baseURL }) => {
+  const creator = await browser.newContext();
+  const guest = await browser.newContext();
+  try {
+    const host = await creator.newPage();
+    const link = new URL(await openRoom(host, baseURL!, 'Opening')).hash;
+    const hostTab = host.getByRole('button', { name: /^Change name, now / });
+    const hostDefault = (await hostTab.getAttribute('aria-label'))!.replace('Change name, now ', '');
+    expect(hostDefault).not.toBe('Host');
+    // The host sees the tag on their own badge too.
+    await expect(host.locator('article').filter({ hasText: 'Opening' }).locator('.host')).toHaveText('host');
+
+    const page = await guest.newPage();
+    await page.goto(`${baseURL}/${link}`);
+    const opening = page.locator('article').filter({ hasText: 'Opening' });
+    await expect(opening.locator('.author')).toHaveText(hostDefault, { timeout: 30000 });
+    await expect(opening.locator('.host')).toHaveText('host');
+    await expect(page.locator(`.seat[title="${hostDefault} (host)"] .host`)).toHaveText('host');
+
+    // The guest's own messages carry no tag.
+    await editor(page).pressSequentially('From the guest');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const reply = host.locator('article').filter({ hasText: 'From the guest' });
+    await expect(reply).toBeVisible({ timeout: 30000 });
+    await expect(reply.locator('.host')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Room menu' }).click();
+    await expect(page.locator('#room-menu li').filter({ hasText: hostDefault }).getByText('host', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await leaveRoom(host);
   } finally {
     await creator.close();

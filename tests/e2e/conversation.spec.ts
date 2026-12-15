@@ -137,7 +137,7 @@ test('an invite opens in a tab that already shows the app', async ({ browser, ba
     await expect(guest.getByText('First room')).toHaveCount(0);
     expect(await guest.evaluate(() => (window as any).samePage)).toBe(true);
     stage = 'previous room sees the guest leave';
-    await expect.poll(() => names(first), { timeout: 30000 }).toEqual(['You']);
+    await expect.poll(() => names(first), { timeout: 30000 }).toEqual(['You (host)']);
     await expect(first.getByText(/ left$/)).toBeVisible();
     stage = 'malformed invite';
     guest.once('dialog', (dialog) => dialog.accept());

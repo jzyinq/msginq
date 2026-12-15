@@ -1,6 +1,6 @@
 <script lang="ts">
   import { maxNicknameLength, validateNickname } from '@msginq/protocol';
-  import { nicknameRefusals, ownName, type NicknameProblem } from '../room/nickname';
+  import { nicknameRefusals, type NicknameProblem } from '../room/nickname';
   import type { RoomPerson } from '../room/session';
   import { presenceLabel } from './connection';
   import ConnectionDetails from './ConnectionDetails.svelte';
@@ -18,8 +18,8 @@
     event.preventDefault();
     if (renaming === null || !valid(renaming)) return;
     const current = people.find((person) => person.memberId === selfId);
-    // Keeping the name you have, Host included, is no rename.
-    if (current && renaming.trim() === ownName(current.alias)) {
+    // Keeping the name you have is no rename.
+    if (current && renaming.trim() === current.alias) {
       renaming = null;
       return;
     }
@@ -49,10 +49,11 @@
             {#if refusal}<p id="rename-refusal" class="refusal" role="alert">{refusal}</p>{/if}
           </form>
         {:else}
-          <span class="name">{person.memberId === selfId ? ownName(person.alias) : person.alias}</span>
+          <span class="name">{person.alias}</span>
+          {#if person.role === 'creator'}<small>host</small>{/if}
           {#if person.memberId === selfId}
             <small>you</small>
-            <button type="button" class="edit quiet" onclick={() => { renaming = ownName(person.alias); refusal = ''; }}>Rename</button>
+            <button type="button" class="edit quiet" onclick={() => { renaming = person.alias; refusal = ''; }}>Rename</button>
           {/if}
         {/if}
         {#if person.memberId !== selfId && person.presence !== 'online'}<small>{presenceLabel(person)}</small>{/if}

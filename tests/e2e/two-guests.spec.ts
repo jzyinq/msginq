@@ -61,7 +61,7 @@ test('two guests exchange messages and old invites end with the creator', async 
     await expect(bMessage).toBeVisible();
     await expect(a.locator('article').filter({ hasText: 'From B 🧭' })).toBeVisible();
     const aliasB = await bMessage.locator('.author').textContent();
-    await expect(b.getByText('Host', { exact: true }).first()).toBeVisible();
+    await expect(b.locator('article .host').first()).toHaveText('host');
     expect(await names(a)).toContain(aliasB);
     stage = 'background delivery and view';
     // A real second tab, not a visibility API override, backgrounds guest B.

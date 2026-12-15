@@ -34,10 +34,20 @@ export const nicknameRefusals: Record<NicknameProblem, string> = {
   taken: 'Someone in this room is or was called that.',
 };
 
+/** Names given to people who have not chosen one. */
+export const defaultNames = [
+  'Juniper', 'Moss', 'Cedar', 'Coral', 'Fern', 'Amber', 'Wren', 'Hazel', 'Reed', 'Sage', 'Flint', 'Clover',
+  'Heron', 'Maple', 'Pebble', 'Thistle', 'Aspen', 'Finch', 'Olive', 'Willow', 'Birch', 'Lark', 'Poppy', 'Rowan',
+] as const;
+
 /**
- * The name everyone else sees for you. The host's own entry is labeled You,
- * while the others call them Host until they choose a name.
+ * The host's default name. It comes from the host's key, which every member
+ * already has, so everyone arrives at the same name without being told it.
  */
-export function ownName(alias: string): string {
-  return alias === 'You' ? 'Host' : alias;
+export function hostName(creatorKeyId: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < creatorKeyId.length; index += 1) {
+    hash = Math.imul(hash ^ creatorKeyId.charCodeAt(index), 0x01000193);
+  }
+  return defaultNames[(hash >>> 0) % defaultNames.length];
 }

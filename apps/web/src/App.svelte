@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeInvite, maxRoomSize, type InviteLink } from '@msginq/protocol';
-  import { ownName } from './room/nickname';
   import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColors } from './ui/avatar';
@@ -47,7 +46,7 @@
   const people = $derived((view?.people ?? []).filter((person) => !person.left));
   const others = $derived(people.filter((person) => person.memberId !== view?.selfId));
   const me = $derived(people.find((person) => person.memberId === view?.selfId));
-  const selfName = $derived(me ? ownName(me.alias) : undefined);
+  const selfName = $derived(me?.alias);
   const rename = (name: string) => session?.setNickname(name);
   const creator = $derived(screen === 'home');
   const inRoom = $derived(screen === 'joined' || (creator && started));
@@ -365,9 +364,9 @@
       <div class="people" role="group" aria-label="{people.length} of {maxRoomSize} people in this room">
         {#each seated as person, index (person.memberId)}
           {@const self = person.memberId === view?.selfId}
-          <span class="avatar seat" class:self class:away={!self && person.presence !== 'online'} title={self ? 'You' : person.alias}
+          <span class="avatar seat" class:self class:away={!self && person.presence !== 'online'} title={`${self ? 'You' : person.alias}${person.role === 'creator' ? ' (host)' : ''}`}
             class:past3={index >= 3} class:past6={index >= 6}
-            style:--tag={self ? null : colors.get(person.memberId)}>{self ? 'Y' : person.alias[0]}</span>
+            style:--tag={self ? null : colors.get(person.memberId)}>{self ? 'Y' : person.alias[0]}{#if person.role === 'creator'}<span class="host" aria-hidden="true">host</span>{/if}</span>
         {/each}
         {#each { length: Math.max(0, maxRoomSize - people.length) }}<span class="seat free" aria-hidden="true"></span>{/each}
         <span class="count">{people.length} of {maxRoomSize}</span>
@@ -442,6 +441,8 @@
   .people { display:flex; align-items:center; gap:4px; min-width:0; }
   .seat { flex:none; width:28px; height:28px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
   .self { --tag:var(--acc); color:var(--on); }
+  .seat { position:relative; }
+  .seat .host { position:absolute; left:-3px; bottom:-6px; padding:0 2px; background:var(--ink); color:var(--bg); font-size:8px; line-height:10px; font-weight:700; letter-spacing:.04em; }
   .away { background:none; border-color:var(--mute); color:var(--ink); }
   .free { background:none; border:1px dashed var(--line); animation:none; }
   .count { margin-left:10px; font-size:15px; color:var(--mute); white-space:nowrap; }
