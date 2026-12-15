@@ -1263,6 +1263,9 @@ function createRoomSessionInternal(
       return;
     }
     if (frame.type === 'sync-request') {
+      // A newcomer drops a name sent before its admission is confirmed, and
+      // asks for a sync only after that, so the name goes again with the reply.
+      sendNickname(participant);
       await answerSync(participant, peer, frame.known);
       return;
     }

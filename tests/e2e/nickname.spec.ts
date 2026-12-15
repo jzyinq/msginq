@@ -113,3 +113,23 @@ test('people rename themselves from the tab on the message box', async ({ browse
     await guest.close();
   }
 });
+
+test('a host renamed before anyone joins is shown by that name to newcomers', async ({ browser, baseURL }) => {
+  const creator = await browser.newContext();
+  const guest = await browser.newContext();
+  try {
+    const host = await creator.newPage();
+    const link = new URL(await openRoom(host, baseURL!, 'Opening')).hash;
+    await rename(host, 'Bo');
+    await expect(host.getByRole('button', { name: 'Change name, now Bo' })).toBeVisible();
+    const page = await guest.newPage();
+    await page.goto(`${baseURL}/${link}`);
+    const opening = page.locator('article').filter({ hasText: 'Opening' });
+    await expect(opening).toBeVisible({ timeout: 30000 });
+    await expect(opening.locator('.author')).toHaveText('Bo', { timeout: 30000 });
+    await leaveRoom(host);
+  } finally {
+    await creator.close();
+    await guest.close();
+  }
+});
