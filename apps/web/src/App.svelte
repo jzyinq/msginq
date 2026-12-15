@@ -442,7 +442,7 @@
   .seat { flex:none; width:28px; height:28px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
   .self { --tag:var(--acc); color:var(--on); }
   .seat { position:relative; }
-  .seat .host { position:absolute; left:-3px; bottom:-6px; padding:0 2px; background:var(--ink); color:var(--bg); font-size:8px; line-height:10px; font-weight:700; letter-spacing:.04em; }
+  .seat .host { position:absolute; right:-3px; top:-6px; padding:0 2px; background:var(--ink); color:var(--bg); font-size:8px; line-height:10px; font-weight:700; letter-spacing:.04em; }
   .away { background:none; border-color:var(--mute); color:var(--ink); }
   .free { background:none; border:1px dashed var(--line); animation:none; }
   .count { margin-left:10px; font-size:15px; color:var(--mute); white-space:nowrap; }

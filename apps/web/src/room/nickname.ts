@@ -38,6 +38,8 @@ export const nicknameRefusals: Record<NicknameProblem, string> = {
 export const defaultNames = [
   'Juniper', 'Moss', 'Cedar', 'Coral', 'Fern', 'Amber', 'Wren', 'Hazel', 'Reed', 'Sage', 'Flint', 'Clover',
   'Heron', 'Maple', 'Pebble', 'Thistle', 'Aspen', 'Finch', 'Olive', 'Willow', 'Birch', 'Lark', 'Poppy', 'Rowan',
+  'Linden', 'Sorrel', 'Ivy', 'Bramble', 'Briar', 'Cypress', 'Laurel', 'Iris', 'Jasper', 'Garnet', 'Robin', 'Swift',
+  'Dune', 'River', 'Brook', 'Ember', 'Frost', 'Indigo', 'Saffron', 'Tansy', 'Yarrow', 'Alder', 'Kestrel', 'Plover',
 ] as const;
 
 /**

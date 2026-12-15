@@ -261,11 +261,11 @@
   article.active:not(.own) .bubble { background:color-mix(in srgb,var(--panel) 90%,var(--ink)); }
   article.own.active .bubble { box-shadow:inset 0 0 0 1px var(--acc); }
   article.follows { margin-top:2px; }
-  .author { min-width:80px; max-width:88px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; margin-top:8px; font-size:15px; line-height:26px; font-weight:700; color:#14120f; }
+  .author { min-width:80px; max-width:88px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; font-size:15px; line-height:26px; font-weight:700; color:#14120f; }
   .own .author { background:var(--acc); color:var(--on); }
-  /* The host's name tag carries a small label on its lower left corner. */
-  .byline { position:relative; display:flex; }
-  .host { position:absolute; left:-4px; bottom:-7px; padding:0 3px; background:var(--ink); color:var(--bg); font-size:10px; line-height:13px; font-weight:700; letter-spacing:.04em; pointer-events:none; }
+  /* The host's name tag carries a small label on its upper right corner. */
+  .byline { position:relative; display:flex; margin-top:8px; }
+  .host { position:absolute; right:-4px; top:-7px; padding:0 3px; background:var(--ink); color:var(--bg); font-size:10px; line-height:13px; font-weight:700; letter-spacing:.04em; pointer-events:none; }
   .bubble { grid-column:2; max-width:100%; padding:8px 14px; background:var(--panel); white-space:pre-wrap; overflow-wrap:anywhere; }
   .own .bubble { background:var(--soft); }
   .bubble a { text-decoration:underline; }
@@ -306,9 +306,7 @@
   .promise { margin-top:8px; font-size:14px; color:var(--mute); }
   @media (max-width:640px) {
     article { grid-template-columns:minmax(0,1fr); }
-    .author { margin-top:0; }
-    /* Names sit above the bubble here, so the host label needs room below. */
-    .byline:has(.host) { margin-bottom:7px; }
+    .byline { margin-top:0; }
     .bubble, .images, .status, .reactions { grid-column:1; }
     .bar button { width:40px; height:40px; }
     .note { margin-left:0; }
