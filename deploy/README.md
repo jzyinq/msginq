@@ -32,7 +32,7 @@ To roll back, check out an earlier commit, run `npm ci`, and deploy again.
    ```sh
    DEPLOY_HOST=user@server
    DEPLOY_PORT=22
-   APP_DOMAIN=msg.inq.pm
+   APP_DOMAIN=chat.example.com
    ```
 
    The server needs Docker with Compose, `rsync`, and a user in the `docker`

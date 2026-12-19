@@ -30,7 +30,7 @@ services:
     volumes:
       - ./signal:/app:ro
     # Pasted images live in memory, up to 700 MB in all, until their room ends.
-    # The server has about 1.28 GB of RAM, so keep this well below that.
+    # Keep this below the server's RAM, with room for Caddy and the system.
     mem_limit: 1g
 
   caddy:

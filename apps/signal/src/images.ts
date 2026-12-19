@@ -32,8 +32,8 @@ export type PutResult =
 export const defaultMaxImageBytes = 4 * 1024 * 1024;
 // Small enough that a few busy rooms cannot use up the shared total.
 export const defaultMaxRoomImageBytes = 100 * 1024 * 1024;
-// The server has about 1.28 GB of RAM and no swap; this leaves room for the
-// rest of signaling, Caddy, cloudflared and the system.
+// Fits under the container's memory limit in deploy/compose.yml, with room for
+// the rest of signaling. Lower both on a server with less than about 1.3 GB of RAM.
 export const defaultMaxTotalImageBytes = 700 * 1024 * 1024;
 const defaultTicketLifetimeMs = 60_000;
 const maxTicketsPerRoom = 16;

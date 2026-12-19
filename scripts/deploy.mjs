@@ -1,5 +1,5 @@
 // Builds the app and uploads it to the server. Settings come from .env.deploy:
-//   DEPLOY_HOST=user@host  DEPLOY_PORT=22  APP_DOMAIN=msg.inq.pm
+//   DEPLOY_HOST=user@host  DEPLOY_PORT=22  APP_DOMAIN=chat.example.com
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
