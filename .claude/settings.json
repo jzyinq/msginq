@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-style.mjs\"",
+            "timeout": 60,
+            "statusMessage": "Checking formatting and lint"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -86,6 +86,9 @@ services. Before its first run, download its browser with
 GitHub Actions runs `format:check`, `lint`, `typecheck`, and `test` on every push
 and pull request; the browser suite stays a local gate.
 
+In Claude Code, a hook in `.claude/` runs the format and lint checks on changed
+files whenever Claude finishes, and hands it any problems to fix.
+
 ## Production
 
 [msg.inq.pm](https://msg.inq.pm) runs on a small VPS behind a Cloudflare Tunnel,
