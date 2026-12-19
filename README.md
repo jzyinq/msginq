@@ -1,6 +1,10 @@
-# msg.inq.pm
+# msginq
 
-Temporary, account-free group chat for up to twelve people. Everyone joins with the
+Temporary, account-free, end-to-end encrypted group chat in the browser.
+
+**Use it at [msg.inq.pm](https://msg.inq.pm).**
+
+A room holds up to twelve people. Everyone joins with the
 room's one shared link, and the room ends when its creator leaves. Messages travel on
 authenticated, end-to-end encrypted WebRTC data channels. All connections go
 through TURN, keeping participants' IP addresses private from each other.
@@ -82,7 +86,8 @@ request; the browser suite stays a local gate.
 ## Production
 
 [msg.inq.pm](https://msg.inq.pm) runs on a small VPS behind a Cloudflare Tunnel,
-with Cloudflare Realtime TURN as the relay. To deploy what is in your working
+with Cloudflare Realtime TURN as the relay. Deploys are manual, run from a local
+checkout; pushing to GitHub does not deploy. To deploy what is in your working
 copy:
 
 ```sh
@@ -93,3 +98,7 @@ The script runs `npm run typecheck` and `npm test` first and stops if either
 fails. Restarting the signaling server ends every open room, so the script
 restarts it only when its code changed. See the [deployment runbook](deploy/README.md)
 for first-time setup, rollback, and privacy checks.
+
+## License
+
+[MIT](LICENSE)
