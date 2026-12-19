@@ -69,19 +69,22 @@ shell.
 
 ```sh
 npm test
+npm run format:check
 npm run lint
 npm run typecheck
 npm run test:e2e
 ```
 
-`npm run typecheck` runs every project through `tsc` and the web app through
+`npm run format` rewrites TypeScript, JavaScript, Svelte and CSS files in the
+project's style with Prettier; `npm run format:check` only reports files that
+differ. `npm run typecheck` runs every project through `tsc` and the web app through
 `svelte-check`; the old `npm run check --workspace @msginq/web` still works and
 is part of it. The browser suite starts and cleans up its own coturn, signaling, and web
 services. Before its first run, download its browser with
 `npx playwright install chromium`. See [the browser tests](tests/e2e/README.md).
 
-GitHub Actions runs `lint`, `typecheck`, and `test` on every push and pull
-request; the browser suite stays a local gate.
+GitHub Actions runs `format:check`, `lint`, `typecheck`, and `test` on every push
+and pull request; the browser suite stays a local gate.
 
 ## Production
 

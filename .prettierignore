@@ -1,0 +1,7 @@
+# Prettier covers TypeScript, JavaScript, Svelte and CSS. The rest is kept by
+# hand. Build output is skipped through .gitignore.
+*.html
+*.json
+*.md
+*.yaml
+*.yml
