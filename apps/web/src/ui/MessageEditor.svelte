@@ -200,6 +200,12 @@
     outline: none;
     caret-color: var(--acc);
   }
+  /* The hint stays on one line, also when the phone enlarges text. */
+  .editor:empty {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .editor:empty::before {
     content: attr(data-hint);
     color: var(--mute);
@@ -245,6 +251,12 @@
   @media (max-width: 640px) {
     .marks {
       display: none;
+    }
+    .caret {
+      padding-left: 6px;
+    }
+    .send {
+      padding: 0 14px;
     }
   }
 </style>

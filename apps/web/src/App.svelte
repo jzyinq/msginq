@@ -772,11 +772,14 @@
   }
   .intro {
     position: absolute;
-    inset: 0 0 118px;
+    inset: 0 0 auto;
+    /* svh, so that nothing moves when a phone's browser bar hides or returns. */
+    height: calc(100svh - 118px);
+    container-type: size;
     display: grid;
     place-content: center;
     justify-items: start;
-    gap: 26px;
+    gap: clamp(18px, 3.8svh, 26px);
     padding: 24px;
     transition:
       opacity 0.3s steps(4),
@@ -787,7 +790,7 @@
     visibility: hidden;
   }
   .intro h1 {
-    font: 400 clamp(48px, 17vw, 150px)/1 var(--display);
+    font: 400 clamp(40px, 15.5vw, 150px)/1 var(--display);
     color: var(--acc);
     white-space: nowrap;
   }
@@ -881,15 +884,20 @@
       display: none;
     }
   }
-  @media (max-height: 680px) {
+  /* Too short for everything: a smaller title, and no seats. Narrow screens need less height. */
+  @container (max-height: 514px) {
+    .intro h1 {
+      font-size: clamp(40px, min(15.5vw, 14svh), 90px);
+    }
+  }
+  @container (max-height: 514px) and (min-width: 560px) {
     .sockets {
       display: none;
     }
-    .intro {
-      gap: 18px;
-    }
-    .intro h1 {
-      font-size: clamp(40px, 14vh, 90px);
+  }
+  @container (max-height: 431px) {
+    .sockets {
+      display: none;
     }
   }
 </style>
