@@ -18,6 +18,7 @@
   import { createPresenceNotes, type PresenceNote } from './ui/notes';
   import RoomMenu from './ui/RoomMenu.svelte';
   import { claimRoom, loadRoom, saveRoom } from './ui/saved-room';
+  import { canShareLinks, shareLink } from './ui/share';
 
   // home: nothing opened yet, or the creator's own room. A room is opened on
   // the first copy or message, so that visits alone create nothing.
@@ -31,6 +32,7 @@
   let ending = $state<'left' | 'ended' | 'lost'>('ended');
   let started = $state(false);
   let copied = $state(false);
+  let shared = $state(false);
   let opening = $state(false);
   let link = $state('');
   let draft = $state('');
@@ -116,7 +118,7 @@
     roomReady = undefined;
     view = null;
     notes = [];
-    started = copied = opening = menuOpen = hostAway = false;
+    started = copied = shared = opening = menuOpen = hostAway = false;
     link = '';
   }
 
@@ -256,6 +258,22 @@
       menuOpen = true;
       notify('Couldn’t copy. Select the link in the menu instead.');
     }
+  }
+
+  async function shareInvite() {
+    try {
+      await openRoom();
+    } catch {
+      notify('Couldn’t open a room. Check your connection and try again.');
+      return;
+    }
+    const sharing = shareLink(link);
+    started = true;
+    const result = await sharing;
+    if (result === 'shared') shared = true;
+    // Opening the room can outlast the tap's permission to share. The link exists now, so a second tap works.
+    else if (result === 'expired') notify('Your link is ready. Tap share again.');
+    else if (result === 'failed') notify('Couldn’t share. Copy the link instead.');
   }
 
   async function send(text: string) {
@@ -405,8 +423,25 @@
   <meta name="description" content="Private chat for up to twelve people. No accounts, and nothing left behind." />
 </svelte:head>
 
+{#snippet shareButton(size: number)}
+  {#if canShareLinks}
+    <button
+      type="button"
+      class="quiet share"
+      aria-label="Share invite link"
+      disabled={opening || full}
+      onclick={() => void shareInvite()}
+    >
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 20 20" fill="currentColor">
+        <path d="M13 1h5v5h-5zM2 7.5h5v5H2zM13 14h5v5h-5z" />
+        <path d="M6 9l8-5M6 11l8 5" stroke="currentColor" stroke-width="2" />
+      </svg>
+    </button>
+  {/if}
+{/snippet}
+
 <div class="app">
-  <header class:open={inRoom}>
+  <header class:open={inRoom} class:sharing={canShareLinks && creator && !alone}>
     {#if inRoom}
       <div class="people" role="group" aria-label="{people.length} of {maxRoomSize} people in this room">
         {#each seated as person, index (person.memberId)}
@@ -432,8 +467,9 @@
       <div class="tools" bind:this={menuArea}>
         {#if creator && !alone}
           <button type="button" class="primary copy" disabled={full} onclick={() => void copyInvite()}>
-            {full ? 'Full' : 'Copy link'}
+            {#if full}Full{:else}Copy<span class="wide">&nbsp;link</span>{/if}
           </button>
+          {@render shareButton(20)}
         {/if}
         <button
           type="button"
@@ -543,13 +579,16 @@
         <section class="prompt rise">
           <h2 class="display">{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>
           <p>
-            {copied
+            {copied || shared
               ? 'Same link for everyone. They’ll appear here when they open it.'
               : 'Copy the link, send it to your people, and talk.'}
           </p>
-          <button type="button" class="primary" onclick={() => void copyInvite()}>
-            {copied ? 'Copy link again' : 'Copy invite link'}
-          </button>
+          <div class="actions">
+            <button type="button" class="primary" onclick={() => void copyInvite()}>
+              {copied ? 'Copy link again' : 'Copy invite link'}
+            </button>
+            {@render shareButton(20)}
+          </div>
         </section>
       {/if}
     </Conversation>
@@ -560,9 +599,12 @@
         <span class="yours">You</span>
         {#each { length: maxRoomSize - 1 }}<span>free</span>{/each}
       </div>
-      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>
-        Copy invite link
-      </button>
+      <div class="actions">
+        <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>
+          Copy invite link
+        </button>
+        {@render shareButton(24)}
+      </div>
     </section>
   {/if}
 
@@ -658,6 +700,17 @@
     display: grid;
     place-items: center;
   }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .share {
+    flex: none;
+    width: 44px;
+    display: grid;
+    place-items: center;
+    color: var(--acc);
+  }
   .trouble {
     flex: none;
     display: flex;
@@ -711,8 +764,11 @@
   .prompt p {
     color: var(--mute);
   }
-  .prompt button {
+  .prompt .actions {
     margin-top: 8px;
+  }
+  .prompt .share {
+    width: 48px;
   }
   .intro {
     position: absolute;
@@ -762,10 +818,13 @@
     background: var(--acc);
     color: var(--on);
   }
-  .intro button {
+  .intro .primary {
     height: 64px;
     padding: 0 36px;
     font-size: 21px;
+  }
+  .intro .share {
+    width: 64px;
   }
   .toasts {
     position: absolute;
@@ -810,8 +869,15 @@
       font-size: 18px;
     }
   }
+  /* The share button takes the room of two more seats. */
+  @media (max-width: 500px) {
+    .sharing .past3 {
+      display: none;
+    }
+  }
   @media (max-width: 420px) {
-    .past3 {
+    .past3,
+    .sharing .wide {
       display: none;
     }
   }

@@ -208,6 +208,52 @@ test('one click copies the shared link, and a replaced link stops working', asyn
   }
 });
 
+test('a phone shares the invite link through the system sheet', async ({ browser, baseURL }) => {
+  const contexts = await Promise.all([
+    browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true }),
+    browser.newContext(),
+  ]);
+  try {
+    const [phone, guest] = await Promise.all(contexts.map((context) => context.newPage()));
+    // The real sheet belongs to the system. The first call fails as it does when a tap has expired.
+    await phone.addInitScript(() => {
+      const calls: ShareData[] = [];
+      Object.assign(window, { shareCalls: calls });
+      navigator.share = async (data) => {
+        calls.push(data!);
+        if (calls.length === 1) throw new DOMException('', 'NotAllowedError');
+        if (calls.length === 2) throw new DOMException('', 'AbortError');
+      };
+    });
+    const calls = () => phone.evaluate(() => (window as unknown as { shareCalls: ShareData[] }).shareCalls);
+    const share = phone.getByRole('button', { name: 'Share invite link' });
+    await phone.goto(baseURL!);
+    await share.tap();
+    await expect(phone.getByText('Your link is ready. Tap share again.')).toBeVisible();
+    // The start page takes a moment to fade out, with its own share button.
+    await expect(share).toHaveCount(1);
+    await share.tap();
+    await expect.poll(async () => (await calls()).length).toBe(2);
+    await expect(phone.getByText('Copy the link, send it to your people, and talk.')).toBeVisible();
+    await share.tap();
+    await expect(phone.getByText('Same link for everyone.')).toBeVisible();
+    const link = await inviteLink(phone);
+    expect((await calls()).every((data) => Object.keys(data).join() === 'url' && data.url === link)).toBe(true);
+    await guest.goto(link);
+    await expect.poll(() => names(phone), { timeout: 30000 }).toHaveLength(2);
+    // The header still fits on a narrow phone.
+    await expect(phone.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+    await expect(share).toBeVisible();
+    const count = (await phone.locator('.count').boundingBox())!;
+    const copy = (await phone.locator('.copy').boundingBox())!;
+    expect(count.x + count.width).toBeLessThanOrEqual(copy.x);
+    await phone.screenshot({ path: test.info().outputPath('phone.png') });
+    await expect(guest.getByRole('button', { name: 'Share invite link' })).toHaveCount(0);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
 test('a guest can refresh back into a full room', async ({ browser, baseURL }) => {
   test.setTimeout(300_000);
   const contexts = await Promise.all(Array.from({ length: 13 }, () => browser.newContext()));
