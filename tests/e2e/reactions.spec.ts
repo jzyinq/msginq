@@ -12,7 +12,10 @@ async function rename(page: Page, name: string) {
 const chip = (page: Page, text: string, emoji: string) =>
   page.locator('article').filter({ hasText: text }).locator('.reaction').filter({ hasText: emoji });
 
-test('reactions show under the message with a count, name who reacted, and survive renames and a refresh', async ({ browser, baseURL }) => {
+test('reactions show under the message with a count, name who reacted, and survive renames and a refresh', async ({
+  browser,
+  baseURL,
+}) => {
   const creator = await browser.newContext();
   const guest = await browser.newContext();
   try {
@@ -45,7 +48,12 @@ test('reactions show under the message with a count, name who reacted, and survi
     await expect(chip(host, 'Who is driving?', '👍').getByRole('tooltip')).toHaveText(`You and ${guestName}`);
 
     // The picker finds emoji by name.
-    await page.locator('article').filter({ hasText: 'Who is driving?' }).getByRole('button', { name: 'Add reaction' }).last().click();
+    await page
+      .locator('article')
+      .filter({ hasText: 'Who is driving?' })
+      .getByRole('button', { name: 'Add reaction' })
+      .last()
+      .click();
     await page.getByRole('searchbox', { name: 'Search emoji' }).fill('party');
     await expect(page.getByRole('dialog', { name: 'Pick a reaction' }).getByRole('option')).toHaveCount(3);
     await page.keyboard.press('Enter');

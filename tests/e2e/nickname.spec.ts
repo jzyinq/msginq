@@ -52,7 +52,9 @@ test('a renamed guest is shown by the new name, on earlier messages too', async 
     await host.keyboard.press('Escape');
     await host.keyboard.press('Escape');
     await rename(host, 'Bo');
-    await expect(page.locator('article').filter({ hasText: 'Opening' }).locator('.author')).toHaveText('Bo', { timeout: 30000 });
+    await expect(page.locator('article').filter({ hasText: 'Opening' }).locator('.author')).toHaveText('Bo', {
+      timeout: 30000,
+    });
     await leaveRoom(host);
   } finally {
     await creator.close();
@@ -74,8 +76,10 @@ test('people rename themselves from the tab on the message box', async ({ browse
     const hostDefault = (await hostTab.getAttribute('aria-label'))!.replace('Change name, now ', '');
 
     // The tab and the message box share one border color, focused or not.
-    const borders = () => host.evaluate(() => ['.tab', '.box'].map((selector) =>
-      getComputedStyle(document.querySelector(selector)!).borderTopColor));
+    const borders = () =>
+      host.evaluate(() =>
+        ['.tab', '.box'].map((selector) => getComputedStyle(document.querySelector(selector)!).borderTopColor),
+      );
     const [restTab, restBox] = await borders();
     expect(restTab).toBe(restBox);
     await editor(host).focus();
@@ -164,7 +168,9 @@ test('the host has a default name like everyone, marked with a host tag', async 
     await expect(reply.locator('.host')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Room menu' }).click();
-    await expect(page.locator('#room-menu li').filter({ hasText: hostDefault }).getByText('host', { exact: true })).toBeVisible();
+    await expect(
+      page.locator('#room-menu li').filter({ hasText: hostDefault }).getByText('host', { exact: true }),
+    ).toBeVisible();
     await page.keyboard.press('Escape');
     await leaveRoom(host);
   } finally {

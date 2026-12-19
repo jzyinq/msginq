@@ -25,40 +25,59 @@ async function instrument(context: BrowserContext, shortenFirstGrant = false) {
       Object.defineProperty(window.WebSocket.prototype, 'onmessage', {
         configurable: true,
         enumerable: true,
-        get() { return descriptor.get!.call(this); },
+        get() {
+          return descriptor.get!.call(this);
+        },
         set(handler: ((event: MessageEvent) => void) | null) {
-          descriptor.set!.call(this, handler && ((event: MessageEvent) => {
-            if (!shortened && typeof event.data === 'string') {
-              try {
-                const message = JSON.parse(event.data);
-                if (message.type === 'turn' && typeof message.validForMs === 'number') {
-                  shortened = true;
-                  message.validForMs = 2500;
-                  handler(new MessageEvent('message', { data: JSON.stringify(message) }));
-                  return;
+          descriptor.set!.call(
+            this,
+            handler &&
+              ((event: MessageEvent) => {
+                if (!shortened && typeof event.data === 'string') {
+                  try {
+                    const message = JSON.parse(event.data);
+                    if (message.type === 'turn' && typeof message.validForMs === 'number') {
+                      shortened = true;
+                      message.validForMs = 2500;
+                      handler(new MessageEvent('message', { data: JSON.stringify(message) }));
+                      return;
+                    }
+                  } catch {
+                    /* Leave non-JSON signaling messages unchanged. */
+                  }
                 }
-              } catch { /* Leave non-JSON signaling messages unchanged. */ }
-            }
-            handler(event);
-          }));
+                handler(event);
+              }),
+          );
         },
       });
     }
-    Object.defineProperty(window, '__interrupt', { value: () => {
-      sockets.filter((socket) => socket.readyState === WebSocket.OPEN).forEach((socket) => socket.close());
-      peers.filter((peer) => peer.connectionState !== 'closed').forEach((peer) => peer.close());
-    } });
-    Object.defineProperty(window, '__generations', { value: async () => ({
-      sockets: sockets.map((socket) => socket.readyState),
-      peers: await Promise.all(peers.map(async (peer) => {
-        const stats = await peer.getStats();
-        const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
-        const pair = transport && stats.get(transport.selectedCandidatePairId);
-        return { state: peer.connectionState, policy: peer.getConfiguration().iceTransportPolicy,
-          local: pair && stats.get(pair.localCandidateId)?.candidateType,
-          remote: pair && stats.get(pair.remoteCandidateId)?.candidateType };
-      })),
-    }) });
+    Object.defineProperty(window, '__interrupt', {
+      value: () => {
+        sockets.filter((socket) => socket.readyState === WebSocket.OPEN).forEach((socket) => socket.close());
+        peers.filter((peer) => peer.connectionState !== 'closed').forEach((peer) => peer.close());
+      },
+    });
+    Object.defineProperty(window, '__generations', {
+      value: async () => ({
+        sockets: sockets.map((socket) => socket.readyState),
+        peers: await Promise.all(
+          peers.map(async (peer) => {
+            const stats = await peer.getStats();
+            const transport = [...stats.values()].find(
+              (item) => item.type === 'transport' && item.selectedCandidatePairId,
+            );
+            const pair = transport && stats.get(transport.selectedCandidatePairId);
+            return {
+              state: peer.connectionState,
+              policy: peer.getConfiguration().iceTransportPolicy,
+              local: pair && stats.get(pair.localCandidateId)?.candidateType,
+              remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+            };
+          }),
+        ),
+      }),
+    });
   }, shortenFirstGrant);
 }
 
@@ -73,8 +92,13 @@ test('admitted guest reconnects in the same tab over a new relay pair', async ({
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText('Reconnect opener')).toBeVisible({ timeout: 30000 });
     for (const page of [host, guest]) {
-      await expect.poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
-        .toEqual(expect.arrayContaining([expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' })]));
+      await expect
+        .poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
+        .toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
+          ]),
+        );
     }
     const aliases = await names(host);
     expect(aliases).toHaveLength(2);
@@ -83,22 +107,32 @@ test('admitted guest reconnects in the same tab over a new relay pair', async ({
     stage = 'interrupt guest signaling and RTC';
     await guest.evaluate(() => (window as any).__interrupt());
     stage = 'new guest signaling and relay generation';
-    await expect.poll(async () => guest.evaluate(async () => (window as any).__generations()), { timeout: 40000 })
-      .toEqual(expect.objectContaining({
-        sockets: expect.arrayContaining([WebSocket.CLOSED, WebSocket.OPEN]),
-        peers: expect.arrayContaining([
-          expect.objectContaining({ state: 'closed', policy: 'relay' }),
+    await expect
+      .poll(async () => guest.evaluate(async () => (window as any).__generations()), { timeout: 40000 })
+      .toEqual(
+        expect.objectContaining({
+          sockets: expect.arrayContaining([WebSocket.CLOSED, WebSocket.OPEN]),
+          peers: expect.arrayContaining([
+            expect.objectContaining({ state: 'closed', policy: 'relay' }),
+            expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
+          ]),
+        }),
+      );
+    stage = 'new host relay generation';
+    await expect
+      .poll(
+        async () => {
+          const { peers } = await host.evaluate(async () => (window as any).__generations());
+          return { old: peers.slice(0, hostBefore.peers.length), new: peers.slice(hostBefore.peers.length) };
+        },
+        { timeout: 30000 },
+      )
+      .toEqual({
+        old: expect.arrayContaining([expect.objectContaining({ state: 'closed', policy: 'relay' })]),
+        new: expect.arrayContaining([
           expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
         ]),
-      }));
-    stage = 'new host relay generation';
-    await expect.poll(async () => {
-      const { peers } = await host.evaluate(async () => (window as any).__generations());
-      return { old: peers.slice(0, hostBefore.peers.length), new: peers.slice(hostBefore.peers.length) };
-    }, { timeout: 30000 }).toEqual({
-      old: expect.arrayContaining([expect.objectContaining({ state: 'closed', policy: 'relay' })]),
-      new: expect.arrayContaining([expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' })]),
-    });
+      });
     for (const page of [host, guest]) {
       const generations = await page.evaluate(async () => (window as any).__generations());
       expect(generations.peers.every((peer: { policy: string }) => peer.policy === 'relay')).toBe(true);
@@ -131,27 +165,42 @@ test('active guest renews a short TURN grant and rebinds over coturn', async ({ 
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText('Renewal opener')).toBeVisible({ timeout: 30000 });
     for (const page of [host, guest]) {
-      await expect.poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
-        .toEqual(expect.arrayContaining([expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' })]));
+      await expect
+        .poll(async () => (await page.evaluate(async () => (window as any).__generations())).peers)
+        .toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
+          ]),
+        );
     }
     const hostAliases = await names(host);
     const guestAliases = await names(guest);
     const hostBefore = await host.evaluate(async () => (window as any).__generations());
     stage = 'proactive guest renewal and relay rebind';
-    await expect.poll(async () => guest.evaluate(async () => (window as any).__generations()), { timeout: 40000 })
-      .toEqual(expect.objectContaining({
-        sockets: expect.arrayContaining([WebSocket.OPEN, WebSocket.OPEN]),
-        peers: expect.arrayContaining([
-          expect.objectContaining({ state: 'closed', policy: 'relay' }),
+    await expect
+      .poll(async () => guest.evaluate(async () => (window as any).__generations()), { timeout: 40000 })
+      .toEqual(
+        expect.objectContaining({
+          sockets: expect.arrayContaining([WebSocket.OPEN, WebSocket.OPEN]),
+          peers: expect.arrayContaining([
+            expect.objectContaining({ state: 'closed', policy: 'relay' }),
+            expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
+          ]),
+        }),
+      );
+    await expect
+      .poll(
+        async () => {
+          const { peers } = await host.evaluate(async () => (window as any).__generations());
+          return peers.slice(hostBefore.peers.length);
+        },
+        { timeout: 30000 },
+      )
+      .toEqual(
+        expect.arrayContaining([
           expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
         ]),
-      }));
-    await expect.poll(async () => {
-      const { peers } = await host.evaluate(async () => (window as any).__generations());
-      return peers.slice(hostBefore.peers.length);
-    }, { timeout: 30000 }).toEqual(expect.arrayContaining([
-      expect.objectContaining({ state: 'connected', policy: 'relay', local: 'relay', remote: 'relay' }),
-    ]));
+      );
     expect(await names(host)).toEqual(hostAliases);
     expect(await names(guest)).toEqual(guestAliases);
     await expect(guest.getByText('Renewal opener')).toHaveCount(1);

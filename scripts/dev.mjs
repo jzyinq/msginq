@@ -77,10 +77,15 @@ function installDependencies() {
 // Firefox refuses TURN servers on loopback. Docker's bridge address belongs to
 // this machine too, but is not a loopback address and is not on the LAN.
 function dockerBridgeAddress() {
-  const result = spawnSync('docker', [
-    'network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{println .Gateway}}{{end}}',
-  ], { encoding: 'utf8' });
-  const address = (result.stdout ?? '').split('\n').map((line) => line.trim()).find((line) => isIPv4(line));
+  const result = spawnSync(
+    'docker',
+    ['network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{println .Gateway}}{{end}}'],
+    { encoding: 'utf8' },
+  );
+  const address = (result.stdout ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => isIPv4(line));
   if (!address) throw new Error("Could not find the IPv4 address of Docker's default bridge network.");
   return address;
 }
@@ -92,8 +97,14 @@ function startLocalCoturn(name, host, port, secret) {
   // Relay sockets stay on loopback, because Docker's NAT rules rewrite traffic
   // sent from the bridge address. Candidates advertise the bridge address.
   const started = startCoturn({
-    name, label: containerLabel, listeningIp: host, advertisedIp: host, port, secret,
-    realm: 'msginq-dev.invalid', stderr: 'inherit',
+    name,
+    label: containerLabel,
+    listeningIp: host,
+    advertisedIp: host,
+    port,
+    secret,
+    realm: 'msginq-dev.invalid',
+    stderr: 'inherit',
   });
   if (!started) throw new Error('Could not start the coturn container.');
 }
@@ -126,39 +137,70 @@ async function main() {
   for (const key of ['TURN_KEY_ID', 'TURN_KEY_API_TOKEN', 'SIGNAL_ENV']) delete env[key];
 
   log('Starting signaling...');
-  start('signaling', ['node_modules/tsx/dist/cli.mjs', 'watch', '--clear-screen=false', 'apps/signal/src/main.ts'], {
-    ...env,
-    PORT: String(signalPort),
-    SIGNAL_HOST: '127.0.0.1',
-    SIGNAL_ORIGIN: origin,
-    TURN_LOCAL_URLS: `turn:${turnHost}:${turnPort}?transport=udp`,
-    TURN_LOCAL_SHARED_SECRET: secret,
-  }, 'ignore');
-  await waitFor('Signaling', () => fetch(`http://127.0.0.1:${signalPort}/healthz`).then((r) => r.ok, () => false));
+  start(
+    'signaling',
+    ['node_modules/tsx/dist/cli.mjs', 'watch', '--clear-screen=false', 'apps/signal/src/main.ts'],
+    {
+      ...env,
+      PORT: String(signalPort),
+      SIGNAL_HOST: '127.0.0.1',
+      SIGNAL_ORIGIN: origin,
+      TURN_LOCAL_URLS: `turn:${turnHost}:${turnPort}?transport=udp`,
+      TURN_LOCAL_SHARED_SECRET: secret,
+    },
+    'ignore',
+  );
+  await waitFor('Signaling', () =>
+    fetch(`http://127.0.0.1:${signalPort}/healthz`).then(
+      (r) => r.ok,
+      () => false,
+    ),
+  );
   if (stopping) return;
 
   log('Starting the web app. Press Ctrl+C to stop everything.');
-  start('the web app', [
-    'node_modules/vite/bin/vite.js', 'apps/web', '--config', 'apps/web/vite.config.ts',
-    '--port', String(webPort), '--strictPort', '--clearScreen', 'false', '--open', origin,
-  ], { ...env, SIGNAL_PORT: String(signalPort) }, 'inherit');
+  start(
+    'the web app',
+    [
+      'node_modules/vite/bin/vite.js',
+      'apps/web',
+      '--config',
+      'apps/web/vite.config.ts',
+      '--port',
+      String(webPort),
+      '--strictPort',
+      '--clearScreen',
+      'false',
+      '--open',
+      origin,
+    ],
+    { ...env, SIGNAL_PORT: String(signalPort) },
+    'inherit',
+  );
 }
 
 function findProcesses(matches) {
-  return readdirSync('/proc').filter((entry) => /^\d+$/u.test(entry)).map(Number).filter((pid) => {
-    if (pid === process.pid) return false;
-    try {
-      return matches(`/proc/${pid}`);
-    } catch {
-      return false; // Exited meanwhile, or belongs to another user.
-    }
-  });
+  return readdirSync('/proc')
+    .filter((entry) => /^\d+$/u.test(entry))
+    .map(Number)
+    .filter((pid) => {
+      if (pid === process.pid) return false;
+      try {
+        return matches(`/proc/${pid}`);
+      } catch {
+        return false; // Exited meanwhile, or belongs to another user.
+      }
+    });
 }
 
 async function terminate(find) {
   const signalAll = (signal) => {
     for (const pid of find()) {
-      try { process.kill(pid, signal); } catch { /* already exited */ }
+      try {
+        process.kill(pid, signal);
+      } catch {
+        /* already exited */
+      }
     }
   };
   const found = find().length > 0;
@@ -170,12 +212,15 @@ async function terminate(find) {
 
 async function stopAll() {
   // The launcher cleans up after itself. The other steps cover a killed one.
-  const launcher = await terminate(() => findProcesses((proc) => {
-    const argv = readFileSync(`${proc}/cmdline`, 'utf8').split('\0').slice(0, -1);
-    return argv.length === 2 && resolvePath(readlinkSync(`${proc}/cwd`), argv[1]) === script;
-  }));
-  const orphans = await terminate(() => findProcesses((proc) =>
-    readFileSync(`${proc}/environ`, 'utf8').split('\0').includes(processMarker)));
+  const launcher = await terminate(() =>
+    findProcesses((proc) => {
+      const argv = readFileSync(`${proc}/cmdline`, 'utf8').split('\0').slice(0, -1);
+      return argv.length === 2 && resolvePath(readlinkSync(`${proc}/cwd`), argv[1]) === script;
+    }),
+  );
+  const orphans = await terminate(() =>
+    findProcesses((proc) => readFileSync(`${proc}/environ`, 'utf8').split('\0').includes(processMarker)),
+  );
   const list = spawnSync('docker', ['ps', '-aq', '--filter', `label=${containerLabel}`], { encoding: 'utf8' });
   if (list.status !== 0) throw new Error('Could not ask Docker for leftover containers.');
   const containers = list.stdout.split('\n').filter(Boolean);

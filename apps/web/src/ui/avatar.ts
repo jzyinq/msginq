@@ -1,8 +1,17 @@
 // All readable under near-black text, and none close to the accent green.
 // Eleven, one for each person besides you in a full room.
 const colors = [
-  '#ffc94d', '#8fd6ff', '#ff9fb8', '#c9b6ff', '#ffab7a', '#e6e08a',
-  '#9fe0dc', '#ff8a80', '#f0b3ff', '#a9b8ff', '#d9c3a0',
+  '#ffc94d',
+  '#8fd6ff',
+  '#ff9fb8',
+  '#c9b6ff',
+  '#ffab7a',
+  '#e6e08a',
+  '#9fe0dc',
+  '#ff8a80',
+  '#f0b3ff',
+  '#a9b8ff',
+  '#d9c3a0',
 ];
 
 /**

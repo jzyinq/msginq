@@ -23,7 +23,9 @@ test('multi-line messages arrive and the timeline follows new ones', async ({ br
     for (const page of [host, guest]) await expect(page.getByText('message 7')).toBeInViewport();
     stage = 'keep position while reading older messages';
     const timeline = guest.getByRole('log');
-    await timeline.evaluate((element) => { element.scrollTop = 0; });
+    await timeline.evaluate((element) => {
+      element.scrollTop = 0;
+    });
     await send(host, 'while reading');
     await expect(guest.getByText('while reading')).toBeAttached();
     expect(await timeline.evaluate((element) => element.scrollTop)).toBe(0);
@@ -49,7 +51,9 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
     const sent = async (html: string) => {
       await page.keyboard.press('Enter');
       await expect(editor).toHaveText('');
-      await expect.poll(() => bubble.evaluate((element) => element.innerHTML.replace(/<!--.*?-->| class="[^"]*"/gu, ''))).toBe(html);
+      await expect
+        .poll(() => bubble.evaluate((element) => element.innerHTML.replace(/<!--.*?-->| class="[^"]*"/gu, '')))
+        .toBe(html);
     };
     await editor.click();
     stage = 'toolbar';
@@ -74,12 +78,17 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
     await page.keyboard.type('**b** *i* ***bi*** `c` [l](https://example.com) 2*3*4');
     await expect(editor).toHaveText('b i bi c l 2*3*4');
     await expect(editor.locator('font[face=monospace]')).toHaveText('c');
-    await sent('<strong>b</strong> <em>i</em> <strong><em>bi</em></strong> <code>c</code> ' +
-      '<a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="https://example.com/" title="https://example.com/">l</a> 2*3*4');
+    await sent(
+      '<strong>b</strong> <em>i</em> <strong><em>bi</em></strong> <code>c</code> ' +
+        '<a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" href="https://example.com/" title="https://example.com/">l</a> 2*3*4',
+    );
     stage = 'plain address';
     await page.keyboard.type('see https://example.com/a_b.');
     await page.keyboard.press('Enter');
-    await expect(guest.getByRole('link', { name: 'https://example.com/a_b', exact: true })).toHaveAttribute('href', 'https://example.com/a_b');
+    await expect(guest.getByRole('link', { name: 'https://example.com/a_b', exact: true })).toHaveAttribute(
+      'href',
+      'https://example.com/a_b',
+    );
     stage = 'selection';
     await page.keyboard.type('first');
     await page.keyboard.press('Shift+Enter');
@@ -89,11 +98,17 @@ test('the composer shows formatting and sends with Enter', async ({ browser, bas
     await page.keyboard.press('Control+i');
     await sent('<strong><em>first</em></strong>\n<strong><em>second</em></strong>');
     stage = 'paste';
-    await page.evaluate(() => document.addEventListener('copy', (event) => {
-      event.preventDefault();
-      event.clipboardData!.setData('text/plain', 'x **y**\n\n\tz\u0001');
-      event.clipboardData!.setData('text/html', '<img src="https://privacy-probe.invalid/x">');
-    }, { once: true }));
+    await page.evaluate(() =>
+      document.addEventListener(
+        'copy',
+        (event) => {
+          event.preventDefault();
+          event.clipboardData!.setData('text/plain', 'x **y**\n\n\tz\u0001');
+          event.clipboardData!.setData('text/html', '<img src="https://privacy-probe.invalid/x">');
+        },
+        { once: true },
+      ),
+    );
     await page.keyboard.type('copy');
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Control+c');
@@ -122,7 +137,9 @@ test('an invite opens in a tab that already shows the app', async ({ browser, ba
     stage = 'join from the start page';
     await guest.goto(baseURL!);
     await expect(guest.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
-    await guest.evaluate(() => { (window as any).samePage = true; });
+    await guest.evaluate(() => {
+      (window as any).samePage = true;
+    });
     await guest.goto(firstLink);
     await expect(guest.getByText('First room')).toBeVisible({ timeout: 30000 });
     stage = 'decline leaving the current room';
@@ -163,7 +180,7 @@ test('one click copies the shared link, and a replaced link stops working', asyn
     await host.getByRole('button', { name: 'Copy invite link' }).first().click();
     await expect(host.getByText('Link copied. Anyone who has it can join.')).toBeVisible();
     const link = await clipboard();
-    expect(link === await inviteLink(host)).toBe(true);
+    expect(link === (await inviteLink(host))).toBe(true);
     await guest.goto(link);
     stage = 'join without an opening message';
     await expect.poll(() => names(host), { timeout: 30000 }).toHaveLength(2);

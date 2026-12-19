@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createIdentity,
-  maxRoomSize,
-  signFrame,
-  type Identity,
-} from '@msginq/protocol';
+import { createIdentity, maxRoomSize, signFrame, type Identity } from '@msginq/protocol';
 
 import { createRoomService, type SignalCommand } from '../src/rooms';
 import { connection, messagesOf, type TestConnection } from './helpers';
@@ -35,12 +30,12 @@ async function authenticate(
             roomId: roomId ?? '',
             publicKey: identity.publicKey,
           }
-      : {
-          type: 'join',
-          roomId: roomId ?? '',
-          inviteId,
-          publicKey: identity.publicKey,
-        };
+        : {
+            type: 'join',
+            roomId: roomId ?? '',
+            inviteId,
+            publicKey: identity.publicKey,
+          };
   await service.handle(socket, command);
 
   const challenge = lastMessage(socket);
@@ -64,21 +59,12 @@ async function authenticate(
         : messagesOf(socket, 'guest-connected').at(-1);
   expect(result).toBeTruthy();
   expect(result?.type).toBe(
-    action === 'open'
-      ? 'room-opened'
-      : action === 'resume'
-        ? 'room-resumed'
-        : 'guest-connected',
+    action === 'open' ? 'room-opened' : action === 'resume' ? 'room-resumed' : 'guest-connected',
   );
   return String(result?.roomId);
 }
 
-async function reservationToken(
-  creator: Identity,
-  roomId: string,
-  guest: Identity,
-  index: number,
-): Promise<string> {
+async function reservationToken(creator: Identity, roomId: string, guest: Identity, index: number): Promise<string> {
   return signFrame(creator, {
     v: 1,
     type: 'seat-reservation',
@@ -89,12 +75,7 @@ async function reservationToken(
   });
 }
 
-async function memberToken(
-  creator: Identity,
-  roomId: string,
-  guest: Identity,
-  index: number,
-): Promise<string> {
+async function memberToken(creator: Identity, roomId: string, guest: Identity, index: number): Promise<string> {
   return signFrame(creator, {
     v: 1,
     type: 'member',
@@ -110,7 +91,9 @@ async function memberToken(
 describe('in-memory signaling rooms', () => {
   it('issues hosted TURN asynchronously without blocking other rooms', async () => {
     let resolve!: (servers: RTCIceServer[]) => void;
-    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const pending = new Promise<RTCIceServer[]>((r) => {
+      resolve = r;
+    });
     const issuer = () => pending;
     const service = createRoomService({ now: () => 2_000, turnIssuer: issuer });
     const creator = await createIdentity();
@@ -153,7 +136,9 @@ describe('in-memory signaling rooms', () => {
 
   it('never sends a pending issuance to a replaced authenticated guest', async () => {
     let resolve!: (servers: RTCIceServer[]) => void;
-    const deferred = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const deferred = new Promise<RTCIceServer[]>((r) => {
+      resolve = r;
+    });
     const servers = [{ urls: 'turn:example.test', username: 'u', credential: 'p' }];
     const issuer = vi.fn().mockResolvedValueOnce(servers).mockReturnValueOnce(deferred).mockResolvedValue(servers);
     const service = createRoomService({ now: () => 1_000, turnIssuer: issuer });
@@ -181,15 +166,19 @@ describe('in-memory signaling rooms', () => {
   });
 
   it('rejects simultaneous local and hosted TURN configuration', () => {
-    expect(() => createRoomService({
-      turn: { urls: 'turn:example.test', sharedSecret: 'x' },
-      turnIssuer: async () => [],
-    })).toThrow();
+    expect(() =>
+      createRoomService({
+        turn: { urls: 'turn:example.test', sharedSecret: 'x' },
+        turnIssuer: async () => [],
+      }),
+    ).toThrow();
   });
 
   it('caps provider calls globally and drops results after disconnect', async () => {
     let resolve!: (servers: RTCIceServer[]) => void;
-    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const pending = new Promise<RTCIceServer[]>((r) => {
+      resolve = r;
+    });
     const issuer = vi.fn(() => pending);
     const service = createRoomService({ now: () => 1_000, turnIssuer: issuer });
     const sockets: TestConnection[] = [];
@@ -216,9 +205,7 @@ describe('in-memory signaling rooms', () => {
 
     expect(roomId).toEqual(expect.any(String));
     expect(roomId).not.toBe('client-selected-room');
-    expect(messagesOf(socket, 'room-opened').at(-1)?.creatorKeyId).toBe(
-      creator.keyId,
-    );
+    expect(messagesOf(socket, 'room-opened').at(-1)?.creatorKeyId).toBe(creator.keyId);
     expect(service.snapshot(roomId)).toMatchObject({
       roomId,
       creatorKeyId: creator.keyId,
@@ -365,7 +352,9 @@ describe('in-memory signaling rooms', () => {
     await vi.waitFor(() => expect(messagesOf(hosted, 'turn')).toHaveLength(1));
     expect(messagesOf(hosted, 'turn')[0].validForMs).toBe(600_000);
     let resolve!: (servers: RTCIceServer[]) => void;
-    const pending = new Promise<RTCIceServer[]>((r) => { resolve = r; });
+    const pending = new Promise<RTCIceServer[]>((r) => {
+      resolve = r;
+    });
     now = 3_000;
     const delayedService = createRoomService({ now: () => now, turnIssuer: () => pending });
     const delayed = connection('delayed-hosted');
@@ -374,11 +363,7 @@ describe('in-memory signaling rooms', () => {
     resolve([{ urls: 'turn:example.test', username: 'u', credential: 'p' }]);
     await vi.waitFor(() => expect(messagesOf(delayed, 'turn')).toHaveLength(1));
     expect(messagesOf(delayed, 'turn')[0].validForMs).toBe(600_000);
-    const messages = [
-      ...messagesOf(local, 'turn'),
-      ...messagesOf(hosted, 'turn'),
-      ...messagesOf(delayed, 'turn'),
-    ];
+    const messages = [...messagesOf(local, 'turn'), ...messagesOf(hosted, 'turn'), ...messagesOf(delayed, 'turn')];
     for (const message of messages) {
       expect(Number.isSafeInteger(message.validForMs)).toBe(true);
       expect(message.validForMs).toBeGreaterThan(0);
@@ -393,9 +378,7 @@ describe('in-memory signaling rooms', () => {
     const creatorSocket = connection('creator-1');
     const roomId = await authenticate(service, creatorSocket, creator, 'open');
     const guestLimit = maxRoomSize - 1;
-    const guests = await Promise.all(
-      Array.from({ length: maxRoomSize }, () => createIdentity()),
-    );
+    const guests = await Promise.all(Array.from({ length: maxRoomSize }, () => createIdentity()));
 
     for (const [index, guest] of guests.slice(0, guestLimit).entries()) {
       const token = await reservationToken(creator, roomId, guest, index);
@@ -416,14 +399,7 @@ describe('in-memory signaling rooms', () => {
     for (const [index, guest] of guests.slice(0, guestLimit).entries()) {
       const guestSocket = connection(`guest-${index}`);
       guestSockets.push(guestSocket);
-      await authenticate(
-        service,
-        guestSocket,
-        guest,
-        'join',
-        roomId,
-        `invite-${index}`,
-      );
+      await authenticate(service, guestSocket, guest, 'join', roomId, `invite-${index}`);
       const admission = await memberToken(creator, roomId, guest, index);
       await service.handle(creatorSocket, { type: 'authorize', token: admission });
       expect(messagesOf(guestSocket, 'guest-admitted')).toHaveLength(1);
@@ -467,12 +443,7 @@ describe('in-memory signaling rooms', () => {
 
     const secondCreatorSocket = connection('creator-2');
     const secondCreator = await createIdentity();
-    const secondRoomId = await authenticate(
-      service,
-      secondCreatorSocket,
-      secondCreator,
-      'open',
-    );
+    const secondRoomId = await authenticate(service, secondCreatorSocket, secondCreator, 'open');
     const endToken = await signFrame(secondCreator, {
       v: 1,
       type: 'room-end',
@@ -483,9 +454,7 @@ describe('in-memory signaling rooms', () => {
     expect(service.snapshot(secondRoomId)).toMatchObject({ status: 'ended' });
     const heartbeatsAfterEnd = messagesOf(secondCreatorSocket, 'heartbeat').length;
     service.sweep(now + 5_000);
-    expect(messagesOf(secondCreatorSocket, 'heartbeat')).toHaveLength(
-      heartbeatsAfterEnd,
-    );
+    expect(messagesOf(secondCreatorSocket, 'heartbeat')).toHaveLength(heartbeatsAfterEnd);
 
     const afterEnd = connection('guest-after-end');
     await service.handle(afterEnd, {
@@ -524,13 +493,7 @@ describe('in-memory signaling rooms', () => {
 
     const newCreator = await createIdentity();
     const newSocket = connection('creator-2');
-    const newRoomId = await authenticate(
-      restarted,
-      newSocket,
-      newCreator,
-      'open',
-      oldRoomId,
-    );
+    const newRoomId = await authenticate(restarted, newSocket, newCreator, 'open', oldRoomId);
     expect(newRoomId).not.toBe(oldRoomId);
   });
 
@@ -696,9 +659,15 @@ describe('in-memory signaling rooms', () => {
     await service.handle(rival, { type: 'invite', inviteId: second });
     expect(lastMessage(rival)).toMatchObject({ type: 'invite-conflict' });
     expect(await lookup('short')).toMatchObject({ type: 'invalid-frame' });
-    await service.handle(creatorSocket, { type: 'signal', token: await signFrame(creator, {
-      v: 1, type: 'room-end', roomId, creatorKeyId: creator.keyId,
-    }) });
+    await service.handle(creatorSocket, {
+      type: 'signal',
+      token: await signFrame(creator, {
+        v: 1,
+        type: 'room-end',
+        roomId,
+        creatorKeyId: creator.keyId,
+      }),
+    });
     expect(await lookup(second)).toMatchObject({ type: 'room-ended' });
   });
 
@@ -979,12 +948,14 @@ describe('in-memory signaling rooms', () => {
       } as never),
     });
 
-    expect(messagesOf(creatorSocket, 'guest-authenticated')).toMatchObject([{
-      roomId,
-      guestKeyId: guest.keyId,
-      connectionId: guestSocket.id,
-      publicKey: guest.publicKey,
-    }]);
+    expect(messagesOf(creatorSocket, 'guest-authenticated')).toMatchObject([
+      {
+        roomId,
+        guestKeyId: guest.keyId,
+        connectionId: guestSocket.id,
+        publicKey: guest.publicKey,
+      },
+    ]);
   });
 
   it('frees a guest seat on an authenticated clean departure without ending the room', async () => {
@@ -1027,11 +998,13 @@ describe('in-memory signaling rooms', () => {
 
     await service.handle(guestSocket, { type: 'leave' });
 
-    expect(messagesOf(creatorSocket, 'guest-left')).toMatchObject([{
-      roomId,
-      guestKeyId: guest.keyId,
-      connectionId: guestSocket.id,
-    }]);
+    expect(messagesOf(creatorSocket, 'guest-left')).toMatchObject([
+      {
+        roomId,
+        guestKeyId: guest.keyId,
+        connectionId: guestSocket.id,
+      },
+    ]);
     expect(service.snapshot(roomId)).toMatchObject({
       status: 'open',
       guestSlots: 0,
@@ -1053,20 +1026,10 @@ describe('in-memory signaling rooms', () => {
     const service = createRoomService({ now: () => 220_000 });
     const firstCreator = await createIdentity();
     const firstSocket = connection('creator-1');
-    const firstRoomId = await authenticate(
-      service,
-      firstSocket,
-      firstCreator,
-      'open',
-    );
+    const firstRoomId = await authenticate(service, firstSocket, firstCreator, 'open');
     const secondCreator = await createIdentity();
     const secondSocket = connection('creator-2');
-    const secondRoomId = await authenticate(
-      service,
-      secondSocket,
-      secondCreator,
-      'open',
-    );
+    const secondRoomId = await authenticate(service, secondSocket, secondCreator, 'open');
     const guest = await createIdentity();
     const guestSocket = connection('guest-1');
 

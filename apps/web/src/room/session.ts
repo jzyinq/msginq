@@ -30,31 +30,14 @@ import {
   type SignalFrame,
 } from '@msginq/protocol';
 
-import {
-  createAdmission,
-  type Admission,
-  type ReservationResult,
-  type Welcome,
-} from './admission';
+import { createAdmission, type Admission, type ReservationResult, type Welcome } from './admission';
 import { createAudienceAssignments, type AudienceAssignment } from './audience';
 import { defaultNames, hostName, nicknameKey, nicknameProblem, type NicknameProblem } from './nickname';
 import { createReceipts, type MessageReceipts } from './receipts';
 import { createReactions, type MessageReaction, type ReactionProblem } from './reactions';
-import {
-  createMesh,
-  type Mesh,
-  type MeshRosterMember,
-} from '../rtc/mesh';
-import {
-  createPeer,
-  type PeerOptions,
-  type PeerSession,
-} from '../rtc/peer';
-import {
-  type SignalingAdapter,
-  type SignalingConnection,
-  type SignalingMessage,
-} from '../rtc/signaling';
+import { createMesh, type Mesh, type MeshRosterMember } from '../rtc/mesh';
+import { createPeer, type PeerOptions, type PeerSession } from '../rtc/peer';
+import { type SignalingAdapter, type SignalingConnection, type SignalingMessage } from '../rtc/signaling';
 
 const defaultLivenessIntervalMs = 5_000;
 const defaultLivenessTimeoutMs = 15_000;
@@ -283,12 +266,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function text(value: unknown, field: string): string {
-  if (
-    typeof value !== 'string' ||
-    value.length === 0 ||
-    value.length > 256 ||
-    /[\u0000-\u001f\u007f]/u.test(value)
-  ) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256 || /[\u0000-\u001f\u007f]/u.test(value)) {
     invalid(`invalid ${field}`);
   }
   return value;
@@ -317,20 +295,12 @@ function parseIceServers(value: unknown): RTCIceServer[] {
     if (!isRecord(entry)) invalid('invalid TURN server');
     const rawUrls = entry.urls;
     const urls =
-      typeof rawUrls === 'string'
-        ? [rawUrls]
-        : Array.isArray(rawUrls)
-          ? rawUrls
-          : invalid('invalid TURN server URLs');
+      typeof rawUrls === 'string' ? [rawUrls] : Array.isArray(rawUrls) ? rawUrls : invalid('invalid TURN server URLs');
     if (
       urls.length === 0 ||
       urls.length > 8 ||
       urls.some(
-        (url) =>
-          typeof url !== 'string' ||
-          url.length === 0 ||
-          url.length > 2048 ||
-          !/^turns?:[^\s]+$/u.test(url),
+        (url) => typeof url !== 'string' || url.length === 0 || url.length > 2048 || !/^turns?:[^\s]+$/u.test(url),
       )
     ) {
       invalid('invalid TURN server URLs');
@@ -338,10 +308,8 @@ function parseIceServers(value: unknown): RTCIceServer[] {
     const username = entry.username;
     const credential = entry.credential;
     if (
-      (username !== undefined &&
-        (typeof username !== 'string' || username.length > 512)) ||
-      (credential !== undefined &&
-        (typeof credential !== 'string' || credential.length > 512))
+      (username !== undefined && (typeof username !== 'string' || username.length > 512)) ||
+      (credential !== undefined && (typeof credential !== 'string' || credential.length > 512))
     ) {
       invalid('invalid TURN server credentials');
     }
@@ -367,10 +335,7 @@ function randomIdentifier(): string {
   cryptoApi.getRandomValues(bytes);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
 /** `used` holds name keys, so a generated name never echoes a chosen one. */
@@ -399,9 +364,7 @@ function objectMessage(message: SignalingMessage, field: string): Record<string,
   return value;
 }
 
-export function createRoomSession(
-  { openingMessage, ...dependencies }: SessionDependencies,
-): RoomSession {
+export function createRoomSession({ openingMessage, ...dependencies }: SessionDependencies): RoomSession {
   return createRoomSessionInternal(dependencies, openingMessage ?? '');
 }
 
@@ -413,23 +376,11 @@ function createRoomSessionInternal(
     invalid('signaling adapter is required');
   }
   const now = dependencies.now ?? (() => Date.now());
-  const livenessIntervalMs = boundedDuration(
-    dependencies.livenessIntervalMs,
-    defaultLivenessIntervalMs,
-  );
-  const livenessTimeoutMs = boundedDuration(
-    dependencies.livenessTimeoutMs,
-    defaultLivenessTimeoutMs,
-  );
-  const provisionalPeerTimeoutMs = boundedDuration(
-    dependencies.provisionalPeerTimeoutMs,
-    defaultLivenessTimeoutMs,
-  );
+  const livenessIntervalMs = boundedDuration(dependencies.livenessIntervalMs, defaultLivenessIntervalMs);
+  const livenessTimeoutMs = boundedDuration(dependencies.livenessTimeoutMs, defaultLivenessTimeoutMs);
+  const provisionalPeerTimeoutMs = boundedDuration(dependencies.provisionalPeerTimeoutMs, defaultLivenessTimeoutMs);
   const pairTimeoutMs = boundedDuration(dependencies.pairTimeoutMs, defaultPairTimeoutMs);
-  const reconnectWindowMs = boundedDuration(
-    dependencies.reconnectWindowMs,
-    defaultReconnectWindowMs,
-  );
+  const reconnectWindowMs = boundedDuration(dependencies.reconnectWindowMs, defaultReconnectWindowMs);
   const peerFactory = dependencies.createPeer ?? createPeer;
   let initialIceServers: RTCIceServer[] = [];
   try {
@@ -508,12 +459,12 @@ function createRoomSessionInternal(
   let typingActive = false;
   // Chosen names by member ID. The signed alias stays as the fallback.
   const nicknames = new Map<string, string>();
-  const displayName = (participant: Participant): string =>
-    nicknames.get(participant.memberId) ?? participant.alias;
+  const displayName = (participant: Participant): string => nicknames.get(participant.memberId) ?? participant.alias;
   // Everyone else's names, chosen and default, including people who left.
   const namesBesides = (memberId: string): string[] =>
     [...participants.values()].flatMap((participant) =>
-      participant.memberId === memberId ? [] : [participant.alias, displayName(participant)]);
+      participant.memberId === memberId ? [] : [participant.alias, displayName(participant)],
+    );
   const participants = new Map<string, Participant>();
   const audienceAssignments = createAudienceAssignments();
   let receipts = createReceipts();
@@ -531,10 +482,13 @@ function createRoomSessionInternal(
   const verifiedMembers = new Map<string, MemberFrame>();
   const syncedPeers = new WeakSet<PeerSession>();
   const outgoing = new Map<string, Map<string, { peer: PeerSession; tick: number }>>();
-  const pendingSends = new Map<string, {
-    resolve: (assignment: AudienceAssignment) => void;
-    reject: (error: Error) => void;
-  }>();
+  const pendingSends = new Map<
+    string,
+    {
+      resolve: (assignment: AudienceAssignment) => void;
+      reject: (error: Error) => void;
+    }
+  >();
   const receivedMessages = new Set<string>();
   const receivedReceiptStatus = new Map<string, 'delivered' | 'viewed'>();
   const disconnectedAt = new Map<string, number>();
@@ -549,25 +503,30 @@ function createRoomSessionInternal(
   const pendingGuests = new Map<string, PendingGuest>();
   const reservations = new Map<string, ReservationResult>();
   const peers = new Map<string, PeerSession>();
-  const provisionalPeers = new Map<string, {
-    peer: PeerSession;
-    participant: Participant;
-    message: SignalingMessage;
-    reservation: ReservationResult;
-    generation: number;
-    timeout: ReturnType<typeof setTimeout>;
-  }>();
-  const pendingGuestAuthentications = new Map<string, {
-    peer: PeerSession;
-    message: SignalingMessage;
-    generation: number;
-  }>();
+  const provisionalPeers = new Map<
+    string,
+    {
+      peer: PeerSession;
+      participant: Participant;
+      message: SignalingMessage;
+      reservation: ReservationResult;
+      generation: number;
+      timeout: ReturnType<typeof setTimeout>;
+    }
+  >();
+  const pendingGuestAuthentications = new Map<
+    string,
+    {
+      peer: PeerSession;
+      message: SignalingMessage;
+      generation: number;
+    }
+  >();
   const liveness = new Map<string, LivenessState>();
   const welcomeByGuest = new Map<string, Welcome>();
   const welcomeSent = new Set<string>();
   const guestAuthenticationGeneration = new Map<string, number>();
-  const ownsPeer = (peer: PeerSession): boolean =>
-    [...liveness.values()].some((state) => state.peer === peer);
+  const ownsPeer = (peer: PeerSession): boolean => [...liveness.values()].some((state) => state.peer === peer);
   const setPendingGuestAuthentication = (
     keyIdValue: string,
     pending: { peer: PeerSession; message: SignalingMessage; generation: number },
@@ -588,11 +547,11 @@ function createRoomSessionInternal(
             const participant = participants.get(oldest);
             if (participant && mesh) {
               try {
-                mesh.updateRoster(rosterForMesh().filter(
-                  (member) => member.memberId !== participant.memberId,
-                ));
+                mesh.updateRoster(rosterForMesh().filter((member) => member.memberId !== participant.memberId));
                 mesh.updateRoster(rosterForMesh());
-              } catch { /* eviction cleanup is best effort */ }
+              } catch {
+                /* eviction cleanup is best effort */
+              }
             }
           }
           if (liveness.get(oldest)?.peer === evicted.peer) disposeLiveness(oldest, evicted.peer);
@@ -601,15 +560,18 @@ function createRoomSessionInternal(
             provisionalPeers.delete(oldest);
             clearTimeout(provisional.timeout);
           }
-          try { evicted.peer.close(); } catch { /* eviction cleanup is best effort */ }
+          try {
+            evicted.peer.close();
+          } catch {
+            /* eviction cleanup is best effort */
+          }
         }
       }
     }
     pendingGuestAuthentications.set(keyIdValue, pending);
   };
 
-  const ownMemberId = (): string | undefined =>
-    role === 'creator' ? identity?.keyId : localMember?.memberId;
+  const ownMemberId = (): string | undefined => (role === 'creator' ? identity?.keyId : localMember?.memberId);
   const creatorPublicKey = (): JsonWebKey | undefined =>
     role === 'creator' ? identity?.publicKey : invite?.creatorKey;
   const peerOf = (participant: Participant | undefined): PeerSession | undefined => {
@@ -632,40 +594,54 @@ function createRoomSessionInternal(
 
   // Absent people count: their messages are delivered when they return.
   const composerAvailable = (state: RoomState): boolean =>
-    inRoom(state) && (
-      (role === 'creator' && state === 'waiting' && !openingSealed) ||
-      audienceFor(identity?.keyId).length > 0);
+    inRoom(state) &&
+    ((role === 'creator' && state === 'waiting' && !openingSealed) || audienceFor(identity?.keyId).length > 0);
 
   // The creator's roster decides who has left. A broken connection between two
   // guests does not.
   const hasLeft = (participant: Participant): boolean =>
-    participant.role === 'guest' && participant.keyId !== identity?.keyId &&
-    participant.connectionId === undefined;
+    participant.role === 'guest' && participant.keyId !== identity?.keyId && participant.connectionId === undefined;
 
   const audienceFor = (senderKeyId: string | undefined): string[] =>
     [...participants.values()]
-      .filter((member) => member.keyId !== senderKeyId && !hasLeft(member) &&
-        (member.role === 'creator' || member.credential !== undefined))
+      .filter(
+        (member) =>
+          member.keyId !== senderKeyId &&
+          !hasLeft(member) &&
+          (member.role === 'creator' || member.credential !== undefined),
+      )
       .map((member) => member.memberId);
 
   const save = (): void => {
-    if (!dependencies.onSave || !savedKey || !roomId || !role || roomTerminal ||
-        (role === 'creator' ? !inviteUrl : !localMember)) return;
+    if (
+      !dependencies.onSave ||
+      !savedKey ||
+      !roomId ||
+      !role ||
+      roomTerminal ||
+      (role === 'creator' ? !inviteUrl : !localMember)
+    )
+      return;
     const saved: SavedRoom = {
       v: 1,
       role,
       roomId,
       key: savedKey,
       creatorKey: creatorPublicKey()!,
-      ...(role === 'creator' ? { link: inviteUrl } : {
-        claim: invite?.inviteId, credential: participants.get(identity?.keyId ?? '')?.credential,
-      }),
+      ...(role === 'creator'
+        ? { link: inviteUrl }
+        : {
+            claim: invite?.inviteId,
+            credential: participants.get(identity?.keyId ?? '')?.credential,
+          }),
       openingSealed,
       revision: rosterRevision,
       order: highestOrder,
       members: [...participants.values()].flatMap((member) =>
         member.role === 'guest' && member.keyId !== identity?.keyId && member.credential
-          ? [{ credential: member.credential, publicKey: member.publicKey, left: hasLeft(member) }] : []),
+          ? [{ credential: member.credential, publicKey: member.publicKey, left: hasLeft(member) }]
+          : [],
+      ),
       ...(nicknames.size ? { nicknames: Object.fromEntries(nicknames) } : {}),
     };
     const encoded = JSON.stringify(saved);
@@ -674,10 +650,7 @@ function createRoomSessionInternal(
     dependencies.onSave(saved);
   };
 
-  const publish = (
-    nextState: RoomState = view.state,
-    error?: string,
-  ): void => {
+  const publish = (nextState: RoomState = view.state, error?: string): void => {
     const people = [...participants.values()].map((participant) => ({
       memberId: participant.memberId,
       keyId: participant.keyId,
@@ -738,14 +711,17 @@ function createRoomSessionInternal(
     if (role === 'creator') receipts.recordOpening(openingId);
     view = {
       ...view,
-      transcript: [{
-        id: openingId,
-        authorId: memberId,
-        ...openingFields(openingId, openingMessage),
-        kind: 'opening',
-        order: 0,
-        ...(receipts.snapshot(openingId) ? { receipts: receipts.snapshot(openingId) } : {}),
-      }, ...view.transcript],
+      transcript: [
+        {
+          id: openingId,
+          authorId: memberId,
+          ...openingFields(openingId, openingMessage),
+          kind: 'opening',
+          order: 0,
+          ...(receipts.snapshot(openingId) ? { receipts: receipts.snapshot(openingId) } : {}),
+        },
+        ...view.transcript,
+      ],
     };
   };
 
@@ -762,15 +738,13 @@ function createRoomSessionInternal(
     view = {
       ...view,
       transcript: view.transcript.map((entry) =>
-        entry.kind === 'opening' ? { ...entry, ...openingFields(entry.id, combined) } : entry),
+        entry.kind === 'opening' ? { ...entry, ...openingFields(entry.id, combined) } : entry,
+      ),
     };
     publish();
   };
 
-  const setPresence = (
-    keyIdValue: string,
-    presence: Presence,
-  ): void => {
+  const setPresence = (keyIdValue: string, presence: Presence): void => {
     const participant = participants.get(keyIdValue);
     if (!participant || participant.presence === presence) return;
     participant.presence = presence;
@@ -786,10 +760,7 @@ function createRoomSessionInternal(
       clearDisconnectMarker(keyIdValue);
     }
     const nextState =
-      role === 'guest' &&
-      keyIdValue === creatorKeyId &&
-      presence === 'offline' &&
-      view.state === 'connected'
+      role === 'guest' && keyIdValue === creatorKeyId && presence === 'offline' && view.state === 'connected'
         ? 'reconnecting'
         : view.state;
     publish(nextState);
@@ -973,7 +944,9 @@ function createRoomSessionInternal(
   const rosterEntries = (): RosterMemberFrame[] =>
     [...participants.values()]
       .filter(
-        (participant): participant is Participant & {
+        (
+          participant,
+        ): participant is Participant & {
           credential: string;
           connectionId: string;
         } =>
@@ -1003,9 +976,7 @@ function createRoomSessionInternal(
         memberId: participant.memberId,
         keyId: participant.keyId,
         role: participant.role,
-        ...(participant.credential
-          ? { credential: participant.credential }
-          : {}),
+        ...(participant.credential ? { credential: participant.credential } : {}),
         publicKey: participant.publicKey,
       }));
 
@@ -1013,12 +984,7 @@ function createRoomSessionInternal(
     mesh?.updateRoster(rosterForMesh());
   };
 
-  const sendSignal = async (
-    signal: {
-      readonly token: string;
-      readonly connectionId: string;
-    },
-  ): Promise<void> => {
+  const sendSignal = async (signal: { readonly token: string; readonly connectionId: string }): Promise<void> => {
     await signaling?.send({
       type: 'signal',
       token: signal.token,
@@ -1042,9 +1008,14 @@ function createRoomSessionInternal(
     };
     const credential = await signFrame(creatorIdentity, frame);
     if (
-      epoch !== roomEpoch || roomTerminal || roomId !== rosterRoomId ||
-      rosterRevision !== revision || !ownsPeer(peer) || !peer.ready
-    ) return;
+      epoch !== roomEpoch ||
+      roomTerminal ||
+      roomId !== rosterRoomId ||
+      rosterRevision !== revision ||
+      !ownsPeer(peer) ||
+      !peer.ready
+    )
+      return;
     peer.send({
       v: 1,
       type: 'roster',
@@ -1055,10 +1026,7 @@ function createRoomSessionInternal(
     });
   };
 
-  const sendWelcome = async (
-    participant: Participant,
-    peer: PeerSession,
-  ): Promise<void> => {
+  const sendWelcome = async (participant: Participant, peer: PeerSession): Promise<void> => {
     if (
       role !== 'creator' ||
       participant.role !== 'guest' ||
@@ -1098,11 +1066,7 @@ function createRoomSessionInternal(
     }
   };
 
-  const handleReadyChange = (
-    participant: Participant,
-    peer: PeerSession,
-    ready: boolean,
-  ): void => {
+  const handleReadyChange = (participant: Participant, peer: PeerSession, ready: boolean): void => {
     if (roomTerminal || liveness.get(participant.keyId)?.peer !== peer) return;
     if (ready) {
       clearDisconnectMarker(participant.keyId);
@@ -1132,26 +1096,16 @@ function createRoomSessionInternal(
     if (rebindingPeers) return;
     if (!disconnectedAt.has(participant.keyId)) disconnectedAt.set(participant.keyId, currentTime());
     setPresence(participant.keyId, 'offline');
-    if (
-      role === 'guest' &&
-      participant.role === 'creator' &&
-      view.state !== 'ended'
-    ) {
+    if (role === 'guest' && participant.role === 'creator' && view.state !== 'ended') {
       startCreatorReconnect();
     }
   };
 
-  const handlePeerFrame = async (
-    participant: Participant,
-    peer: PeerSession,
-    frame: DataFrame,
-  ): Promise<void> => {
-    if (roomTerminal || !roomId || frame.roomId !== roomId ||
-      liveness.get(participant.keyId)?.peer !== peer) return;
+  const handlePeerFrame = async (participant: Participant, peer: PeerSession, frame: DataFrame): Promise<void> => {
+    if (roomTerminal || !roomId || frame.roomId !== roomId || liveness.get(participant.keyId)?.peer !== peer) return;
     const epoch = roomEpoch;
     const current = (): boolean =>
-      epoch === roomEpoch && !roomTerminal &&
-      liveness.get(participant.keyId)?.peer === peer;
+      epoch === roomEpoch && !roomTerminal && liveness.get(participant.keyId)?.peer === peer;
     if (frame.type === 'room-end') {
       terminal();
       return;
@@ -1177,14 +1131,14 @@ function createRoomSessionInternal(
         pendingWelcome = frame;
         return;
       }
-      addOpeningTranscript(
-        creatorKeyId ?? participant.memberId,
-        frame.openingMessage,
-      );
+      addOpeningTranscript(creatorKeyId ?? participant.memberId, frame.openingMessage);
       void acceptPendingReactions(current);
       if (frame.openingMessage.length > 0) {
-        sendReceivedReceipt(`opening:${creatorKeyId ?? participant.memberId}`,
-          creatorKeyId ?? participant.memberId, 'delivered');
+        sendReceivedReceipt(
+          `opening:${creatorKeyId ?? participant.memberId}`,
+          creatorKeyId ?? participant.memberId,
+          'delivered',
+        );
       }
       participant.presence = 'online';
       setState('connected');
@@ -1198,19 +1152,28 @@ function createRoomSessionInternal(
       return;
     }
     if (frame.type === 'typing') {
-      if (!roomId || frame.roomId !== roomId ||
-          participants.get(participant.keyId) !== participant ||
-          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
+      if (
+        !roomId ||
+        frame.roomId !== roomId ||
+        participants.get(participant.keyId) !== participant ||
+        !peer.authenticated ||
+        !peer.relayVerified ||
+        !ownsPeer(peer)
+      )
+        return;
       const oldTimer = typingExpiry.get(participant.keyId);
       if (oldTimer) clearTimeout(oldTimer);
       if (frame.typing) {
         const key = participant.keyId;
         const epoch = roomEpoch;
-        typingExpiry.set(key, setTimeout(() => {
-          if (epoch !== roomEpoch || participants.get(key) !== participant) return;
-          typingExpiry.delete(key);
-          publish(view.state);
-        }, 3_000));
+        typingExpiry.set(
+          key,
+          setTimeout(() => {
+            if (epoch !== roomEpoch || participants.get(key) !== participant) return;
+            typingExpiry.delete(key);
+            publish(view.state);
+          }, 3_000),
+        );
       } else {
         typingExpiry.delete(participant.keyId);
       }
@@ -1218,22 +1181,42 @@ function createRoomSessionInternal(
       return;
     }
     if (frame.type === 'nickname') {
-      if (!roomId || frame.roomId !== roomId ||
-          participants.get(participant.keyId) !== participant ||
-          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
-      if (nicknames.get(participant.memberId) === frame.nickname ||
-          nicknameProblem(frame.nickname, namesBesides(participant.memberId))) return;
+      if (
+        !roomId ||
+        frame.roomId !== roomId ||
+        participants.get(participant.keyId) !== participant ||
+        !peer.authenticated ||
+        !peer.relayVerified ||
+        !ownsPeer(peer)
+      )
+        return;
+      if (
+        nicknames.get(participant.memberId) === frame.nickname ||
+        nicknameProblem(frame.nickname, namesBesides(participant.memberId))
+      )
+        return;
       nicknames.set(participant.memberId, frame.nickname);
       publish(view.state);
       return;
     }
     if (frame.type === 'audience-request') {
-      if (role !== 'creator' || participant.role !== 'guest' || !participant.credential ||
-          participants.get(participant.keyId) !== participant || !peer.ready ||
-          !peer.authenticated || !peer.relayVerified) return;
+      if (
+        role !== 'creator' ||
+        participant.role !== 'guest' ||
+        !participant.credential ||
+        participants.get(participant.keyId) !== participant ||
+        !peer.ready ||
+        !peer.authenticated ||
+        !peer.relayVerified
+      )
+        return;
       try {
         const assigned = audienceAssignments.assign(
-          participant.keyId, frame.messageId, audienceFor(participant.keyId), highestOrder);
+          participant.keyId,
+          frame.messageId,
+          audienceFor(participant.keyId),
+          highestOrder,
+        );
         highestOrder = Math.max(highestOrder, assigned.order);
         peer.send({ v: 1, type: 'audience-assignment', roomId, messageId: frame.messageId, ...assigned });
       } catch {
@@ -1270,11 +1253,19 @@ function createRoomSessionInternal(
       return;
     }
     if (frame.type === 'receipt') {
-      const known = view.transcript.find((entry) =>
-        entry.id === frame.messageId && entry.authorId === frame.authorMemberId);
-      if (frame.authorMemberId !== ownMemberId() || !known || known.authorId !== ownMemberId() ||
-          participants.get(participant.keyId) !== participant ||
-          !peer.authenticated || !peer.relayVerified || !ownsPeer(peer)) return;
+      const known = view.transcript.find(
+        (entry) => entry.id === frame.messageId && entry.authorId === frame.authorMemberId,
+      );
+      if (
+        frame.authorMemberId !== ownMemberId() ||
+        !known ||
+        known.authorId !== ownMemberId() ||
+        participants.get(participant.keyId) !== participant ||
+        !peer.authenticated ||
+        !peer.relayVerified ||
+        !ownsPeer(peer)
+      )
+        return;
       if (known.kind === 'opening') receipts.addOpeningRecipient(frame.messageId, participant.memberId);
       receipts.recordReceipt(frame.messageId, participant.memberId, frame.status);
       finishDeliveryIfResolved(frame.messageId);
@@ -1321,11 +1312,7 @@ function createRoomSessionInternal(
         state.pendingTimers.delete(frame.nonce);
         state.lastReceivedAt = currentTime();
         setPresence(participant.keyId, 'online');
-        if (
-          role === 'guest' &&
-          participant.role === 'creator' &&
-          view.state === 'reconnecting'
-        ) {
+        if (role === 'guest' && participant.role === 'creator' && view.state === 'reconnecting') {
           closeReconnectTimer();
           setState('connected');
         }
@@ -1353,8 +1340,11 @@ function createRoomSessionInternal(
 
   /** Checks who signed a passed-on message or reaction: the creator, or a member the creator admitted. */
   const verifyAuthored = async (
-    message: ChatMessageFrame | ReactionMessageFrame, isCurrent: () => boolean,
-  ): Promise<{ authorId: string; member?: MemberFrame; frame: Awaited<ReturnType<typeof verifyFrame>> } | undefined> => {
+    message: ChatMessageFrame | ReactionMessageFrame,
+    isCurrent: () => boolean,
+  ): Promise<
+    { authorId: string; member?: MemberFrame; frame: Awaited<ReturnType<typeof verifyFrame>> } | undefined
+  > => {
     const creatorKey = creatorPublicKey();
     if (!creatorKey || !creatorKeyId || !roomId) return undefined;
     let authorId = creatorKeyId;
@@ -1369,7 +1359,7 @@ function createRoomSessionInternal(
           if (!isCurrent()) return undefined;
           verifiedMembers.set(message.author.credential, verified);
         }
-        if (await keyId(message.author.publicKey) !== member.guestKeyId) return undefined;
+        if ((await keyId(message.author.publicKey)) !== member.guestKeyId) return undefined;
         authorId = member.memberId;
       }
       const frame = await verifyFrame(message.token, message.author?.publicKey ?? creatorKey);
@@ -1383,8 +1373,13 @@ function createRoomSessionInternal(
   const rememberMember = (member: MemberFrame | undefined, author: ChatMessageFrame['author']): void => {
     if (!member || !author || participants.has(member.guestKeyId)) return;
     participants.set(member.guestKeyId, {
-      memberId: member.memberId, keyId: member.guestKeyId, role: 'guest', alias: member.alias,
-      credential: author.credential, publicKey: author.publicKey, presence: 'offline',
+      memberId: member.memberId,
+      keyId: member.guestKeyId,
+      role: 'guest',
+      alias: member.alias,
+      credential: author.credential,
+      publicKey: author.publicKey,
+      presence: 'offline',
     });
   };
 
@@ -1394,13 +1389,17 @@ function createRoomSessionInternal(
     if (!verified || !creatorKeyId) return;
     const { authorId, member, frame } = verified;
     const own = ownMemberId();
-    if (!isCurrent() || !own || frame.type !== 'chat' || frame.roomId !== roomId ||
-        frame.authorMemberId !== authorId) return;
+    if (!isCurrent() || !own || frame.type !== 'chat' || frame.roomId !== roomId || frame.authorMemberId !== authorId)
+      return;
     const existing = history.get(frame.messageId);
     if (existing && existing.frame.authorMemberId !== authorId) return;
     const opening = frame.messageId === `opening:${creatorKeyId}`;
-    if (opening ? !!member || frame.order !== 0 || frame.recipients.length > 0
-      : frame.order === 0 || (authorId !== own && !frame.recipients.includes(own))) return;
+    if (
+      opening
+        ? !!member || frame.order !== 0 || frame.recipients.length > 0
+        : frame.order === 0 || (authorId !== own && !frame.recipients.includes(own))
+    )
+      return;
     rememberMember(member, message.author);
     if (opening) {
       if (role === 'creator') openingMessage = frame.text;
@@ -1410,7 +1409,12 @@ function createRoomSessionInternal(
       if (authorId === own) receipts.recordSend(frame.messageId, frame.recipients);
       if (!appendChat(frame)) return;
     }
-    if (!existing) history.set(frame.messageId, { frame, token: message.token, ...(message.author ? { author: message.author } : {}) });
+    if (!existing)
+      history.set(frame.messageId, {
+        frame,
+        token: message.token,
+        ...(message.author ? { author: message.author } : {}),
+      });
     if (authorId !== own) sendReceivedReceipt(frame.messageId, authorId, 'delivered');
     await acceptPendingReactions(isCurrent);
   };
@@ -1439,8 +1443,11 @@ function createRoomSessionInternal(
     const audience = audienceOfMessage(frame.messageId);
     if (!audience) {
       // The message may still be on its way.
-      if (pendingReactions.length < maxPendingReactions &&
-          !pendingReactions.some((pending) => pending.token === message.token)) pendingReactions.push(message);
+      if (
+        pendingReactions.length < maxPendingReactions &&
+        !pendingReactions.some((pending) => pending.token === message.token)
+      )
+        pendingReactions.push(message);
       return;
     }
     if (audience !== 'everyone' && !audience.includes(authorId)) return;
@@ -1461,19 +1468,45 @@ function createRoomSessionInternal(
     }
   };
 
-  const reactionMessage = ({ token, author }: { token: string; author?: ReactionMessageFrame['author'] }): ReactionMessageFrame =>
-    ({ v: 1, type: 'reaction-message', roomId: roomId!, token, ...(author ? { author } : {}) });
+  const reactionMessage = ({
+    token,
+    author,
+  }: {
+    token: string;
+    author?: ReactionMessageFrame['author'];
+  }): ReactionMessageFrame => ({
+    v: 1,
+    type: 'reaction-message',
+    roomId: roomId!,
+    token,
+    ...(author ? { author } : {}),
+  });
 
   const react = (messageId: string, emoji: string, on: boolean): Promise<ReactionProblem | undefined> => {
     const run = async (): Promise<ReactionProblem | undefined> => {
       const own = ownMemberId();
       const audience = audienceOfMessage(messageId);
-      if (roomTerminal || !identity || !roomId || !own || !inRoom(view.state) || !isReactionEmoji(emoji) ||
-          !audience || (audience !== 'everyone' && !audience.includes(own))) return undefined;
+      if (
+        roomTerminal ||
+        !identity ||
+        !roomId ||
+        !own ||
+        !inRoom(view.state) ||
+        !isReactionEmoji(emoji) ||
+        !audience ||
+        (audience !== 'everyone' && !audience.includes(own))
+      )
+        return undefined;
       const previous = reactions.latest(messageId, own, emoji);
       if ((previous?.on ?? false) === on) return undefined;
       const frame: ReactionFrame = {
-        v: 1, type: 'reaction', roomId, messageId, reactorMemberId: own, emoji, on,
+        v: 1,
+        type: 'reaction',
+        roomId,
+        messageId,
+        reactorMemberId: own,
+        emoji,
+        on,
         at: Math.max(Math.floor(currentTime()), (previous?.at ?? -1) + 1),
       };
       const problem = reactions.problem(frame);
@@ -1482,14 +1515,22 @@ function createRoomSessionInternal(
       const token = await signFrame(identity, frame);
       if (epoch !== roomEpoch || roomTerminal) return undefined;
       const self = participants.get(identity.keyId);
-      const signed = { frame, token, ...(role === 'guest' && self?.credential
-        ? { author: { credential: self.credential, publicKey: self.publicKey } } : {}) };
+      const signed = {
+        frame,
+        token,
+        ...(role === 'guest' && self?.credential
+          ? { author: { credential: self.credential, publicKey: self.publicKey } }
+          : {}),
+      };
       if (!reactions.apply(signed)) return reactions.problem(frame);
       publish(view.state);
       // Straight to those who can see the message; anyone away gets it when they sync.
       for (const participant of participants.values()) {
-        if (participant.keyId === identity.keyId ||
-            (audience !== 'everyone' && !audience.includes(participant.memberId))) continue;
+        if (
+          participant.keyId === identity.keyId ||
+          (audience !== 'everyone' && !audience.includes(participant.memberId))
+        )
+          continue;
         peerOf(participant)?.send(reactionMessage(signed));
       }
       return undefined;
@@ -1504,13 +1545,23 @@ function createRoomSessionInternal(
     if (role !== 'creator' || !openingSealed || !openingMessage || !identity || !roomId) return Promise.resolve();
     const epoch = roomEpoch;
     const frame: ChatFrame = {
-      v: 1, type: 'chat', roomId, messageId: `opening:${identity.keyId}`, authorMemberId: identity.keyId,
-      recipients: [], order: 0, text: openingMessage,
+      v: 1,
+      type: 'chat',
+      roomId,
+      messageId: `opening:${identity.keyId}`,
+      authorMemberId: identity.keyId,
+      recipients: [],
+      order: 0,
+      text: openingMessage,
     };
     if (history.has(frame.messageId)) return Promise.resolve();
-    openingSignature ??= signFrame(identity, frame).then((token) => {
-      if (epoch === roomEpoch) history.set(frame.messageId, { frame, token });
-    }).finally(() => { openingSignature = undefined; });
+    openingSignature ??= signFrame(identity, frame)
+      .then((token) => {
+        if (epoch === roomEpoch) history.set(frame.messageId, { frame, token });
+      })
+      .finally(() => {
+        openingSignature = undefined;
+      });
     return openingSignature;
   };
 
@@ -1548,14 +1599,23 @@ function createRoomSessionInternal(
     await signOpening();
     const skip = new Set(known);
     const missing = [...history.values()]
-      .filter(({ frame }) => !skip.has(frame.messageId) && (frame.order === 0 ||
-        frame.authorMemberId === participant.memberId || frame.recipients.includes(participant.memberId)))
+      .filter(
+        ({ frame }) =>
+          !skip.has(frame.messageId) &&
+          (frame.order === 0 ||
+            frame.authorMemberId === participant.memberId ||
+            frame.recipients.includes(participant.memberId)),
+      )
       .sort((a, b) => a.frame.order - b.frame.order);
     for (const [index, { token, author }] of missing.entries()) {
       // Long histories go in batches, so that the channel's buffer cannot overflow.
       if (index % 50 === 49) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!roomId || peerOf(participant) !== peer ||
-          !peer.send({ v: 1, type: 'chat-message', roomId, token, ...(author ? { author } : {}) })) return;
+      if (
+        !roomId ||
+        peerOf(participant) !== peer ||
+        !peer.send({ v: 1, type: 'chat-message', roomId, token, ...(author ? { author } : {}) })
+      )
+        return;
     }
     // Every reaction to a message they can see, taken-back ones too, so that late copies cannot undo them.
     const visible = reactions.all().filter(({ frame }) => {
@@ -1577,29 +1637,27 @@ function createRoomSessionInternal(
     }
   };
 
-  const sendReceivedReceipt = (
-    messageId: string,
-    authorId: string,
-    status: 'delivered' | 'viewed',
-  ): void => {
+  const sendReceivedReceipt = (messageId: string, authorId: string, status: 'delivered' | 'viewed'): void => {
     const key = `${authorId}\u0000${messageId}`;
     const previous = receivedReceiptStatus.get(key);
     if (previous === 'viewed') status = 'viewed';
     receivedReceiptStatus.set(key, status);
     const recipient = [...participants.values()].find((item) => item.memberId === authorId);
-    const peer = recipient && identity
-      ? peers.get(peerKey(identity.keyId, recipient.keyId))
-      : undefined;
+    const peer = recipient && identity ? peers.get(peerKey(identity.keyId, recipient.keyId)) : undefined;
     if (peer?.ready && peer.authenticated && ownsPeer(peer)) {
-      peer.send({ v: 1, type: 'receipt', roomId: roomId!, messageId,
-        authorMemberId: authorId, status });
+      peer.send({ v: 1, type: 'receipt', roomId: roomId!, messageId, authorMemberId: authorId, status });
     }
   };
 
   const markViewed = (messageId: string, authorId: string): void => {
     const entry = view.transcript.find((item) => item.id === messageId && item.authorId === authorId);
-    if (!entry || (entry.kind !== 'chat' && entry.kind !== 'opening') || entry.authorId !== authorId ||
-        authorId === ownMemberId()) return;
+    if (
+      !entry ||
+      (entry.kind !== 'chat' && entry.kind !== 'opening') ||
+      entry.authorId !== authorId ||
+      authorId === ownMemberId()
+    )
+      return;
     const key = `${authorId}\u0000${messageId}`;
     if (receivedReceiptStatus.get(key) === 'viewed') return;
     sendReceivedReceipt(messageId, authorId, 'viewed');
@@ -1631,8 +1689,14 @@ function createRoomSessionInternal(
       for (const participant of participants.values()) {
         if (participant.keyId === localKeyId || participant.presence !== 'online') continue;
         const target = peers.get(peerKey(localKeyId, participant.keyId));
-        if (target?.ready && target.authenticated && target.relayVerified && ownsPeer(target) &&
-            epoch === roomEpoch && roomId === room) {
+        if (
+          target?.ready &&
+          target.authenticated &&
+          target.relayVerified &&
+          ownsPeer(target) &&
+          epoch === roomEpoch &&
+          roomId === room
+        ) {
           target.send({ v: 1, type: 'typing', roomId: room, typing });
         }
       }
@@ -1679,21 +1743,35 @@ function createRoomSessionInternal(
   };
 
   const startDelivery = async (
-    messageId: string, messageText: string, { recipients, order }: AudienceAssignment,
+    messageId: string,
+    messageText: string,
+    { recipients, order }: AudienceAssignment,
   ): Promise<void> => {
     const authorMemberId = ownMemberId();
     const self = identity && participants.get(identity.keyId);
     if (!identity || !roomId || !authorMemberId || recipients.length === 0) throw new Error('no-audience');
     const epoch = roomEpoch;
     const frame: ChatFrame = {
-      v: 1, type: 'chat', roomId, messageId, authorMemberId, recipients, order, text: messageText,
+      v: 1,
+      type: 'chat',
+      roomId,
+      messageId,
+      authorMemberId,
+      recipients,
+      order,
+      text: messageText,
     };
     const token = await signFrame(identity, frame);
     if (epoch !== roomEpoch || roomTerminal) throw new Error('room-ended');
     receipts.recordSend(messageId, recipients);
     if (!appendChat(frame)) throw new Error('message-capacity');
-    history.set(messageId, { frame, token, ...(role === 'guest' && self?.credential
-      ? { author: { credential: self.credential, publicKey: self.publicKey } } : {}) });
+    history.set(messageId, {
+      frame,
+      token,
+      ...(role === 'guest' && self?.credential
+        ? { author: { credential: self.credential, publicKey: self.publicKey } }
+        : {}),
+    });
     // Keep trying until every recipient has the message or has left the room.
     outgoing.set(messageId, new Map());
     deliveryTimer ??= setInterval(() => {
@@ -1714,8 +1792,11 @@ function createRoomSessionInternal(
     const requestRoomId = roomId!;
     const request = (): boolean => {
       const creator = peerOf(participants.get(creatorKeyId ?? ''));
-      return !!creator && participants.get(creatorKeyId!)?.presence === 'online' &&
-        creator.send({ v: 1, type: 'audience-request', roomId: requestRoomId, messageId });
+      return (
+        !!creator &&
+        participants.get(creatorKeyId!)?.presence === 'online' &&
+        creator.send({ v: 1, type: 'audience-request', roomId: requestRoomId, messageId })
+      );
     };
     return new Promise((resolve, reject) => {
       const settle = (finish: () => void): void => {
@@ -1763,7 +1844,9 @@ function createRoomSessionInternal(
       method: 'POST',
       headers: { 'x-upload-ticket': ticket, 'content-type': image.type || 'application/octet-stream' },
       body: image,
-    }).catch(() => { throw new ImageUploadError('offline'); });
+    }).catch(() => {
+      throw new ImageUploadError('offline');
+    });
     const result: unknown = await response.json().catch(() => ({}));
     const field = (name: string): unknown =>
       typeof result === 'object' && result !== null ? (result as Record<string, unknown>)[name] : undefined;
@@ -1791,9 +1874,13 @@ function createRoomSessionInternal(
     if (receivedMessages.size >= maxReceivedMessages) throw new Error('message-capacity');
     if (audienceFor(identity.keyId).length === 0) throw new Error('no-audience');
     const messageId = randomIdentifier();
-    await startDelivery(messageId, messageText, role === 'creator'
-      ? audienceAssignments.assign(identity.keyId, messageId, audienceFor(identity.keyId), highestOrder)
-      : await requestAssignment(messageId));
+    await startDelivery(
+      messageId,
+      messageText,
+      role === 'creator'
+        ? audienceAssignments.assign(identity.keyId, messageId, audienceFor(identity.keyId), highestOrder)
+        : await requestAssignment(messageId),
+    );
   };
 
   const addPeer = (participant: Participant): PeerSession | undefined => {
@@ -1826,27 +1913,19 @@ function createRoomSessionInternal(
         memberId: participant.memberId,
         keyId: participant.keyId,
         role: participant.role,
-        ...(participant.credential
-          ? { credential: participant.credential }
-          : {}),
+        ...(participant.credential ? { credential: participant.credential } : {}),
       },
       localConnectionId,
       remoteConnectionId: participant.connectionId,
       iceServers,
       identity,
       localMemberId: role === 'guest' ? localMember?.memberId : undefined,
-      reservationId:
-        role === 'guest'
-          ? localReservationId
-          : participant.reservationId,
+      reservationId: role === 'guest' ? localReservationId : participant.reservationId,
       remoteReservationId: participant.reservationId,
       localRole: role as 'creator' | 'guest',
       remoteRole: participant.role,
       creatorKeyId: creatorKeyId as string,
-      creatorPublicKey:
-        role === 'creator'
-          ? (identity.publicKey as JsonWebKey)
-          : (invite?.creatorKey as JsonWebKey),
+      creatorPublicKey: role === 'creator' ? (identity.publicKey as JsonWebKey) : (invite?.creatorKey as JsonWebKey),
       allowIncomingOffer: true,
       onSignal: sendSignal,
       onFrame: (frame) => handlePeerFrame(participant, session, frame),
@@ -1868,7 +1947,8 @@ function createRoomSessionInternal(
       lastReceivedAt: currentTime(),
     });
     pairAttempts.set(participant.keyId, {
-      startedAt: currentTime(), count: (pairAttempts.get(participant.keyId)?.count ?? 0) + 1,
+      startedAt: currentTime(),
+      count: (pairAttempts.get(participant.keyId)?.count ?? 0) + 1,
       established: false,
     });
     const early = earlyOffers.get(participant.keyId);
@@ -1889,17 +1969,14 @@ function createRoomSessionInternal(
   const detachPeer = (participant: Participant): void => {
     if (!disconnectedAt.has(participant.keyId)) disconnectedAt.set(participant.keyId, currentTime());
     const key = peerKey(identity?.keyId ?? '', participant.keyId);
-    if (role === 'guest' && participant.role === 'creator' &&
-      localMember && peers.has(key)) {
+    if (role === 'guest' && participant.role === 'creator' && localMember && peers.has(key)) {
       participant.presence = 'pending';
       startCreatorReconnect();
     }
     peers.get(key)?.close();
     peers.delete(key);
     disposeLiveness(participant.keyId);
-    mesh?.updateRoster(
-      rosterForMesh().filter((member) => member.memberId !== participant.memberId),
-    );
+    mesh?.updateRoster(rosterForMesh().filter((member) => member.memberId !== participant.memberId));
     participant.presence = 'pending';
   };
 
@@ -1940,11 +2017,14 @@ function createRoomSessionInternal(
   const repairPeers = (): void => {
     if (!identity || !negotiationsAllowed || !signaling) return;
     for (const participant of [...participants.values()]) {
-      if (participant.keyId === identity.keyId || participant.connectionId === undefined ||
-          (participant.role === 'guest' && !participant.credential)) continue;
+      if (
+        participant.keyId === identity.keyId ||
+        participant.connectionId === undefined ||
+        (participant.role === 'guest' && !participant.credential)
+      )
+        continue;
       // A live link works without the server, but a new one cannot be made.
-      if (reachable?.get(participant.keyId) === null &&
-          !peerOf(participant)) continue;
+      if (reachable?.get(participant.keyId) === null && !peerOf(participant)) continue;
       const peer = peers.get(peerKey(identity.keyId, participant.keyId));
       let attempt = pairAttempts.get(participant.keyId);
       if (peer && !attempt) {
@@ -1982,8 +2062,13 @@ function createRoomSessionInternal(
       return;
     }
     const superseded = peer.attemptId !== undefined && peer.attemptId !== frame.attemptId;
-    if (superseded && !peer.ready && participant && participant.publicKey &&
-        participant.connectionId === message.sourceConnectionId) {
+    if (
+      superseded &&
+      !peer.ready &&
+      participant &&
+      participant.publicKey &&
+      participant.connectionId === message.sourceConnectionId
+    ) {
       try {
         const verified = await verifyFrame(message.token as string, participant.publicKey);
         if (verified.type !== 'offer' || verified.attemptId !== frame.attemptId) return;
@@ -2000,9 +2085,7 @@ function createRoomSessionInternal(
 
   const rebindPeers = (): void => {
     const current = [...participants.values()].filter(
-      (participant) =>
-        participant.keyId !== identity?.keyId &&
-        participant.connectionId !== undefined,
+      (participant) => participant.keyId !== identity?.keyId && participant.connectionId !== undefined,
     );
     const wasRebinding = rebindingPeers;
     rebindingPeers = true;
@@ -2040,13 +2123,22 @@ function createRoomSessionInternal(
   /** Follows the server's list of who holds a place and how to reach them. */
   const applyPresence = (message: SignalingMessage): void => {
     if (message.roomId !== roomId || !identity || !Array.isArray(message.members)) return;
-    reachable = new Map(message.members.flatMap((member: unknown) =>
-      isRecord(member) && typeof member.keyId === 'string'
-        ? [[member.keyId, typeof member.connectionId === 'string' ? member.connectionId : null] as const] : []));
+    reachable = new Map(
+      message.members.flatMap((member: unknown) =>
+        isRecord(member) && typeof member.keyId === 'string'
+          ? [[member.keyId, typeof member.connectionId === 'string' ? member.connectionId : null] as const]
+          : [],
+      ),
+    );
     if (!ownMemberId()) return;
     for (const participant of [...participants.values()]) {
-      if (participant.role === 'guest' && participant.keyId !== identity.keyId &&
-          participant.credential && participant.connectionId !== undefined && !reachable.has(participant.keyId)) {
+      if (
+        participant.role === 'guest' &&
+        participant.keyId !== identity.keyId &&
+        participant.credential &&
+        participant.connectionId !== undefined &&
+        !reachable.has(participant.keyId)
+      ) {
         if (role === 'creator') void removeGuest(participant);
         else forgetGuest(participant);
       }
@@ -2060,8 +2152,13 @@ function createRoomSessionInternal(
     let moved = false;
     for (const participant of [...participants.values()]) {
       const connectionId = reachable.get(participant.keyId);
-      if (!connectionId || participant.keyId === identity.keyId || participant.connectionId === undefined ||
-          (participant.role === 'guest' && !participant.credential)) continue;
+      if (
+        !connectionId ||
+        participant.keyId === identity.keyId ||
+        participant.connectionId === undefined ||
+        (participant.role === 'guest' && !participant.credential)
+      )
+        continue;
       if (participant.connectionId !== connectionId) {
         replacePeer(participant);
         participant.connectionId = connectionId;
@@ -2093,10 +2190,7 @@ function createRoomSessionInternal(
     } catch {
       return;
     }
-    if (
-      epoch !== roomEpoch || roomTerminal ||
-      liveness.get(creatorParticipant.keyId)?.peer !== peer
-    ) return;
+    if (epoch !== roomEpoch || roomTerminal || liveness.get(creatorParticipant.keyId)?.peer !== peer) return;
     if (
       roster.type !== 'roster' ||
       roster.roomId !== roomId ||
@@ -2113,10 +2207,7 @@ function createRoomSessionInternal(
       } catch {
         return;
       }
-      if (
-        epoch !== roomEpoch || roomTerminal ||
-        liveness.get(creatorParticipant.keyId)?.peer !== peer
-      ) return;
+      if (epoch !== roomEpoch || roomTerminal || liveness.get(creatorParticipant.keyId)?.peer !== peer) return;
       if (
         member.type !== 'member' ||
         member.roomId !== roomId ||
@@ -2135,13 +2226,11 @@ function createRoomSessionInternal(
       if (entry.keyId === identity.keyId) continue;
       const existing = participants.get(entry.keyId);
       // The server knows current connections first, above all while the creator is away.
-      const connectionId = reachable?.get(entry.keyId) ??
-        (reachable?.has(entry.keyId) ? existing?.connectionId : undefined) ?? entry.connectionId;
-      if (
-        existing &&
-        existing.connectionId !== undefined &&
-        existing.connectionId !== connectionId
-      ) {
+      const connectionId =
+        reachable?.get(entry.keyId) ??
+        (reachable?.has(entry.keyId) ? existing?.connectionId : undefined) ??
+        entry.connectionId;
+      if (existing && existing.connectionId !== undefined && existing.connectionId !== connectionId) {
         replacePeer(existing);
       }
       const participant: Participant = existing ?? {
@@ -2213,9 +2302,14 @@ function createRoomSessionInternal(
       // Someone gone this long has closed their own copy of the room too.
       for (const participant of [...participants.values()]) {
         const disconnected = disconnectedAt.get(participant.keyId);
-        if (participant.role === 'guest' && participant.connectionId !== undefined &&
-            participant.presence !== 'online' && disconnected !== undefined &&
-            current - disconnected >= reconnectWindowMs) void removeGuest(participant);
+        if (
+          participant.role === 'guest' &&
+          participant.connectionId !== undefined &&
+          participant.presence !== 'online' &&
+          disconnected !== undefined &&
+          current - disconnected >= reconnectWindowMs
+        )
+          void removeGuest(participant);
       }
       // Guests ignore a roster they already have, so repeating it is harmless
       // and makes up for one that was lost.
@@ -2231,10 +2325,7 @@ function createRoomSessionInternal(
       if (!peer.ready) continue;
       if (current - state.lastReceivedAt > livenessTimeoutMs) {
         setPresence(state.remoteKeyId, 'offline');
-        if (
-          role === 'guest' &&
-          state.remoteKeyId === creatorKeyId
-        ) {
+        if (role === 'guest' && state.remoteKeyId === creatorKeyId) {
           startCreatorReconnect();
         }
         continue;
@@ -2255,28 +2346,36 @@ function createRoomSessionInternal(
         state.pendingTimers.delete(oldest);
       }
       state.pending.add(challenge.nonce);
-      state.pendingTimers.set(challenge.nonce, setTimeout(() => {
-        state.pending.delete(challenge.nonce);
-        state.pendingTimers.delete(challenge.nonce);
-      }, livenessTimeoutMs));
-      void signFrame(identity, challenge).then((credential) => {
-        if (
-          epoch === roomEpoch && !roomTerminal && tickRoomId === roomId &&
-          liveness.get(keyIdValue) === state && state.peer === peer &&
-          peer.ready && state.pending.has(challenge.nonce)
-        ) {
-          if (!peer.send({ ...challenge, credential }) &&
-              liveness.get(keyIdValue) === state) {
-            state.pending.delete(challenge.nonce);
-            clearTimeout(state.pendingTimers.get(challenge.nonce));
-            state.pendingTimers.delete(challenge.nonce);
+      state.pendingTimers.set(
+        challenge.nonce,
+        setTimeout(() => {
+          state.pending.delete(challenge.nonce);
+          state.pendingTimers.delete(challenge.nonce);
+        }, livenessTimeoutMs),
+      );
+      void signFrame(identity, challenge)
+        .then((credential) => {
+          if (
+            epoch === roomEpoch &&
+            !roomTerminal &&
+            tickRoomId === roomId &&
+            liveness.get(keyIdValue) === state &&
+            state.peer === peer &&
+            peer.ready &&
+            state.pending.has(challenge.nonce)
+          ) {
+            if (!peer.send({ ...challenge, credential }) && liveness.get(keyIdValue) === state) {
+              state.pending.delete(challenge.nonce);
+              clearTimeout(state.pendingTimers.get(challenge.nonce));
+              state.pendingTimers.delete(challenge.nonce);
+            }
           }
-        }
-      }).catch(() => {
-        state.pending.delete(challenge.nonce);
-        clearTimeout(state.pendingTimers.get(challenge.nonce));
-        state.pendingTimers.delete(challenge.nonce);
-      });
+        })
+        .catch(() => {
+          state.pending.delete(challenge.nonce);
+          clearTimeout(state.pendingTimers.get(challenge.nonce));
+          state.pendingTimers.delete(challenge.nonce);
+        });
     }
   };
 
@@ -2291,8 +2390,7 @@ function createRoomSessionInternal(
       roster: rosterForMesh(),
       localRole: role,
       creatorKeyId,
-      creatorPublicKey:
-        role === 'creator' ? identity.publicKey : (invite?.creatorKey as JsonWebKey),
+      creatorPublicKey: role === 'creator' ? identity.publicKey : (invite?.creatorKey as JsonWebKey),
       createPeer: peerFactory,
     });
   };
@@ -2327,13 +2425,14 @@ function createRoomSessionInternal(
     if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity) return;
     pendingGuests.set(connectionId, pending);
     try {
-      const token = await admittedBy.issueChallenge(
-        inviteId,
-        guestKeyId,
-        connectionId,
-      );
-      if (!isCurrent() || admission !== admittedBy || identity !== ownerIdentity ||
-          pendingGuests.get(connectionId) !== pending) return;
+      const token = await admittedBy.issueChallenge(inviteId, guestKeyId, connectionId);
+      if (
+        !isCurrent() ||
+        admission !== admittedBy ||
+        identity !== ownerIdentity ||
+        pendingGuests.get(connectionId) !== pending
+      )
+        return;
       await socket.send({
         type: 'challenge',
         connectionId,
@@ -2359,8 +2458,7 @@ function createRoomSessionInternal(
     if (!pending || typeof message.token !== 'string') return;
     try {
       const reservation = await admittedBy.acceptProof(message.token);
-      if (!isCurrent() || admission !== admittedBy ||
-          pendingGuests.get(connectionId) !== pending) return;
+      if (!isCurrent() || admission !== admittedBy || pendingGuests.get(connectionId) !== pending) return;
       pending.reservation = reservation;
       reservations.set(pending.guestKeyId, reservation);
       await socket.send({
@@ -2375,10 +2473,7 @@ function createRoomSessionInternal(
     }
   };
 
-  const admitAuthenticatedGuest = async (
-    message: SignalingMessage,
-    readyPeer?: PeerSession,
-  ): Promise<void> => {
+  const admitAuthenticatedGuest = async (message: SignalingMessage, readyPeer?: PeerSession): Promise<void> => {
     if (role !== 'creator' || !admission || !identity) return;
     if (typeof message.roomId !== 'string' || message.roomId !== roomId) return;
     const guestKeyId = text(message.guestKeyId, 'guest key ID');
@@ -2388,19 +2483,21 @@ function createRoomSessionInternal(
     const admittedBy = admission;
     const admittedIdentity = identity;
     const generation = readyPeer
-      ? provisionalPeers.get(guestKeyId)?.generation ??
-        (guestAuthenticationGeneration.get(guestKeyId) ?? 0)
+      ? (provisionalPeers.get(guestKeyId)?.generation ?? guestAuthenticationGeneration.get(guestKeyId) ?? 0)
       : (guestAuthenticationGeneration.get(guestKeyId) ?? 0) + 1;
     if (!readyPeer) guestAuthenticationGeneration.set(guestKeyId, generation);
     const isCurrent = (): boolean =>
-      epoch === roomEpoch && !roomTerminal && socket === signaling &&
+      epoch === roomEpoch &&
+      !roomTerminal &&
+      socket === signaling &&
       negotiationsAllowed &&
-      admittedBy === admission && admittedIdentity === identity &&
+      admittedBy === admission &&
+      admittedIdentity === identity &&
       guestAuthenticationGeneration.get(guestKeyId) === generation;
     const existing = participants.get(guestKeyId);
     const publicKey = isRecord(message.publicKey)
       ? (message.publicKey as JsonWebKey)
-      : existing?.publicKey ?? pendingGuests.get(connectionId)?.publicKey;
+      : (existing?.publicKey ?? pendingGuests.get(connectionId)?.publicKey);
     if (!publicKey) return;
     try {
       const actualKeyId = await keyId(publicKey);
@@ -2425,8 +2522,7 @@ function createRoomSessionInternal(
     const reservation = pending?.reservation ?? reservations.get(guestKeyId);
     if (!pending || !reservation || reservation.guestKeyId !== guestKeyId) return;
     let provisional = provisionalPeers.get(guestKeyId);
-    if (currentParticipant?.credential &&
-        currentParticipant.connectionId !== connectionId) {
+    if (currentParticipant?.credential && currentParticipant.connectionId !== connectionId) {
       pendingGuestAuthentications.delete(guestKeyId);
       replacePeer(currentParticipant);
       currentParticipant.connectionId = connectionId;
@@ -2434,12 +2530,14 @@ function createRoomSessionInternal(
       const peer = addPeer(currentParticipant);
       if (!peer) return;
       setPendingGuestAuthentication(guestKeyId, { peer, message, generation });
-      if (!readyPeer || peer !== readyPeer || !peer.ready ||
-          !peer.relayVerified || !peer.authenticated) return;
+      if (!readyPeer || peer !== readyPeer || !peer.ready || !peer.relayVerified || !peer.authenticated) return;
     }
     if (!currentParticipant?.credential) {
-      if (!provisional || provisional.generation !== generation ||
-          provisional.participant.connectionId !== connectionId) {
+      if (
+        !provisional ||
+        provisional.generation !== generation ||
+        provisional.participant.connectionId !== connectionId
+      ) {
         provisional?.peer.close();
         const participant: Participant = {
           memberId: guestKeyId,
@@ -2493,11 +2591,20 @@ function createRoomSessionInternal(
           },
         };
         peer = peerFactory(options);
-        const entry = { peer, participant, message, reservation, generation,
-          timeout: undefined as unknown as ReturnType<typeof setTimeout> };
+        const entry = {
+          peer,
+          participant,
+          message,
+          reservation,
+          generation,
+          timeout: undefined as unknown as ReturnType<typeof setTimeout>,
+        };
         entry.timeout = setTimeout(() => {
-          if (provisionalPeers.get(guestKeyId) !== entry ||
-              peers.get(peerKey(admittedIdentity.keyId, guestKeyId)) === peer) return;
+          if (
+            provisionalPeers.get(guestKeyId) !== entry ||
+            peers.get(peerKey(admittedIdentity.keyId, guestKeyId)) === peer
+          )
+            return;
           provisionalPeers.delete(guestKeyId);
           if (pendingGuestAuthentications.get(guestKeyId)?.peer === peer) {
             pendingGuestAuthentications.delete(guestKeyId);
@@ -2505,13 +2612,23 @@ function createRoomSessionInternal(
           if (guestAuthenticationGeneration.get(guestKeyId) === generation) {
             guestAuthenticationGeneration.set(guestKeyId, generation + 1);
           }
-          try { peer.close(); } catch { /* stale peer cleanup is best effort */ }
+          try {
+            peer.close();
+          } catch {
+            /* stale peer cleanup is best effort */
+          }
         }, provisionalPeerTimeoutMs);
         provisional = entry;
         provisionalPeers.set(guestKeyId, provisional);
       }
-      if (!readyPeer || provisional.peer !== readyPeer || !readyPeer.ready ||
-          !readyPeer.relayVerified || !readyPeer.authenticated) return;
+      if (
+        !readyPeer ||
+        provisional.peer !== readyPeer ||
+        !readyPeer.ready ||
+        !readyPeer.relayVerified ||
+        !readyPeer.authenticated
+      )
+        return;
     }
     if (currentParticipant?.credential) {
       if (!readyPeer) {
@@ -2522,10 +2639,16 @@ function createRoomSessionInternal(
         }
       }
       const retry = pendingGuestAuthentications.get(guestKeyId);
-      if (!retry || retry.peer !== readyPeer || !readyPeer?.ready ||
-          !readyPeer.relayVerified || !readyPeer.authenticated ||
-          currentParticipant.connectionId !== connectionId ||
-          !isCurrent()) return;
+      if (
+        !retry ||
+        retry.peer !== readyPeer ||
+        !readyPeer?.ready ||
+        !readyPeer.relayVerified ||
+        !readyPeer.authenticated ||
+        currentParticipant.connectionId !== connectionId ||
+        !isCurrent()
+      )
+        return;
       pendingGuestAuthentications.delete(guestKeyId);
       rosterRevision += 1;
       await socket?.send({
@@ -2538,40 +2661,37 @@ function createRoomSessionInternal(
     }
     const activeProvisional = provisional;
     const ownsProvisional = (): boolean =>
-      isCurrent() && !!activeProvisional && !!readyPeer &&
+      isCurrent() &&
+      !!activeProvisional &&
+      !!readyPeer &&
       provisionalPeers.get(guestKeyId) === activeProvisional &&
       activeProvisional.peer === readyPeer &&
       activeProvisional.generation === generation &&
       activeProvisional.participant.connectionId === connectionId &&
       activeProvisional.reservation === reservation &&
-      readyPeer.ready && readyPeer.relayVerified && readyPeer.authenticated;
+      readyPeer.ready &&
+      readyPeer.relayVerified &&
+      readyPeer.authenticated;
     let preparedMember: Awaited<ReturnType<typeof verifyFrame>> | undefined;
     let committed = false;
     try {
-      const welcome = await admittedBy.commit(
-        reservation.inviteId,
-        guestKeyId,
-        connectionId,
-        async (candidate) => {
-          if (!ownsProvisional()) throw new Error('provisional peer is stale');
-          const member = await verifyFrame(candidate.credential, admittedIdentity.publicKey);
-          if (!ownsProvisional() || member.type !== 'member') {
-            throw new Error('provisional peer is stale');
-          }
-          if (!readyPeer?.promoteGuest) throw new Error('peer cannot be promoted');
-          await readyPeer.promoteGuest(candidate.credential);
-          if (!ownsProvisional()) throw new Error('provisional peer is stale');
-          preparedMember = member;
-          return ownsProvisional;
-        },
-      );
+      const welcome = await admittedBy.commit(reservation.inviteId, guestKeyId, connectionId, async (candidate) => {
+        if (!ownsProvisional()) throw new Error('provisional peer is stale');
+        const member = await verifyFrame(candidate.credential, admittedIdentity.publicKey);
+        if (!ownsProvisional() || member.type !== 'member') {
+          throw new Error('provisional peer is stale');
+        }
+        if (!readyPeer?.promoteGuest) throw new Error('peer cannot be promoted');
+        await readyPeer.promoteGuest(candidate.credential);
+        if (!ownsProvisional()) throw new Error('provisional peer is stale');
+        preparedMember = member;
+        return ownsProvisional;
+      });
       committed = true;
       const member = preparedMember;
       if (!ownsProvisional() || !member || member.type !== 'member') return;
       const latestParticipant = participants.get(guestKeyId);
-      const rosterChanged =
-        !latestParticipant || connectionChanged ||
-        latestParticipant.connectionId !== connectionId;
+      const rosterChanged = !latestParticipant || connectionChanged || latestParticipant.connectionId !== connectionId;
       if (latestParticipant) {
         replacePeer(latestParticipant);
         welcomeSent.delete(guestKeyId);
@@ -2622,7 +2742,11 @@ function createRoomSessionInternal(
       if (!committed && activeProvisional && provisionalPeers.get(guestKeyId) === activeProvisional) {
         provisionalPeers.delete(guestKeyId);
         clearTimeout(activeProvisional.timeout);
-        try { activeProvisional.peer.close(); } catch { /* failed peer cleanup is best effort */ }
+        try {
+          activeProvisional.peer.close();
+        } catch {
+          /* failed peer cleanup is best effort */
+        }
       }
       return;
     }
@@ -2652,12 +2776,11 @@ function createRoomSessionInternal(
         if (!found && !['invite-unknown', 'room-ended', 'rate-limited'].includes(String(message.type))) return;
         unsubscribe();
         if (found) {
-          resolveInvite(link, message.roomId, message.creatorKey)
-            .then(resolve, () => {
-              setState('error', 'invite-mismatch');
-              resolveEnter();
-              resolve(undefined);
-            });
+          resolveInvite(link, message.roomId, message.creatorKey).then(resolve, () => {
+            setState('error', 'invite-mismatch');
+            resolveEnter();
+            resolve(undefined);
+          });
           return;
         }
         // The message handler reports an ended room.
@@ -2673,8 +2796,7 @@ function createRoomSessionInternal(
   const handleSignal = async (message: SignalingMessage): Promise<void> => {
     const epoch = roomEpoch;
     const socket = signaling;
-    const isCurrent = (): boolean =>
-      epoch === roomEpoch && !roomTerminal && socket === signaling;
+    const isCurrent = (): boolean => epoch === roomEpoch && !roomTerminal && socket === signaling;
     if (!isCurrent() || !socket) return;
     if (view.state === 'creating' || view.state === 'joining') {
       logConnection(`Server: ${String(message.type).slice(0, 40)}`);
@@ -2690,17 +2812,10 @@ function createRoomSessionInternal(
       const challengeId = text(message.challengeId, 'challenge ID');
       const challengeKeyId = text(message.keyId, 'key ID');
       const challengeRole = message.role;
-      if (
-        challengeRoomId !== roomId ||
-        challengeKeyId !== identity.keyId ||
-        challengeRole !== role
-      ) {
+      if (challengeRoomId !== roomId || challengeKeyId !== identity.keyId || challengeRole !== role) {
         return;
       }
-      if (
-        localConnectionId !== undefined &&
-        localConnectionId !== connectionId
-      ) {
+      if (localConnectionId !== undefined && localConnectionId !== connectionId) {
         needsPeerRebind = true;
       }
       localConnectionId = connectionId;
@@ -2738,30 +2853,43 @@ function createRoomSessionInternal(
             openingSealed = true;
             return openingMessage;
           },
-          generateAlias: () => pickGuestName(
-            new Set([...participants.values()].flatMap((participant) =>
-              [participant.alias, displayName(participant)].map(nicknameKey))),
-          ),
-          ...(restoredLink ? { restored: {
-            link: restoredLink,
-            guestKeyIds: [...participants.values()].filter((member) => member.role === 'guest').map((member) => member.keyId),
-          } } : {}),
+          generateAlias: () =>
+            pickGuestName(
+              new Set(
+                [...participants.values()].flatMap((participant) =>
+                  [participant.alias, displayName(participant)].map(nicknameKey),
+                ),
+              ),
+            ),
+          ...(restoredLink
+            ? {
+                restored: {
+                  link: restoredLink,
+                  guestKeyIds: [...participants.values()]
+                    .filter((member) => member.role === 'guest')
+                    .map((member) => member.keyId),
+                },
+              }
+            : {}),
           verifyProofContext: () => true,
           isSeatApproved: (context) => {
             const reservation = reservations.get(context.guestKeyId);
-            return !!reservation &&
+            return (
+              !!reservation &&
               reservation.inviteId === context.inviteId &&
               reservation.reservationId === context.reservationId &&
               (reservation.connectionId === context.connectionId ||
-                participants.get(context.guestKeyId)?.credential !== undefined);
+                participants.get(context.guestKeyId)?.credential !== undefined)
+            );
           },
           isAuthenticatedRelay: (context) => {
             const currentPeer = provisionalPeers.get(context.guestKeyId);
             const retryPeer = pendingGuestAuthentications.get(context.guestKeyId)?.peer;
-            const peer = currentPeer?.participant.connectionId === context.connectionId &&
+            const peer =
+              currentPeer?.participant.connectionId === context.connectionId &&
               currentPeer.reservation.reservationId === context.reservationId
-              ? currentPeer.peer
-              : retryPeer;
+                ? currentPeer.peer
+                : retryPeer;
             return !!peer && peer.ready && peer.relayVerified && peer.authenticated;
           },
         });
@@ -2826,20 +2954,14 @@ function createRoomSessionInternal(
       if (typeof message.roomId !== 'string' || message.roomId !== roomId) {
         return;
       }
-      if (
-        typeof message.guestKeyId !== 'string' ||
-        message.guestKeyId !== identity.keyId
-      ) {
+      if (typeof message.guestKeyId !== 'string' || message.guestKeyId !== identity.keyId) {
         return;
       }
       if (typeof message.creatorConnectionId === 'string') {
         creatorConnectionId = message.creatorConnectionId;
         reachable?.set(creatorKeyId, creatorConnectionId);
       }
-      localReservationId =
-        typeof message.reservationId === 'string'
-          ? message.reservationId
-          : localReservationId;
+      localReservationId = typeof message.reservationId === 'string' ? message.reservationId : localReservationId;
       if (roomId && creatorConnectionId) {
         const creatorParticipant = participants.get(creatorKeyId);
         if (!creatorParticipant) {
@@ -2873,10 +2995,7 @@ function createRoomSessionInternal(
     if (isMessageType(message, 'guest-admitted')) {
       if (role !== 'guest' || !identity || !invite) return;
       const member = objectMessage(message, 'member') as unknown as MemberFrame;
-      const credential =
-        typeof message.credential === 'string'
-          ? message.credential
-          : undefined;
+      const credential = typeof message.credential === 'string' ? message.credential : undefined;
       if (!credential) return;
       let verified: Awaited<ReturnType<typeof verifyFrame>>;
       try {
@@ -2965,10 +3084,7 @@ function createRoomSessionInternal(
         return;
       }
       const frame = message.frame;
-      const remoteKeyId =
-        frame.fromKeyId === identity?.keyId
-          ? frame.toKeyId
-          : frame.fromKeyId;
+      const remoteKeyId = frame.fromKeyId === identity?.keyId ? frame.toKeyId : frame.fromKeyId;
       if (typeof remoteKeyId !== 'string' || !identity) return;
       const provisional = provisionalPeers.get(remoteKeyId)?.peer;
       if (frame.type === 'offer' && !(provisional && !peers.has(peerKey(identity.keyId, remoteKeyId)))) {
@@ -2987,8 +3103,7 @@ function createRoomSessionInternal(
       const guestKeyId = text(message.guestKeyId, 'guest key ID');
       const participant = participants.get(guestKeyId);
       if (!participant) return;
-      if (typeof message.connectionId === 'string' &&
-          participant.connectionId !== message.connectionId) return;
+      if (typeof message.connectionId === 'string' && participant.connectionId !== message.connectionId) return;
       await removeGuest(participant);
       return;
     }
@@ -2996,9 +3111,14 @@ function createRoomSessionInternal(
       if (view.state === 'joining') {
         setState('no-conversation', 'No conversation');
         resolveEnter();
-      } else if (![...participants.values()].some((participant) =>
-        (role === 'creator' || participant.role === 'creator') && participant.presence === 'online' &&
-        peerOf(participant))) {
+      } else if (
+        ![...participants.values()].some(
+          (participant) =>
+            (role === 'creator' || participant.role === 'creator') &&
+            participant.presence === 'online' &&
+            peerOf(participant),
+        )
+      ) {
         // The notice is unsigned, so a live link to the creator outranks it.
         terminal();
       }
@@ -3009,16 +3129,19 @@ function createRoomSessionInternal(
       if (isCurrent()) await socket.send({ type: 'heartbeat' });
       return;
     }
-    if (
-      isMessageType(message, 'room-not-found')
-    ) {
+    if (isMessageType(message, 'room-not-found')) {
       setState('no-conversation', 'No conversation');
       resolveEnter();
       return;
     }
     // The creator gets these as replies about someone else's attempt to join.
-    if (role === 'creator' && ['room-full', 'connection-limit', 'invite-used', 'guest-key-used', 'seat-expired']
-      .some((type) => isMessageType(message, type))) return;
+    if (
+      role === 'creator' &&
+      ['room-full', 'connection-limit', 'invite-used', 'guest-key-used', 'seat-expired'].some((type) =>
+        isMessageType(message, type),
+      )
+    )
+      return;
     if (isMessageType(message, 'room-full') || isMessageType(message, 'connection-limit')) {
       setState('full', 'Room is full');
       resolveEnter();
@@ -3073,14 +3196,7 @@ function createRoomSessionInternal(
   let reconnectSignaling = async (): Promise<void> => undefined;
 
   const scheduleSignalingReconnect = (): void => {
-    if (
-      roomTerminal ||
-      !roomId ||
-      !identity ||
-      !role ||
-      signalingRetryTimer ||
-      signalingReconnectInFlight
-    ) {
+    if (roomTerminal || !roomId || !identity || !role || signalingRetryTimer || signalingReconnectInFlight) {
       return;
     }
     void reconnectSignaling();
@@ -3111,8 +3227,7 @@ function createRoomSessionInternal(
       clearRefreshTimers();
     };
     const current = (): boolean =>
-      epoch === roomEpoch && generation === signalingGeneration &&
-      signaling === connection && !roomTerminal;
+      epoch === roomEpoch && generation === signalingGeneration && signaling === connection && !roomTerminal;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let refreshRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3189,25 +3304,31 @@ function createRoomSessionInternal(
       if (isMessageType(message, 'turn')) {
         if (invalidated || message.roomId !== roomId) return;
         try {
-          if (message.validForMs !== undefined &&
-              (typeof message.validForMs !== 'number' ||
-               !Number.isSafeInteger(message.validForMs) ||
-               message.validForMs <= 0 || message.validForMs > 600_000)) {
+          if (
+            message.validForMs !== undefined &&
+            (typeof message.validForMs !== 'number' ||
+              !Number.isSafeInteger(message.validForMs) ||
+              message.validForMs <= 0 ||
+              message.validForMs > 600_000)
+          ) {
             failGrant();
             return;
           }
           const nextIceServers = parseIceServers(message.servers);
           const previousGrant = relayCredentialGrant;
-          const credentialsChanged = previousGrant !== undefined &&
+          const credentialsChanged =
+            previousGrant !== undefined &&
             (previousGrant.length !== nextIceServers.length ||
               previousGrant.some((server, index) => {
                 const next = nextIceServers[index];
                 const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
                 const nextUrls = Array.isArray(next.urls) ? next.urls : [next.urls];
-                return server.username !== next.username ||
+                return (
+                  server.username !== next.username ||
                   server.credential !== next.credential ||
                   urls.length !== nextUrls.length ||
-                  urls.some((url, urlIndex) => url !== nextUrls[urlIndex]);
+                  urls.some((url, urlIndex) => url !== nextUrls[urlIndex])
+                );
               }));
           relayCredentialGrant = nextIceServers;
           iceServers = nextIceServers;
@@ -3218,8 +3339,9 @@ function createRoomSessionInternal(
           if (
             credentialsChanged &&
             view.state === 'connected' &&
-            [...peers.values()].some((peer) =>
-              peer.ready && peer.authenticated && peer.relayVerified && ownsPeer(peer)) &&
+            [...peers.values()].some(
+              (peer) => peer.ready && peer.authenticated && peer.relayVerified && ownsPeer(peer),
+            ) &&
             !rotatedForGrant
           ) {
             rotatedForGrant = true;
@@ -3230,31 +3352,44 @@ function createRoomSessionInternal(
           failGrant();
           return;
         }
-        void drain().catch(() => { if (current()) failGrant(); });
+        void drain().catch(() => {
+          if (current()) failGrant();
+        });
         return;
       }
-      if (isMessageType(message, 'guest-left') && message.roomId === roomId &&
-          typeof message.guestKeyId === 'string' && typeof message.connectionId === 'string') {
-        let matches = pendingGuests.has(message.connectionId) ||
+      if (
+        isMessageType(message, 'guest-left') &&
+        message.roomId === roomId &&
+        typeof message.guestKeyId === 'string' &&
+        typeof message.connectionId === 'string'
+      ) {
+        let matches =
+          pendingGuests.has(message.connectionId) ||
           participants.get(message.guestKeyId)?.connectionId === message.connectionId ||
           provisionalPeers.get(message.guestKeyId)?.participant.connectionId === message.connectionId;
         for (let index = deferred.length - 1; index >= 0; index--) {
           const item = deferred[index];
-          if ((isMessageType(item, 'guest-authenticated') &&
-               item.guestKeyId === message.guestKeyId && item.connectionId === message.connectionId) ||
-              (isMessageType(item, 'signal') && item.sourceConnectionId === message.connectionId)) {
+          if (
+            (isMessageType(item, 'guest-authenticated') &&
+              item.guestKeyId === message.guestKeyId &&
+              item.connectionId === message.connectionId) ||
+            (isMessageType(item, 'signal') && item.sourceConnectionId === message.connectionId)
+          ) {
             deferred.splice(index, 1);
             matches = true;
           }
         }
         if (matches) {
           pendingGuests.delete(message.connectionId);
-          guestAuthenticationGeneration.set(message.guestKeyId,
-            (guestAuthenticationGeneration.get(message.guestKeyId) ?? 0) + 1);
+          guestAuthenticationGeneration.set(
+            message.guestKeyId,
+            (guestAuthenticationGeneration.get(message.guestKeyId) ?? 0) + 1,
+          );
         }
       }
       if (invalidated && isMessageType(message, 'room-opened')) return;
-      const needsGrant = isMessageType(message, 'guest-connected') ||
+      const needsGrant =
+        isMessageType(message, 'guest-connected') ||
         isMessageType(message, 'guest-authenticated') ||
         isMessageType(message, 'guest-admitted') ||
         isMessageType(message, 'room-resumed') ||
@@ -3287,7 +3422,11 @@ function createRoomSessionInternal(
     dropSignaling = () => {
       if (signaling !== connection) return;
       detach();
-      try { connection.close(); } catch { /* it is already unusable */ }
+      try {
+        connection.close();
+      } catch {
+        /* it is already unusable */
+      }
     };
     const unsubscribeClose = connection.onClose(() => {
       if (epoch !== roomEpoch || generation !== signalingGeneration) return;
@@ -3312,13 +3451,7 @@ function createRoomSessionInternal(
   };
 
   reconnectSignaling = async (): Promise<void> => {
-    if (
-      signalingReconnectInFlight ||
-      roomTerminal ||
-      !roomId ||
-      !identity ||
-      !role
-    ) {
+    if (signalingReconnectInFlight || roomTerminal || !roomId || !identity || !role) {
       return;
     }
     signalingReconnectInFlight = true;
@@ -3406,10 +3539,8 @@ function createRoomSessionInternal(
     iceServers = [...initialIceServers];
     publish(view.state);
     void (async () => {
-      const currentIdentity = identity ??
-        (dependencies.createIdentity
-          ? await dependencies.createIdentity()
-          : await createIdentity());
+      const currentIdentity =
+        identity ?? (dependencies.createIdentity ? await dependencies.createIdentity() : await createIdentity());
       if (epoch !== roomEpoch) return;
       identity = currentIdentity;
       if (dependencies.onSave) savedKey = await exportIdentity(currentIdentity);
@@ -3482,7 +3613,9 @@ function createRoomSessionInternal(
       return member;
     };
     const self = creator ? undefined : await memberOf(saved.credential!);
-    const members = await Promise.all(saved.members.map(async (entry) => ({ ...entry, member: await memberOf(entry.credential) })));
+    const members = await Promise.all(
+      saved.members.map(async (entry) => ({ ...entry, member: await memberOf(entry.credential) })),
+    );
     if (epoch !== roomEpoch) return;
     if (creator ? restoredIdentity.keyId !== restoredCreatorKeyId : self?.guestKeyId !== restoredIdentity.keyId) {
       throw new Error('saved room is unusable');
@@ -3510,8 +3643,12 @@ function createRoomSessionInternal(
     restoring = true;
     iceServers = [...initialIceServers];
     participants.set(creatorKeyId, {
-      memberId: creatorKeyId, keyId: creatorKeyId, role: 'creator', alias: hostName(creatorKeyId),
-      publicKey: link.creatorKey, presence: creator ? 'online' : 'offline',
+      memberId: creatorKeyId,
+      keyId: creatorKeyId,
+      role: 'creator',
+      alias: hostName(creatorKeyId),
+      publicKey: link.creatorKey,
+      presence: creator ? 'online' : 'offline',
       ...(creator ? {} : { connectionId: unknownConnection }),
     });
     if (self) {
@@ -3520,9 +3657,15 @@ function createRoomSessionInternal(
       localReservationId = self.reservationId;
       creatorConnectionId = unknownConnection;
       participants.set(identity.keyId, {
-        memberId: self.memberId, keyId: identity.keyId, role: 'guest', alias: self.alias,
-        credential: saved.credential, publicKey: identity.publicKey, connectionId: unknownConnection,
-        reservationId: self.reservationId, presence: 'pending',
+        memberId: self.memberId,
+        keyId: identity.keyId,
+        role: 'guest',
+        alias: self.alias,
+        credential: saved.credential,
+        publicKey: identity.publicKey,
+        connectionId: unknownConnection,
+        reservationId: self.reservationId,
+        presence: 'pending',
       });
     } else {
       inviteUrl = saved.link;
@@ -3531,14 +3674,23 @@ function createRoomSessionInternal(
     }
     for (const { member, credential, publicKey, left } of members) {
       participants.set(member.guestKeyId, {
-        memberId: member.memberId, keyId: member.guestKeyId, role: 'guest', alias: member.alias,
-        credential, publicKey, reservationId: member.reservationId, presence: 'offline',
+        memberId: member.memberId,
+        keyId: member.guestKeyId,
+        role: 'guest',
+        alias: member.alias,
+        credential,
+        publicKey,
+        reservationId: member.reservationId,
+        presence: 'offline',
         ...(left ? {} : { connectionId: unknownConnection }),
       });
       if (!creator || left) continue;
       reservations.set(member.guestKeyId, {
-        inviteId: member.inviteId, guestKeyId: member.guestKeyId, reservationId: member.reservationId,
-        connectionId: unknownConnection, token: '',
+        inviteId: member.inviteId,
+        guestKeyId: member.guestKeyId,
+        reservationId: member.reservationId,
+        connectionId: unknownConnection,
+        token: '',
       });
       welcomeByGuest.set(member.guestKeyId, { credential, openingMessage: '' });
     }
@@ -3576,9 +3728,7 @@ function createRoomSessionInternal(
         }
         return;
       }
-      const creator = creatorKeyId
-        ? peers.get(peerKey(identity.keyId, creatorKeyId))
-        : undefined;
+      const creator = creatorKeyId ? peers.get(peerKey(identity.keyId, creatorKeyId)) : undefined;
       const memberId = localMember?.memberId;
       if (creator && memberId) {
         const frame = {
@@ -3660,7 +3810,8 @@ function createRoomSessionInternal(
               relayed: peer?.relayVerified ?? false,
               attempts: pairAttempts.get(participant.keyId)?.count ?? 1,
               ...(peer?.ready && heard !== undefined
-                ? { lastHeardSeconds: Math.round((currentTime() - heard) / 1000) } : {}),
+                ? { lastHeardSeconds: Math.round((currentTime() - heard) / 1000) }
+                : {}),
             };
           }),
         events: [...connectionEvents],

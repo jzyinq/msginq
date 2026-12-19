@@ -152,14 +152,19 @@ function requireRecipients(value: unknown): string[] {
 }
 
 function requireMessageOrder(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > maxMessageOrder) invalid('invalid message order');
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > maxMessageOrder)
+    invalid('invalid message order');
   return value;
 }
 
 export function validateChatText(value: unknown): string {
   // Line breaks and tabs are ordinary message content, such as pasted code.
-  if (typeof value !== 'string' || value.length === 0 || encodeUtf8(value).byteLength > 8192 ||
-      /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    encodeUtf8(value).byteLength > 8192 ||
+    /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value)
+  ) {
     invalid('invalid chat text');
   }
   return value;
@@ -171,8 +176,11 @@ export function validateChatText(value: unknown): string {
  */
 export const openingSeparator = '\u001e';
 export function validateOpeningMessage(value: unknown): string {
-  if (typeof value !== 'string' || encodeUtf8(value).byteLength > 8192 ||
-      /[\u0000-\u0008\u000b-\u001d\u001f\u007f]/u.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    encodeUtf8(value).byteLength > 8192 ||
+    /[\u0000-\u0008\u000b-\u001d\u001f\u007f]/u.test(value)
+  ) {
     invalid('invalid welcome opening message');
   }
   return value;
@@ -207,8 +215,11 @@ export const maxNicknameLength = 24;
 export function validateNickname(value: unknown): string {
   if (typeof value !== 'string') invalid('invalid nickname');
   const nickname = value.trim().replace(/\s+/gu, ' ');
-  if (nickname.length === 0 || [...nickname].length > maxNicknameLength ||
-      /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(nickname)) {
+  if (
+    nickname.length === 0 ||
+    [...nickname].length > maxNicknameLength ||
+    /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(nickname)
+  ) {
     invalid('invalid nickname');
   }
   return nickname;
@@ -343,12 +354,7 @@ export type SignedFrame =
   | SocketAuthFrame;
 
 export type SignalFrame =
-  | JoinChallengeFrame
-  | SeatReservationFrame
-  | OfferFrame
-  | AnswerFrame
-  | RoomEndFrame
-  | SocketAuthFrame;
+  JoinChallengeFrame | SeatReservationFrame | OfferFrame | AnswerFrame | RoomEndFrame | SocketAuthFrame;
 
 export type DataFrame =
   | AudienceRequestFrame
@@ -390,16 +396,9 @@ function invalid(message: string): never {
   throw new TypeError(message);
 }
 
-function requireCompactTokenSize(
-  headerSegment: string,
-  payloadSegment: string,
-  signatureBytes: number,
-): void {
+function requireCompactTokenSize(headerSegment: string, payloadSegment: string, signatureBytes: number): void {
   const signatureSegmentBytes = Math.ceil((signatureBytes * 4) / 3);
-  const tokenBytes =
-    encodeUtf8(`${headerSegment}.${payloadSegment}`).byteLength +
-    1 +
-    signatureSegmentBytes;
+  const tokenBytes = encodeUtf8(`${headerSegment}.${payloadSegment}`).byteLength + 1 + signatureSegmentBytes;
   if (tokenBytes > maxCompactTokenBytes) {
     invalid('compact JWS exceeds size limit');
   }
@@ -413,16 +412,8 @@ function parseJson(value: Uint8Array, field: string): unknown {
   }
 }
 
-function parseCompactJws(
-  token: string,
-  expectedAlgorithm: 'ES256' | 'HS256',
-  signatureLength: number,
-): CompactJws {
-  if (
-    typeof token !== 'string' ||
-    token.length === 0 ||
-    encodeUtf8(token).byteLength > maxCompactTokenBytes
-  ) {
+function parseCompactJws(token: string, expectedAlgorithm: 'ES256' | 'HS256', signatureLength: number): CompactJws {
+  if (typeof token !== 'string' || token.length === 0 || encodeUtf8(token).byteLength > maxCompactTokenBytes) {
     return invalid('invalid compact JWS');
   }
 
@@ -454,11 +445,7 @@ function parseCompactJws(
   };
 }
 
-function commonFrame(
-  input: Record<string, unknown>,
-  type: string,
-  fields: readonly string[],
-): { roomId: string } {
+function commonFrame(input: Record<string, unknown>, type: string, fields: readonly string[]): { roomId: string } {
   requireExactKeys(input, ['v', 'type', 'roomId', ...fields]);
   if (input.v !== 1 || input.type !== type) {
     invalid('invalid frame version or type');
@@ -478,11 +465,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
 
   switch (input.type) {
     case 'join-challenge': {
-      const { roomId } = commonFrame(input, 'join-challenge', [
-        'inviteId',
-        'challengeId',
-        'guestKeyId',
-      ]);
+      const { roomId } = commonFrame(input, 'join-challenge', ['inviteId', 'challengeId', 'guestKeyId']);
       return {
         v: 1,
         type: 'join-challenge',
@@ -493,11 +476,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'seat-reservation': {
-      const { roomId } = commonFrame(input, 'seat-reservation', [
-        'inviteId',
-        'guestKeyId',
-        'reservationId',
-      ]);
+      const { roomId } = commonFrame(input, 'seat-reservation', ['inviteId', 'guestKeyId', 'reservationId']);
       return {
         v: 1,
         type: 'seat-reservation',
@@ -508,13 +487,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'member': {
-      const { roomId } = commonFrame(input, 'member', [
-        'inviteId',
-        'guestKeyId',
-        'memberId',
-        'alias',
-        'reservationId',
-      ]);
+      const { roomId } = commonFrame(input, 'member', ['inviteId', 'guestKeyId', 'memberId', 'alias', 'reservationId']);
       return {
         v: 1,
         type: 'member',
@@ -527,15 +500,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'welcome': {
-      const { roomId } = commonFrame(input, 'welcome', [
-        'credential',
-        'openingMessage',
-      ]);
-      const credential = requireText(
-        input.credential,
-        'welcome credential',
-        maxWelcomeCredentialBytes,
-      );
+      const { roomId } = commonFrame(input, 'welcome', ['credential', 'openingMessage']);
+      const credential = requireText(input.credential, 'welcome credential', maxWelcomeCredentialBytes);
       parseCompactJws(credential, 'ES256', 64);
       const openingMessage = validateOpeningMessage(input.openingMessage);
       return {
@@ -547,22 +513,12 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'roster': {
-      const { roomId } = commonFrame(input, 'roster', [
-        'creatorKeyId',
-        'revision',
-        'members',
-      ]);
+      const { roomId } = commonFrame(input, 'roster', ['creatorKeyId', 'revision', 'members']);
       const creatorKeyId = requireKeyId(input.creatorKeyId, 'creator key ID');
-      if (
-        !Number.isSafeInteger(input.revision) ||
-        (input.revision as number) < 0
-      ) {
+      if (!Number.isSafeInteger(input.revision) || (input.revision as number) < 0) {
         invalid('invalid roster revision');
       }
-      if (
-        !Array.isArray(input.members) ||
-        input.members.length > maxRosterMembers
-      ) {
+      if (!Array.isArray(input.members) || input.members.length > maxRosterMembers) {
         invalid('invalid roster members');
       }
       const members: RosterMemberFrame[] = [];
@@ -570,33 +526,18 @@ function parseSignedFrame(input: unknown): SignedFrame {
         if (!isRecord(value)) {
           invalid('invalid roster member');
         }
-        requireExactKeys(value, [
-          'memberId',
-          'keyId',
-          'role',
-          'alias',
-          'connectionId',
-          'credential',
-          'publicKey',
-        ]);
+        requireExactKeys(value, ['memberId', 'keyId', 'role', 'alias', 'connectionId', 'credential', 'publicKey']);
         if (value.role !== 'guest') {
           invalid('invalid roster member role');
         }
-        const credential = requireText(
-          value.credential,
-          'roster member credential',
-          maxWelcomeCredentialBytes,
-        );
+        const credential = requireText(value.credential, 'roster member credential', maxWelcomeCredentialBytes);
         parseCompactJws(credential, 'ES256', 64);
         members.push({
           memberId: requireIdentifier(value.memberId, 'roster member ID'),
           keyId: requireKeyId(value.keyId, 'roster member key ID'),
           role: 'guest',
           alias: requireText(value.alias, 'roster member alias', 128),
-          connectionId: requireIdentifier(
-            value.connectionId,
-            'roster member connection ID',
-          ),
+          connectionId: requireIdentifier(value.connectionId, 'roster member connection ID'),
           credential,
           publicKey: validatePublicJwk(value.publicKey),
         });
@@ -611,10 +552,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'guest-leave': {
-      const { roomId } = commonFrame(input, 'guest-leave', [
-        'guestKeyId',
-        'memberId',
-      ]);
+      const { roomId } = commonFrame(input, 'guest-leave', ['guestKeyId', 'memberId']);
       return {
         v: 1,
         type: 'guest-leave',
@@ -624,11 +562,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'liveness-challenge': {
-      const { roomId } = commonFrame(input, 'liveness-challenge', [
-        'fromKeyId',
-        'toKeyId',
-        'nonce',
-      ]);
+      const { roomId } = commonFrame(input, 'liveness-challenge', ['fromKeyId', 'toKeyId', 'nonce']);
       return {
         v: 1,
         type: 'liveness-challenge',
@@ -639,11 +573,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'liveness-response': {
-      const { roomId } = commonFrame(input, 'liveness-response', [
-        'fromKeyId',
-        'toKeyId',
-        'nonce',
-      ]);
+      const { roomId } = commonFrame(input, 'liveness-response', ['fromKeyId', 'toKeyId', 'nonce']);
       return {
         v: 1,
         type: 'liveness-response',
@@ -669,14 +599,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
         fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
         toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
-        fromConnectionId: requireIdentifier(
-          input.fromConnectionId,
-          'sender connection ID',
-        ),
-        toConnectionId: requireIdentifier(
-          input.toConnectionId,
-          'recipient connection ID',
-        ),
+        fromConnectionId: requireIdentifier(input.fromConnectionId, 'sender connection ID'),
+        toConnectionId: requireIdentifier(input.toConnectionId, 'recipient connection ID'),
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };
     }
@@ -707,14 +631,8 @@ function parseSignedFrame(input: unknown): SignedFrame {
         attemptId: requireIdentifier(input.attemptId, 'attempt ID'),
         fromKeyId: requireKeyId(input.fromKeyId, 'sender key ID'),
         toKeyId: requireKeyId(input.toKeyId, 'recipient key ID'),
-        fromConnectionId: requireIdentifier(
-          input.fromConnectionId,
-          'sender connection ID',
-        ),
-        toConnectionId: requireIdentifier(
-          input.toConnectionId,
-          'recipient connection ID',
-        ),
+        fromConnectionId: requireIdentifier(input.fromConnectionId, 'sender connection ID'),
+        toConnectionId: requireIdentifier(input.toConnectionId, 'recipient connection ID'),
         offerHash,
         sdp: requireText(input.sdp, 'SDP', maxSdpBytes, true),
       };
@@ -739,15 +657,18 @@ function parseSignedFrame(input: unknown): SignedFrame {
         recipients: requireRecipients(input.recipients),
         order: requireMessageOrder(input.order),
         // The opening joins several messages, so it may hold their separator.
-        text: typeof input.messageId === 'string' && input.messageId.startsWith('opening:') && input.text !== ''
-          ? validateOpeningMessage(input.text) : validateChatText(input.text),
+        text:
+          typeof input.messageId === 'string' && input.messageId.startsWith('opening:') && input.text !== ''
+            ? validateOpeningMessage(input.text)
+            : validateChatText(input.text),
       };
     }
     case 'reaction': {
       const { roomId } = commonFrame(input, 'reaction', ['messageId', 'reactorMemberId', 'emoji', 'on', 'at']);
       if (!isReactionEmoji(input.emoji)) invalid('invalid reaction emoji');
       if (typeof input.on !== 'boolean') invalid('invalid reaction state');
-      if (typeof input.at !== 'number' || !Number.isSafeInteger(input.at) || input.at < 0) invalid('invalid reaction time');
+      if (typeof input.at !== 'number' || !Number.isSafeInteger(input.at) || input.at < 0)
+        invalid('invalid reaction time');
       return {
         v: 1,
         type: 'reaction',
@@ -760,12 +681,7 @@ function parseSignedFrame(input: unknown): SignedFrame {
       };
     }
     case 'socket-auth': {
-      const { roomId } = commonFrame(input, 'socket-auth', [
-        'connectionId',
-        'challengeId',
-        'keyId',
-        'role',
-      ]);
+      const { roomId } = commonFrame(input, 'socket-auth', ['connectionId', 'challengeId', 'keyId', 'role']);
       if (input.role !== 'creator' && input.role !== 'guest') {
         invalid('invalid socket role');
       }
@@ -785,11 +701,20 @@ function parseSignedFrame(input: unknown): SignedFrame {
 }
 
 export function parseSignal(input: unknown): SignalFrame {
-  if (isRecord(input) && (
-    input.type === 'audience-request' || input.type === 'audience-assignment' || input.type === 'audience-rejected' ||
-    input.type === 'chat-message' || input.type === 'reaction-message' || input.type === 'sync-request' || input.type === 'sync-done' || input.type === 'receipt' || input.type === 'typing' ||
-    input.type === 'nickname'
-  )) return invalid('data-channel frame in signaling input');
+  if (
+    isRecord(input) &&
+    (input.type === 'audience-request' ||
+      input.type === 'audience-assignment' ||
+      input.type === 'audience-rejected' ||
+      input.type === 'chat-message' ||
+      input.type === 'reaction-message' ||
+      input.type === 'sync-request' ||
+      input.type === 'sync-done' ||
+      input.type === 'receipt' ||
+      input.type === 'typing' ||
+      input.type === 'nickname')
+  )
+    return invalid('data-channel frame in signaling input');
   const frame = parseSignedFrame(input);
   if (
     frame.type === 'chat' ||
@@ -820,17 +745,10 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
   if (!Object.prototype.hasOwnProperty.call(input, 'credential')) {
     return undefined;
   }
-  const credential = requireText(
-    input.credential,
-    'control credential',
-    maxControlCredentialBytes,
-  );
+  const credential = requireText(input.credential, 'control credential', maxControlCredentialBytes);
   parseCompactJws(credential, 'ES256', 64);
   if (type === 'room-end') {
-    const { roomId } = commonFrame(input, 'room-end', [
-      'creatorKeyId',
-      'credential',
-    ]);
+    const { roomId } = commonFrame(input, 'room-end', ['creatorKeyId', 'credential']);
     return {
       v: 1,
       type: 'room-end',
@@ -840,15 +758,8 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
     };
   }
   if (type === 'roster') {
-    const { roomId } = commonFrame(input, 'roster', [
-      'creatorKeyId',
-      'revision',
-      'credential',
-    ]);
-    if (
-      !Number.isSafeInteger(input.revision) ||
-      (input.revision as number) < 0
-    ) {
+    const { roomId } = commonFrame(input, 'roster', ['creatorKeyId', 'revision', 'credential']);
+    if (!Number.isSafeInteger(input.revision) || (input.revision as number) < 0) {
       invalid('invalid roster revision');
     }
     return {
@@ -861,11 +772,7 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
     };
   }
   if (type === 'guest-leave') {
-    const { roomId } = commonFrame(input, 'guest-leave', [
-      'guestKeyId',
-      'memberId',
-      'credential',
-    ]);
+    const { roomId } = commonFrame(input, 'guest-leave', ['guestKeyId', 'memberId', 'credential']);
     return {
       v: 1,
       type: 'guest-leave',
@@ -875,12 +782,7 @@ function parseDataEnvelope(input: Record<string, unknown>): DataFrame | undefine
       credential,
     };
   }
-  const { roomId } = commonFrame(input, type, [
-    'fromKeyId',
-    'toKeyId',
-    'nonce',
-    'credential',
-  ]);
+  const { roomId } = commonFrame(input, type, ['fromKeyId', 'toKeyId', 'nonce', 'credential']);
   const fromKeyId = requireKeyId(input.fromKeyId, 'liveness sender key ID');
   const toKeyId = requireKeyId(input.toKeyId, 'liveness recipient key ID');
   const nonce = requireIdentifier(input.nonce, 'liveness nonce');
@@ -912,14 +814,24 @@ export function parseData(input: unknown): DataFrame {
     if (type === 'chat-message' || type === 'reaction-message') {
       const hasAuthor = Object.prototype.hasOwnProperty.call(input, 'author');
       const { roomId } = commonFrame(input, type, hasAuthor ? ['token', 'author'] : ['token']);
-      const token = requireText(input.token, `${type === 'chat-message' ? 'chat' : 'reaction'} token`, maxControlCredentialBytes);
+      const token = requireText(
+        input.token,
+        `${type === 'chat-message' ? 'chat' : 'reaction'} token`,
+        maxControlCredentialBytes,
+      );
       parseCompactJws(token, 'ES256', 64);
       if (!hasAuthor) return { v: 1, type, roomId, token };
       if (!isRecord(input.author)) invalid('invalid chat author');
       requireExactKeys(input.author, ['credential', 'publicKey']);
       const credential = requireText(input.author.credential, 'author credential', maxWelcomeCredentialBytes);
       parseCompactJws(credential, 'ES256', 64);
-      return { v: 1, type, roomId, token, author: { credential, publicKey: validatePublicJwk(input.author.publicKey) } };
+      return {
+        v: 1,
+        type,
+        roomId,
+        token,
+        author: { credential, publicKey: validatePublicJwk(input.author.publicKey) },
+      };
     }
     if (type === 'sync-request') {
       const { roomId } = commonFrame(input, type, ['known']);
@@ -937,11 +849,19 @@ export function parseData(input: unknown): DataFrame {
       return { v: 1, type, roomId, nickname };
     }
     if (['audience-request', 'audience-assignment', 'audience-rejected', 'receipt', 'typing'].includes(type)) {
-      const { roomId } = commonFrame(input, type, type === 'typing'
-        ? ['typing'] : type === 'audience-assignment'
-          ? ['messageId', 'recipients', 'order'] : type === 'audience-rejected'
-            ? ['messageId', 'reason'] : type === 'receipt'
-              ? ['messageId', 'authorMemberId', 'status'] : ['messageId']);
+      const { roomId } = commonFrame(
+        input,
+        type,
+        type === 'typing'
+          ? ['typing']
+          : type === 'audience-assignment'
+            ? ['messageId', 'recipients', 'order']
+            : type === 'audience-rejected'
+              ? ['messageId', 'reason']
+              : type === 'receipt'
+                ? ['messageId', 'authorMemberId', 'status']
+                : ['messageId'],
+      );
       if (type === 'typing') {
         if (typeof input.typing !== 'boolean') invalid('invalid typing state');
         return { v: 1, type, roomId, typing: input.typing };
@@ -953,11 +873,25 @@ export function parseData(input: unknown): DataFrame {
         return { v: 1, type, roomId, messageId, reason: 'audience-capacity' };
       }
       if (type === 'audience-assignment') {
-        return { v: 1, type, roomId, messageId, recipients: requireRecipients(input.recipients), order: requireMessageOrder(input.order) };
+        return {
+          v: 1,
+          type,
+          roomId,
+          messageId,
+          recipients: requireRecipients(input.recipients),
+          order: requireMessageOrder(input.order),
+        };
       }
       if (type === 'receipt') {
         if (input.status !== 'delivered' && input.status !== 'viewed') invalid('invalid receipt status');
-        return { v: 1, type, roomId, messageId, authorMemberId: requireIdentifier(input.authorMemberId, 'author member ID'), status: input.status };
+        return {
+          v: 1,
+          type,
+          roomId,
+          messageId,
+          authorMemberId: requireIdentifier(input.authorMemberId, 'author member ID'),
+          status: input.status,
+        };
       }
     }
   }
@@ -966,11 +900,7 @@ export function parseData(input: unknown): DataFrame {
     if (envelope) return envelope;
   }
   const frame = parseSignedFrame(input);
-  if (
-    frame.type !== 'member' &&
-    frame.type !== 'welcome' &&
-    frame.type !== 'room-end'
-  ) {
+  if (frame.type !== 'member' && frame.type !== 'welcome' && frame.type !== 'room-end') {
     return invalid('unsupported data frame type');
   }
   return frame;
@@ -989,10 +919,7 @@ function identityIsUsable(identity: Identity): void {
   }
 }
 
-export async function signFrame(
-  identity: Identity,
-  frame: SignedFrame,
-): Promise<string> {
+export async function signFrame(identity: Identity, frame: SignedFrame): Promise<string> {
   identityIsUsable(identity);
   const expectedKeyId = await keyId(identity.publicKey);
   if (identity.keyId !== expectedKeyId) {
@@ -1000,17 +927,11 @@ export async function signFrame(
   }
 
   const normalized = parseSignedFrame(frame);
-  const payloadSegment = encodeBase64Url(
-    encodeUtf8(JSON.stringify(normalized)),
-  );
+  const payloadSegment = encodeBase64Url(encodeUtf8(JSON.stringify(normalized)));
   requireCompactTokenSize(es256Header, payloadSegment, 64);
   const signingInput = encodeUtf8(`${es256Header}.${payloadSegment}`);
   const signature = new Uint8Array(
-    await getCrypto().subtle.sign(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      identity.privateKey,
-      asBuffer(signingInput),
-    ),
+    await getCrypto().subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, identity.privateKey, asBuffer(signingInput)),
   );
   if (signature.byteLength !== 64) {
     invalid('unexpected ES256 signature length');
@@ -1018,20 +939,13 @@ export async function signFrame(
   return `${es256Header}.${payloadSegment}.${encodeBase64Url(signature)}`;
 }
 
-export async function verifyFrame(
-  token: string,
-  key: JsonWebKey,
-): Promise<SignedFrame> {
+export async function verifyFrame(token: string, key: JsonWebKey): Promise<SignedFrame> {
   const publicKey = validatePublicJwk(key);
   const compact = parseCompactJws(token, 'ES256', 64);
   const frame = parseSignedFrame(parseJson(compact.payload, 'JWS payload'));
-  const imported = await getCrypto().subtle.importKey(
-    'jwk',
-    publicKey,
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    false,
-    ['verify'],
-  );
+  const imported = await getCrypto().subtle.importKey('jwk', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'verify',
+  ]);
   const valid = await getCrypto().subtle.verify(
     { name: 'ECDSA', hash: 'SHA-256' },
     imported,
@@ -1062,22 +976,13 @@ function parseChallengeToken(token: string): JoinChallengeFrame {
   return frame;
 }
 
-function parseJoinProof(
-  token: string,
-): { readonly compact: CompactJws; readonly payload: JoinProofPayload } {
+function parseJoinProof(token: string): { readonly compact: CompactJws; readonly payload: JoinProofPayload } {
   const compact = parseCompactJws(token, 'HS256', 32);
   const input = parseJson(compact.payload, 'proof payload');
   if (!isRecord(input)) {
     return invalid('invalid proof payload');
   }
-  requireExactKeys(input, [
-    'v',
-    'type',
-    'roomId',
-    'inviteId',
-    'guestKeyId',
-    'challengeToken',
-  ]);
+  requireExactKeys(input, ['v', 'type', 'roomId', 'inviteId', 'guestKeyId', 'challengeToken']);
   if (input.v !== 1 || input.type !== 'join-proof') {
     return invalid('invalid proof payload');
   }
@@ -1089,29 +994,16 @@ function parseJoinProof(
       roomId: requireIdentifier(input.roomId, 'room ID'),
       inviteId: requireIdentifier(input.inviteId, 'invite ID'),
       guestKeyId: requireKeyId(input.guestKeyId, 'guest key ID'),
-      challengeToken: requireText(
-        input.challengeToken,
-        'challenge token',
-        maxCompactTokenBytes,
-      ),
+      challengeToken: requireText(input.challengeToken, 'challenge token', maxCompactTokenBytes),
     },
   };
 }
 
-async function hmacKey(
-  secret: Uint8Array,
-  usage: 'sign' | 'verify',
-): Promise<CryptoKey> {
+async function hmacKey(secret: Uint8Array, usage: 'sign' | 'verify'): Promise<CryptoKey> {
   if (secret.byteLength !== 32) {
     invalid('invite secret must be 32 bytes');
   }
-  return getCrypto().subtle.importKey(
-    'raw',
-    asBuffer(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    [usage],
-  );
+  return getCrypto().subtle.importKey('raw', asBuffer(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [usage]);
 }
 
 /**
@@ -1122,11 +1014,7 @@ async function hmacKey(
  * pinnedCreatorKey)`. The creator must later call `verifyInviteProof` with
  * the exact pending challenge token it issued.
  */
-export async function proveInvite(
-  secret: Uint8Array,
-  challengeToken: string,
-  guestKeyId: string,
-): Promise<string> {
+export async function proveInvite(secret: Uint8Array, challengeToken: string, guestKeyId: string): Promise<string> {
   if (!(secret instanceof Uint8Array) || secret.byteLength !== 32) {
     invalid('invite secret must be 32 bytes');
   }
@@ -1144,15 +1032,11 @@ export async function proveInvite(
     guestKeyId: guestId,
     challengeToken,
   };
-  const payloadSegment = encodeBase64Url(
-    encodeUtf8(JSON.stringify(payload)),
-  );
+  const payloadSegment = encodeBase64Url(encodeUtf8(JSON.stringify(payload)));
   requireCompactTokenSize(hs256Header, payloadSegment, 32);
   const signingInput = encodeUtf8(`${hs256Header}.${payloadSegment}`);
   const key = await hmacKey(secret, 'sign');
-  const signature = new Uint8Array(
-    await getCrypto().subtle.sign('HMAC', key, asBuffer(signingInput)),
-  );
+  const signature = new Uint8Array(await getCrypto().subtle.sign('HMAC', key, asBuffer(signingInput)));
   return `${hs256Header}.${payloadSegment}.${encodeBase64Url(signature)}`;
 }
 

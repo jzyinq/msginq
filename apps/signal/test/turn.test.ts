@@ -15,9 +15,7 @@ describe('coturn credentials', () => {
     const result = issueTurnConfig(config, 'guest-key', nowMs);
     const expiry = Math.floor(nowMs / 1000) + 600;
     const username = `${expiry}:guest-key`;
-    const credential = createHmac('sha1', config.sharedSecret)
-      .update(username)
-      .digest('base64');
+    const credential = createHmac('sha1', config.sharedSecret).update(username).digest('base64');
 
     expect(result).toEqual([
       {
@@ -30,15 +28,9 @@ describe('coturn credentials', () => {
 
   it('rejects unbounded TURN subjects and missing shared secrets', () => {
     expect(() =>
-      issueTurnConfig(
-        { urls: ['turn:turn.example.test'], sharedSecret: 'secret' },
-        'x'.repeat(257),
-        0,
-      ),
+      issueTurnConfig({ urls: ['turn:turn.example.test'], sharedSecret: 'secret' }, 'x'.repeat(257), 0),
     ).toThrow();
-    expect(() =>
-      issueTurnConfig({ urls: ['turn:turn.example.test'], sharedSecret: '' }, 'guest', 0),
-    ).toThrow();
+    expect(() => issueTurnConfig({ urls: ['turn:turn.example.test'], sharedSecret: '' }, 'guest', 0)).toThrow();
   });
 });
 
@@ -72,17 +64,12 @@ describe('Cloudflare TURN credentials', () => {
 
     await expect(issuer()).resolves.toEqual([
       {
-        urls: [
-          'turn:turn.cloudflare.com:3478?transport=udp',
-          'turns:turn.cloudflare.com:443?transport=tcp',
-        ],
+        urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
         username: 'short-lived-user',
         credential: 'short-lived-password',
       },
     ]);
-    expect(request?.url).toBe(
-      'https://rtc.live.cloudflare.com/v1/turn/keys/key%2Fid/credentials/generate-ice-servers',
-    );
+    expect(request?.url).toBe('https://rtc.live.cloudflare.com/v1/turn/keys/key%2Fid/credentials/generate-ice-servers');
     expect(request?.init).toMatchObject({
       method: 'POST',
       headers: {
@@ -162,7 +149,15 @@ describe('Cloudflare TURN credentials', () => {
     { iceServers: [] },
     { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp'], username: 'u', credential: 'p' }] },
     { iceServers: [{ urls: ['turns:turn.cloudflare.com:443?transport=tcp'], username: 'u', credential: 'p' }] },
-    { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'], username: '', credential: 'p' }] },
+    {
+      iceServers: [
+        {
+          urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
+          username: '',
+          credential: 'p',
+        },
+      ],
+    },
   ])('rejects malformed or incomplete provider responses', async (body) => {
     const issuer = createCloudflareTurnIssuer({
       keyId: 'key-id',
@@ -176,8 +171,7 @@ describe('Cloudflare TURN credentials', () => {
     const issuer = createCloudflareTurnIssuer({
       keyId: 'key-id',
       keySecret: 'sensitive-key',
-      fetch: async () =>
-        new Response('x'.repeat(65_537), { status: 201 }),
+      fetch: async () => new Response('x'.repeat(65_537), { status: 201 }),
     });
     await expect(issuer()).rejects.toThrow('Cloudflare TURN credential issuance failed');
   });

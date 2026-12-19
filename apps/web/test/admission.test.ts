@@ -1,23 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createIdentity,
-  signFrame,
-  verifyFrame,
-} from '@msginq/protocol';
+import { createIdentity, signFrame, verifyFrame } from '@msginq/protocol';
 
-import {
-  createAdmission,
-  type CommitContext,
-  type AdmissionOptions,
-} from '../src/room/admission';
+import { createAdmission, type CommitContext, type AdmissionOptions } from '../src/room/admission';
 
 describe('invite admission', () => {
   it('admits several guests through one link and rejects a replaced link', async () => {
-    const admission = createAdmission(await creatorOptions(await createIdentity(), {
-      isSeatApproved: () => true,
-      isAuthenticatedRelay: () => true,
-    }));
+    const admission = createAdmission(
+      await creatorOptions(await createIdentity(), {
+        isSeatApproved: () => true,
+        isAuthenticatedRelay: () => true,
+      }),
+    );
     const decode = async () => {
       const invite = (await admission.createInvite()).invite;
       if (!invite) throw new Error('invite did not decode');
@@ -52,7 +46,8 @@ describe('invite admission', () => {
     const link = (await admission.createInvite()).invite;
     const guest = await createIdentity();
     const attempts = Array.from({ length: 65 }, (_, index) =>
-      admission.issueChallenge(`${link!.inviteId}.${index}`, guest.keyId, `socket-${index}`));
+      admission.issueChallenge(`${link!.inviteId}.${index}`, guest.keyId, `socket-${index}`),
+    );
     await expect(Promise.all(attempts)).rejects.toThrow('too many join attempts');
   });
 
@@ -68,7 +63,10 @@ describe('invite admission', () => {
     await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
     await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).rejects.toThrow();
     (options as { openingMessage: string }).openingMessage = 'valid';
-    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty('openingMessage', 'valid');
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty(
+      'openingMessage',
+      'valid',
+    );
   });
   it('keeps the reservation retryable when preparation rejects', async () => {
     const creator = await createIdentity();
@@ -79,10 +77,12 @@ describe('invite admission', () => {
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
     await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
-    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket',
-      async () => { throw new Error('promotion rejected'); })).rejects.toThrow('promotion rejected');
-    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket'))
-      .resolves.toHaveProperty('credential');
+    await expect(
+      admission.commit(invite.inviteId, guest.keyId, 'socket', async () => {
+        throw new Error('promotion rejected');
+      }),
+    ).rejects.toThrow('promotion rejected');
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty('credential');
   });
 
   it('does not commit when preparation loses its owner', async () => {
@@ -94,10 +94,8 @@ describe('invite admission', () => {
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
     const challenge = await admission.issueChallenge(invite.inviteId, guest.keyId, 'socket');
     await admission.acceptProof(await guestAdmission.acceptChallenge(challenge));
-    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket',
-      async () => () => false)).rejects.toThrow();
-    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket'))
-      .resolves.toHaveProperty('credential');
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket', async () => () => false)).rejects.toThrow();
+    await expect(admission.commit(invite.inviteId, guest.keyId, 'socket')).resolves.toHaveProperty('credential');
   });
   async function creatorOptions(
     creator: Awaited<ReturnType<typeof createIdentity>>,
@@ -120,9 +118,11 @@ describe('invite admission', () => {
     const creator = await createIdentity();
     const guest = await createIdentity();
     let ready = true;
-    const admission = createAdmission(await creatorOptions(creator, {
-      isAuthenticatedRelay: () => ready,
-    }));
+    const admission = createAdmission(
+      await creatorOptions(creator, {
+        isAuthenticatedRelay: () => ready,
+      }),
+    );
     const invite = (await admission.createInvite()).invite;
     if (!invite) throw new Error('invite did not decode');
     const guestAdmission = createAdmission({ role: 'guest', identity: guest, invite });
@@ -132,8 +132,12 @@ describe('invite admission', () => {
     const originalSign = crypto.subtle.sign.bind(crypto.subtle);
     let release!: () => void;
     let started!: () => void;
-    const signing = new Promise<void>((resolve) => { started = resolve; });
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const signing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const spy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...args) => {
       started();
       await gate;
@@ -176,8 +180,7 @@ describe('invite admission', () => {
       guestKeyId: guest.keyId,
     });
 
-    await expect(guestAdmission.acceptChallenge(forgedChallenge)).rejects
-      .toThrow();
+    await expect(guestAdmission.acceptChallenge(forgedChallenge)).rejects.toThrow();
     expect(emittedProofs).toHaveLength(0);
   });
 
@@ -207,20 +210,14 @@ describe('invite admission', () => {
       identity: guest,
       invite,
     });
-    const challenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const challenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
     const proof = await guestAdmission.acceptChallenge(challenge);
     const reservation = await creatorAdmission.acceptProof(proof);
     expect(reservation.connectionId).toBe('guest-socket-1');
     expect(verifiedProof).toBe(proof);
     expect(verifiedConnectionId).toBe('guest-socket-1');
 
-    await expect(
-      creatorAdmission.commit(invite.inviteId, guest.keyId),
-    ).rejects.toThrow();
+    await expect(creatorAdmission.commit(invite.inviteId, guest.keyId)).rejects.toThrow();
 
     relayAuthenticated = true;
     const [welcome, retry] = await Promise.all([
@@ -238,14 +235,10 @@ describe('invite admission', () => {
       guestKeyId: guest.keyId,
     });
 
-    await expect(
-      creatorAdmission.commit(invite.inviteId, otherGuest.keyId),
-    ).rejects.toThrow();
+    await expect(creatorAdmission.commit(invite.inviteId, otherGuest.keyId)).rejects.toThrow();
 
     const committedTab = createAdmission(await creatorOptions(creator));
-    await expect(
-      committedTab.commit(invite.inviteId, guest.keyId),
-    ).rejects.toThrow();
+    await expect(committedTab.commit(invite.inviteId, guest.keyId)).rejects.toThrow();
   });
 
   it('retries a challenge after proof delivery fails and serializes success', async () => {
@@ -274,15 +267,9 @@ describe('invite admission', () => {
         await deliveryStarted;
       },
     });
-    const challenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const challenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
 
-    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow(
-      'signaling disconnected',
-    );
+    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow('signaling disconnected');
     failDelivery = false;
     const first = guestAdmission.acceptChallenge(challenge);
     const second = guestAdmission.acceptChallenge(challenge);
@@ -292,9 +279,7 @@ describe('invite admission', () => {
 
     expect(firstProof).toBe(secondProof);
     expect(deliveries).toBe(2);
-    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow(
-      'already used',
-    );
+    await expect(guestAdmission.acceptChallenge(challenge)).rejects.toThrow('already used');
   });
 
   it('rotates an explicit challenge retry and invalidates the old proof', async () => {
@@ -310,17 +295,9 @@ describe('invite admission', () => {
       invite,
     });
 
-    const firstChallenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const firstChallenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
     const oldProof = await guestAdmission.acceptChallenge(firstChallenge);
-    const retryChallenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const retryChallenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
 
     expect(retryChallenge).not.toBe(firstChallenge);
     await expect(creatorAdmission.acceptProof(oldProof)).rejects.toThrow();
@@ -354,24 +331,18 @@ describe('invite admission', () => {
       identity: guest,
       invite,
     });
-    const challenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const challenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
     const proof = await guestAdmission.acceptChallenge(challenge);
     await creatorAdmission.acceptProof(proof);
 
-    await expect(
-      creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-2'),
-    ).rejects.toThrow();
+    await expect(creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-2')).rejects.toThrow();
     expect(checkedContexts).toHaveLength(0);
 
-    await expect(
-      creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-1'),
-    ).resolves.toEqual(expect.objectContaining({
-      credential: expect.any(String),
-    }));
+    await expect(creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-1')).resolves.toEqual(
+      expect.objectContaining({
+        credential: expect.any(String),
+      }),
+    );
   });
 
   it('rebinds a committed welcome retry to the current connection', async () => {
@@ -402,24 +373,12 @@ describe('invite admission', () => {
       identity: guest,
       invite,
     });
-    const challenge = await creatorAdmission.issueChallenge(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
+    const challenge = await creatorAdmission.issueChallenge(invite.inviteId, guest.keyId, 'guest-socket-1');
     const proof = await guestAdmission.acceptChallenge(challenge);
     await creatorAdmission.acceptProof(proof);
 
-    const first = await creatorAdmission.commit(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-1',
-    );
-    const retry = await creatorAdmission.commit(
-      invite.inviteId,
-      guest.keyId,
-      'guest-socket-2',
-    );
+    const first = await creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-1');
+    const retry = await creatorAdmission.commit(invite.inviteId, guest.keyId, 'guest-socket-2');
 
     expect(retry).toEqual(first);
     expect(contexts).toContain('seat:guest-socket-2');

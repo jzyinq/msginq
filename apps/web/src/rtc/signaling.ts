@@ -42,31 +42,20 @@ function messageText(data: unknown): string | null {
     return new TextDecoder().decode(data);
   }
   if (ArrayBuffer.isView(data)) {
-    return new TextDecoder().decode(
-      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
-    );
+    return new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   }
   return null;
 }
 
-export function createWebSocketSignaling(
-  options: WebSocketSignalingOptions,
-): SignalingAdapter {
-  if (
-    typeof options.url !== 'string' ||
-    options.url.length === 0 ||
-    options.url.length > 8 * 1024
-  ) {
+export function createWebSocketSignaling(options: WebSocketSignalingOptions): SignalingAdapter {
+  if (typeof options.url !== 'string' || options.url.length === 0 || options.url.length > 8 * 1024) {
     throw new TypeError('invalid signaling URL');
   }
 
   return {
     connect(): Promise<SignalingConnection> {
       const Constructor =
-        options.WebSocket ??
-        (globalThis.WebSocket as unknown as
-          | (new (url: string) => WebSocketLike)
-          | undefined);
+        options.WebSocket ?? (globalThis.WebSocket as unknown as (new (url: string) => WebSocketLike) | undefined);
       if (!Constructor) {
         return Promise.reject(new Error('WebSocket is unavailable'));
       }

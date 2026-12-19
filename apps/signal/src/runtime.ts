@@ -7,9 +7,7 @@ export interface SignalRuntime {
   readonly options: SignalServerOptions;
 }
 
-export function signalOptionsFromEnv(
-  env: NodeJS.ProcessEnv,
-): SignalRuntime {
+export function signalOptionsFromEnv(env: NodeJS.ProcessEnv): SignalRuntime {
   const production = env.SIGNAL_ENV === 'production';
   const localUrls = env.TURN_LOCAL_URLS;
   const localSecret = env.TURN_LOCAL_SHARED_SECRET;
@@ -17,7 +15,7 @@ export function signalOptionsFromEnv(
   const keySecret = env.TURN_KEY_API_TOKEN;
   const hasLocal = localUrls !== undefined || localSecret !== undefined;
   const hasCloudflare = keyId !== undefined || keySecret !== undefined;
-  const origin = production ? env.SIGNAL_ORIGIN : env.SIGNAL_ORIGIN ?? 'http://localhost:5173';
+  const origin = production ? env.SIGNAL_ORIGIN : (env.SIGNAL_ORIGIN ?? 'http://localhost:5173');
   const port = env.PORT === undefined ? 8787 : Number(env.PORT);
   const host = env.SIGNAL_HOST ?? '127.0.0.1';
   let validOrigin = false;
@@ -34,7 +32,9 @@ export function signalOptionsFromEnv(
 
   if (
     !validOrigin ||
-    !Number.isInteger(port) || port < 1 || port > 65_535 ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65_535 ||
     !/^(?:127\.0\.0\.1|0\.0\.0\.0|::1)$/u.test(host) ||
     hasLocal === hasCloudflare ||
     (production && (!hasCloudflare || hasLocal)) ||

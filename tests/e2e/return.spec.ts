@@ -13,7 +13,11 @@ async function expectEveryoneHas(pages: Page[], texts: string[]): Promise<void> 
   for (const page of pages) await expect.poll(() => bubbles(page), { timeout: 45000 }).toEqual(texts);
 }
 
-async function withPages(browser: Browser, count: number, run: (pages: Page[], at: (stage: string) => void) => Promise<void>): Promise<void> {
+async function withPages(
+  browser: Browser,
+  count: number,
+  run: (pages: Page[], at: (stage: string) => void) => Promise<void>,
+): Promise<void> {
   const contexts = await Promise.all(Array.from({ length: count }, () => browser.newContext()));
   let stage = 'setup';
   try {
@@ -27,17 +31,26 @@ async function withPages(browser: Browser, count: number, run: (pages: Page[], a
           constructor(url: string | URL, protocols?: string | string[]) {
             super(state.paused ? 'ws://127.0.0.1:9' : url, protocols);
             state.sockets.push(this);
-            this.addEventListener('message', (event) => { if (state.paused) event.stopImmediatePropagation(); });
+            this.addEventListener('message', (event) => {
+              if (state.paused) event.stopImmediatePropagation();
+            });
           }
-          send(data: any) { if (!state.paused) super.send(data); }
+          send(data: any) {
+            if (!state.paused) super.send(data);
+          }
         };
         const Connection = window.RTCPeerConnection;
         window.RTCPeerConnection = class extends Connection {
-          constructor(config?: RTCConfiguration) { super(config); state.connections.push(this); }
+          constructor(config?: RTCConfiguration) {
+            super(config);
+            state.connections.push(this);
+          }
         };
       });
     }
-    await run(await Promise.all(contexts.map((context) => context.newPage())), (next) => { stage = next; });
+    await run(await Promise.all(contexts.map((context) => context.newPage())), (next) => {
+      stage = next;
+    });
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
     throw new Error(`E2E failed at: ${stage}`, { cause: error });
@@ -78,7 +91,7 @@ test('host and guests can refresh without losing the conversation', async ({ bro
     at('host refreshes');
     await host.reload();
     await expectEveryoneHas([host], ['opener', 'one', 'two', 'three']);
-    expect(await inviteLink(host) === link).toBe(true);
+    expect((await inviteLink(host)) === link).toBe(true);
     await expect(host.locator('.note')).toHaveCount(0);
     await send(host, 'four');
     at('guest refreshes');
@@ -87,7 +100,9 @@ test('host and guests can refresh without losing the conversation', async ({ bro
     await expectEveryoneHas([a], ['opener', 'one', 'two', 'three', 'four']);
     await send(a, 'five');
     await expectEveryoneHas([host, a, b], ['opener', 'one', 'two', 'three', 'four', 'five']);
-    expect([await names(a), await names(b)].map((list) => [...list].sort())).toEqual(people.map((list) => [...list].sort()));
+    expect([await names(a), await names(b)].map((list) => [...list].sort())).toEqual(
+      people.map((list) => [...list].sort()),
+    );
     await expect(a.getByRole('button', { name: /earlier message/ })).toHaveCount(0);
     at('both refresh together');
     await Promise.all([host.reload(), a.reload()]);
@@ -107,7 +122,7 @@ test('a host who refreshes before anyone has joined keeps the room and its link'
     at('refresh');
     await host.reload();
     await expect(host.getByRole('heading', { name: 'Now send it.' })).toBeVisible();
-    expect(await inviteLink(host) === link).toBe(true);
+    expect((await inviteLink(host)) === link).toBe(true);
     await send(host, 'written again');
     await guest.goto(link);
     await expectEveryoneHas([guest, host], ['written again']);
@@ -149,7 +164,10 @@ test('the room goes on while the host’s phone is asleep', async ({ browser, ba
   });
 });
 
-test('closing the host’s tab ends the room soon, and a copied tab is not the same person', async ({ browser, baseURL }) => {
+test('closing the host’s tab ends the room soon, and a copied tab is not the same person', async ({
+  browser,
+  baseURL,
+}) => {
   test.setTimeout(150_000);
   await withPages(browser, 2, async ([host, guest], at) => {
     const link = await openRoom(host, baseURL!, 'opener');

@@ -1,24 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createIdentity,
-  signFrame,
-  type DataFrame,
-  type OfferFrame,
-  type SignalFrame,
-} from '@msginq/protocol';
-import {
-  createRoomService,
-  type Connection,
-  type SignalServerMessage,
-} from '../../signal/src/rooms';
+import { createIdentity, signFrame, type DataFrame, type OfferFrame, type SignalFrame } from '@msginq/protocol';
+import { createRoomService, type Connection, type SignalServerMessage } from '../../signal/src/rooms';
 
-import {
-  createPeer,
-  type PeerAuthenticationContext,
-  type PeerOptions,
-  type RoutedSignal,
-} from '../src/rtc/peer';
+import { createPeer, type PeerAuthenticationContext, type PeerOptions, type RoutedSignal } from '../src/rtc/peer';
 import { createMesh } from '../src/rtc/mesh';
 
 const relaySdp = [
@@ -117,10 +102,7 @@ class FakePeerConnection {
     this.configuration = configuration;
   }
 
-  public createDataChannel(
-    label: string,
-    _options?: RTCDataChannelInit,
-  ): RTCDataChannel {
+  public createDataChannel(label: string, _options?: RTCDataChannelInit): RTCDataChannel {
     if (label !== this.channel.label) {
       throw new Error('unexpected channel');
     }
@@ -139,17 +121,13 @@ class FakePeerConnection {
     return { type: 'offer', sdp: relaySdp };
   }
 
-  public async setLocalDescription(
-    description: RTCSessionDescriptionInit,
-  ): Promise<void> {
+  public async setLocalDescription(description: RTCSessionDescriptionInit): Promise<void> {
     const snapshot = { ...description, sdp: this.localSdp };
     this.localDescription = snapshot;
     this.localDescriptions.push(snapshot);
   }
 
-  public async setRemoteDescription(
-    description: RTCSessionDescriptionInit,
-  ): Promise<void> {
+  public async setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void> {
     if (this.remoteDescriptionGate) {
       this.remoteDescriptionStarted += 1;
       await this.remoteDescriptionGate;
@@ -233,18 +211,12 @@ const applicationFrames: DataFrame[] = [
 ];
 
 async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(token),
-  );
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   let binary = '';
   for (const byte of new Uint8Array(digest)) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
 interface ServerTestConnection extends Connection {
@@ -262,10 +234,7 @@ function serverConnection(id: string): ServerTestConnection {
   };
 }
 
-function serverMessages(
-  connection: ServerTestConnection,
-  type: string,
-): SignalServerMessage[] {
+function serverMessages(connection: ServerTestConnection, type: string): SignalServerMessage[] {
   return connection.sent.filter((message) => message.type === type);
 }
 
@@ -276,14 +245,17 @@ async function authenticateRoomSocket(
   action: 'open' | 'join',
   roomId?: string,
 ): Promise<string> {
-  await service.handle(socket, action === 'open'
-    ? { type: 'open', publicKey: identity.publicKey }
-    : {
-        type: 'join',
-        roomId: roomId ?? '',
-        inviteId: 'invite-1',
-        publicKey: identity.publicKey,
-      });
+  await service.handle(
+    socket,
+    action === 'open'
+      ? { type: 'open', publicKey: identity.publicKey }
+      : {
+          type: 'join',
+          roomId: roomId ?? '',
+          inviteId: 'invite-1',
+          publicKey: identity.publicKey,
+        },
+  );
   const challenge = socket.sent.at(-1);
   if (!challenge || challenge.type !== 'socket-challenge') {
     throw new Error('socket challenge was not issued');
@@ -298,10 +270,7 @@ async function authenticateRoomSocket(
     role: action === 'open' ? 'creator' : 'guest',
   });
   await service.handle(socket, { type: 'authenticate', token });
-  const connected = serverMessages(
-    socket,
-    action === 'open' ? 'room-opened' : 'guest-connected',
-  ).at(-1);
+  const connected = serverMessages(socket, action === 'open' ? 'room-opened' : 'guest-connected').at(-1);
   if (!connected || typeof connected.roomId !== 'string') {
     throw new Error('socket authentication failed');
   }
@@ -327,9 +296,7 @@ describe('authenticated relay-only peers', () => {
   it('indexes and closes pair sessions by member ID', () => {
     const closed: string[] = [];
     const mesh = createMesh({
-      roster: [
-        { memberId: 'member-1', keyId: 'remote-key', role: 'creator' },
-      ],
+      roster: [{ memberId: 'member-1', keyId: 'remote-key', role: 'creator' }],
       localRole: 'guest',
       creatorKeyId: 'remote-key',
       creatorPublicKey: {},
@@ -364,11 +331,13 @@ describe('authenticated relay-only peers', () => {
   });
 
   it('does not create a mesh without an authenticated roster context', () => {
-    expect(() => createMesh({
-      createPeer: () => {
-        throw new Error('factory should not run');
-      },
-    } as never)).toThrow();
+    expect(() =>
+      createMesh({
+        createPeer: () => {
+          throw new Error('factory should not run');
+        },
+      } as never),
+    ).toThrow();
   });
 
   it('admits mesh peers only when they are present in the creator roster', async () => {
@@ -424,11 +393,13 @@ describe('authenticated relay-only peers', () => {
         closed.push(options.memberId);
       },
     });
-    const firstRoster = [{
-      memberId: 'member-1',
-      keyId: 'remote-key-1',
-      role: 'guest' as const,
-    }];
+    const firstRoster = [
+      {
+        memberId: 'member-1',
+        keyId: 'remote-key-1',
+        role: 'guest' as const,
+      },
+    ];
     const mesh = createMesh({
       roster: firstRoster,
       localRole: 'creator',
@@ -442,10 +413,7 @@ describe('authenticated relay-only peers', () => {
       rosterMember: firstRoster[0],
     } as PeerOptions);
 
-    mesh.updateRoster([
-      firstRoster[0],
-      { memberId: 'member-2', keyId: 'remote-key-2', role: 'guest' },
-    ]);
+    mesh.updateRoster([firstRoster[0], { memberId: 'member-2', keyId: 'remote-key-2', role: 'guest' }]);
     expect(mesh.get('member-1')).toBe(first);
     expect(closed).toEqual([]);
     const second = mesh.add({
@@ -545,10 +513,7 @@ describe('authenticated relay-only peers', () => {
       sourceConnectionId: answer.fromConnectionId,
     };
 
-    const resultsPromise = Promise.allSettled([
-      peer.acceptSignal(routed),
-      peer.acceptSignal(routed),
-    ]);
+    const resultsPromise = Promise.allSettled([peer.acceptSignal(routed), peer.acceptSignal(routed)]);
     await vi.waitFor(() => expect(connection.remoteDescriptionStarted).toBe(1));
     releaseRemoteDescription();
     const results = await resultsPromise;
@@ -642,12 +607,7 @@ describe('authenticated relay-only peers', () => {
     const service = createRoomService({ now: () => 1_000 });
     const creatorSocket = serverConnection('creator-current');
     const guestSocket = serverConnection('guest-current');
-    const roomId = await authenticateRoomSocket(
-      service,
-      creatorSocket,
-      creator,
-      'open',
-    );
+    const roomId = await authenticateRoomSocket(service, creatorSocket, creator, 'open');
     await service.handle(guestSocket, {
       type: 'join',
       roomId,
@@ -726,7 +686,9 @@ describe('authenticated relay-only peers', () => {
       throw new Error('server forwarding metadata is incomplete');
     }
 
-    const makePeer = (remoteConnectionId: string): {
+    const makePeer = (
+      remoteConnectionId: string,
+    ): {
       peer: ReturnType<typeof createPeer>;
       connection: FakePeerConnection;
     } => {
@@ -737,23 +699,17 @@ describe('authenticated relay-only peers', () => {
       return {
         connection,
         peer: createPeer(
-          peerOptions(
-            guest.keyId,
-            creator.keyId,
-            creator.publicKey,
-            connection,
-            {
-              roomId,
-              identity: guest,
-              localConnectionId: guestSocket.id,
-              remoteConnectionId,
-              localRole: 'guest',
-              remoteRole: 'creator',
-              creatorKeyId: creator.keyId,
-              creatorPublicKey: creator.publicKey,
-              reservationId: 'reservation-1',
-            },
-          ),
+          peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+            roomId,
+            identity: guest,
+            localConnectionId: guestSocket.id,
+            remoteConnectionId,
+            localRole: 'guest',
+            remoteRole: 'creator',
+            creatorKeyId: creator.keyId,
+            creatorPublicKey: creator.publicKey,
+            reservationId: 'reservation-1',
+          }),
         ),
       };
     };
@@ -809,21 +765,30 @@ describe('authenticated relay-only peers', () => {
       reservationId: 'reservation-1',
     });
     const received: DataFrame[] = [];
-    const peer = createPeer(peerOptions(creator.keyId, guest.keyId, guest.publicKey, connection, {
-      memberId: guest.keyId,
-      localRole: 'creator',
-      remoteRole: 'guest',
-      creatorKeyId: creator.keyId,
-      creatorPublicKey: creator.publicKey,
-      identity: creator,
-      rosterMember: { memberId: guest.keyId, keyId: guest.keyId, role: 'guest' },
-      pendingGuestReservation: reservation,
-      onFrame: (frame) => { received.push(frame); },
-    }));
+    const peer = createPeer(
+      peerOptions(creator.keyId, guest.keyId, guest.publicKey, connection, {
+        memberId: guest.keyId,
+        localRole: 'creator',
+        remoteRole: 'guest',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        identity: creator,
+        rosterMember: { memberId: guest.keyId, keyId: guest.keyId, role: 'guest' },
+        pendingGuestReservation: reservation,
+        onFrame: (frame) => {
+          received.push(frame);
+        },
+      }),
+    );
     const offer: OfferFrame = {
-      v: 1, type: 'offer', roomId: 'room-1', attemptId: 'attempt-1',
-      fromKeyId: guest.keyId, toKeyId: creator.keyId,
-      fromConnectionId: 'remote-socket', toConnectionId: 'local-socket',
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'attempt-1',
+      fromKeyId: guest.keyId,
+      toKeyId: creator.keyId,
+      fromConnectionId: 'remote-socket',
+      toConnectionId: 'local-socket',
       sdp: relaySdp,
     };
     await peer.acceptSignal(await routedOffer(guest, offer));
@@ -840,31 +805,68 @@ describe('authenticated relay-only peers', () => {
     await vi.waitFor(() => expect(peer.ready).toBe(true));
 
     for (const frame of applicationFrames) expect(peer.send(frame)).toBe(false);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(false);
-    expect(peer.send({
-      v: 1, type: 'roster', roomId: 'room-1', revision: 1,
-      creatorKeyId: creator.keyId, credential: 'not-sent',
-    })).toBe(false);
+    expect(
+      peer.send({
+        v: 1,
+        type: 'audience-assignment',
+        roomId: 'room-1',
+        messageId: 'm',
+        recipients: ['member-1'],
+        order: 1,
+      }),
+    ).toBe(false);
+    expect(
+      peer.send({
+        v: 1,
+        type: 'roster',
+        roomId: 'room-1',
+        revision: 1,
+        creatorKeyId: creator.keyId,
+        credential: 'not-sent',
+      }),
+    ).toBe(false);
     const memberToken = await signFrame(creator, {
-      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
-      guestKeyId: guest.keyId, memberId: 'member-1', alias: 'guest',
+      v: 1,
+      type: 'member',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      memberId: 'member-1',
+      alias: 'guest',
       reservationId: 'reservation-1',
     });
     const wrongMember = await signFrame(creator, {
-      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
-      guestKeyId: guest.keyId, memberId: 'member-1', alias: 'guest',
+      v: 1,
+      type: 'member',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: guest.keyId,
+      memberId: 'member-1',
+      alias: 'guest',
       reservationId: 'other-reservation',
     });
     await expect(peer.promoteGuest?.(wrongMember)).rejects.toThrow();
     await expect(peer.promoteGuest?.(memberToken)).resolves.toBeUndefined();
     expect(peer.memberId).toBe('member-1');
     const welcome = {
-      v: 1 as const, type: 'welcome' as const, roomId: 'room-1',
-      credential: memberToken, openingMessage: '',
+      v: 1 as const,
+      type: 'welcome' as const,
+      roomId: 'room-1',
+      credential: memberToken,
+      openingMessage: '',
     };
     expect(peer.send({ ...welcome, credential: 'other-token' })).toBe(false);
     expect(peer.send(welcome)).toBe(true);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(true);
+    expect(
+      peer.send({
+        v: 1,
+        type: 'audience-assignment',
+        roomId: 'room-1',
+        messageId: 'm',
+        recipients: ['member-1'],
+        order: 1,
+      }),
+    ).toBe(true);
     expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(false);
     for (const frame of applicationFrames) {
       expect(peer.send(frame)).toBe(true);
@@ -954,9 +956,7 @@ describe('authenticated relay-only peers', () => {
         }),
       );
 
-      await vi.waitFor(() =>
-        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
-      );
+      await vi.waitFor(() => expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)));
       expect(vi.getTimerCount()).toBe(1);
       peer.close();
       expect(connection.onicegatheringstatechange).toBeNull();
@@ -983,16 +983,17 @@ describe('authenticated relay-only peers', () => {
           identity: local,
           autoStart: true,
           gatherTimeoutMs: 4_000,
-          onSignal: (signal) => { sentOffer = signal; },
+          onSignal: (signal) => {
+            sentOffer = signal;
+          },
         }),
       );
       await vi.waitFor(() => expect(connection.localDescription).toBeDefined());
-      await vi.waitFor(() =>
-        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
-      );
-      const candidate = (type: string) => connection.onicecandidate?.({
-        candidate: { candidate: `candidate:1 1 udp 1 192.0.2.1 5000 typ ${type} raddr 0.0.0.0` },
-      } as RTCPeerConnectionIceEvent);
+      await vi.waitFor(() => expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)));
+      const candidate = (type: string) =>
+        connection.onicecandidate?.({
+          candidate: { candidate: `candidate:1 1 udp 1 192.0.2.1 5000 typ ${type} raddr 0.0.0.0` },
+        } as RTCPeerConnectionIceEvent);
       candidate('host');
       await vi.advanceTimersByTimeAsync(1_000);
       expect(sentOffer).toBeUndefined();
@@ -1026,13 +1027,13 @@ describe('authenticated relay-only peers', () => {
           identity: local,
           autoStart: true,
           gatherTimeoutMs: 4_000,
-          onSignal: (signal) => { sentOffer = signal; },
+          onSignal: (signal) => {
+            sentOffer = signal;
+          },
         }),
       );
       await vi.waitFor(() => expect(connection.localDescription).toBeDefined());
-      await vi.waitFor(() =>
-        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
-      );
+      await vi.waitFor(() => expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)));
       await vi.advanceTimersByTimeAsync(4_000);
       await vi.waitFor(() => expect(sentOffer).toBeDefined());
       expect(sentOffer?.frame.type).toBe('offer');
@@ -1056,22 +1057,20 @@ describe('authenticated relay-only peers', () => {
         iceServers: [{ urls: 'turn:relay.example' }],
       });
       connection.iceGatheringState = 'gathering';
-      connection.localSdp = relaySdp.replace(
-        'a=candidate:1 1 UDP 1 192.0.2.1 50000 typ relay\r\n',
-        '',
-      );
+      connection.localSdp = relaySdp.replace('a=candidate:1 1 UDP 1 192.0.2.1 50000 typ relay\r\n', '');
       let signCalled = false;
       const peer = createPeer(
         peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
           identity: local,
           autoStart: true,
           gatherTimeoutMs: 4_000,
-          signSignal: async () => { signCalled = true; return 'unused'; },
+          signSignal: async () => {
+            signCalled = true;
+            return 'unused';
+          },
         }),
       );
-      await vi.waitFor(() =>
-        expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)),
-      );
+      await vi.waitFor(() => expect(connection.onicegatheringstatechange).toEqual(expect.any(Function)));
       await vi.advanceTimersByTimeAsync(4_000);
       await vi.waitFor(() => expect(connection.iceGatheringState).toBe('gathering'));
       expect(signCalled).toBe(false);
@@ -1161,9 +1160,7 @@ describe('authenticated relay-only peers', () => {
       fromKeyId: remote.keyId,
       toKeyId: local.keyId,
     };
-    await expect(
-      peer.acceptSignal(await routedOffer(remote, unsolicited)),
-    ).rejects.toThrow();
+    await expect(peer.acceptSignal(await routedOffer(remote, unsolicited))).rejects.toThrow();
     expect(connection.remoteDescriptions).toHaveLength(0);
   });
 
@@ -1208,13 +1205,7 @@ describe('authenticated relay-only peers', () => {
       iceServers: [{ urls: 'turn:relay.example' }],
     });
     const peer = createPeer(
-      peerOptions(
-        local.keyId,
-        remote.keyId,
-        remote.publicKey,
-        connection,
-        { attemptId: 'fresh-attempt' },
-      ),
+      peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, { attemptId: 'fresh-attempt' }),
     );
 
     const crossRoom: OfferFrame = {
@@ -1228,16 +1219,14 @@ describe('authenticated relay-only peers', () => {
       toConnectionId: 'local-socket',
       sdp: relaySdp,
     };
-    await expect(peer.acceptSignal(await routedOffer(remote, crossRoom))).rejects
-      .toThrow();
+    await expect(peer.acceptSignal(await routedOffer(remote, crossRoom))).rejects.toThrow();
 
     const stale: OfferFrame = {
       ...crossRoom,
       roomId: 'room-1',
       attemptId: 'old-attempt',
     };
-    await expect(peer.acceptSignal(await routedOffer(remote, stale))).rejects
-      .toThrow();
+    await expect(peer.acceptSignal(await routedOffer(remote, stale))).rejects.toThrow();
 
     const current: OfferFrame = {
       ...stale,
@@ -1247,9 +1236,7 @@ describe('authenticated relay-only peers', () => {
       ...current,
       sdp: relaySdp.replace('typ relay', 'typ host'),
     };
-    await expect(
-      peer.acceptSignal(await routedOffer(remote, current, alteredSdp)),
-    ).rejects.toThrow();
+    await expect(peer.acceptSignal(await routedOffer(remote, current, alteredSdp))).rejects.toThrow();
 
     expect(connection.remoteDescriptions).toHaveLength(0);
 
@@ -1259,21 +1246,15 @@ describe('authenticated relay-only peers', () => {
       iceServers: [{ urls: 'turn:relay.example' }],
     });
     const mismatchedPeer = createPeer(
-      peerOptions(
-        local.keyId,
-        mismatchedKey.keyId,
-        remote.publicKey,
-        mismatchedConnection,
-        { attemptId: 'fresh-attempt' },
-      ),
+      peerOptions(local.keyId, mismatchedKey.keyId, remote.publicKey, mismatchedConnection, {
+        attemptId: 'fresh-attempt',
+      }),
     );
     const mismatchedFrame: OfferFrame = {
       ...current,
       fromKeyId: mismatchedKey.keyId,
     };
-    await expect(
-      mismatchedPeer.acceptSignal(await routedOffer(remote, mismatchedFrame)),
-    ).rejects.toThrow();
+    await expect(mismatchedPeer.acceptSignal(await routedOffer(remote, mismatchedFrame))).rejects.toThrow();
     expect(mismatchedConnection.remoteDescriptions).toHaveLength(0);
   });
 
@@ -1288,9 +1269,7 @@ describe('authenticated relay-only peers', () => {
       iceServers: [{ urls: 'turn:relay.example' }],
     });
     let authenticated = false;
-    const authenticatePeer = async (
-      _context: PeerAuthenticationContext,
-    ): Promise<boolean> => authenticated;
+    const authenticatePeer = async (_context: PeerAuthenticationContext): Promise<boolean> => authenticated;
     const received: DataFrame[] = [];
     const remoteCredential = await signFrame(local, {
       v: 1,
@@ -1303,30 +1282,24 @@ describe('authenticated relay-only peers', () => {
       reservationId: 'reservation-1',
     });
     const peer = createPeer(
-      peerOptions(
-        local.keyId,
-        remote.keyId,
-        remote.publicKey,
-        connection,
-        {
-          authenticatePeer,
-          identity: local,
-          localRole: 'creator',
-          remoteRole: 'guest',
-          creatorKeyId: local.keyId,
-          creatorPublicKey: local.publicKey,
-          rosterMember: {
-            memberId: 'member-1',
-            keyId: remote.keyId,
-            role: 'guest',
-            credential: remoteCredential,
-          },
-          reservationId: 'reservation-1',
-          onFrame: (receivedFrame) => {
-            received.push(receivedFrame);
-          },
+      peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+        authenticatePeer,
+        identity: local,
+        localRole: 'creator',
+        remoteRole: 'guest',
+        creatorKeyId: local.keyId,
+        creatorPublicKey: local.publicKey,
+        rosterMember: {
+          memberId: 'member-1',
+          keyId: remote.keyId,
+          role: 'guest',
+          credential: remoteCredential,
         },
-      ),
+        reservationId: 'reservation-1',
+        onFrame: (receivedFrame) => {
+          received.push(receivedFrame);
+        },
+      }),
     );
     expect(connection.configuration.iceTransportPolicy).toBe('relay');
     const frame: DataFrame = {
@@ -1370,8 +1343,11 @@ describe('authenticated relay-only peers', () => {
     connection.channel.receive(JSON.stringify(frame));
     expect(received).toHaveLength(0);
     const rejection: DataFrame = {
-      v: 1, type: 'audience-rejected', roomId: 'room-1',
-      messageId: 'm1', reason: 'audience-capacity',
+      v: 1,
+      type: 'audience-rejected',
+      roomId: 'room-1',
+      messageId: 'm1',
+      reason: 'audience-capacity',
     };
     expect(peer.send(rejection)).toBe(true);
     connection.channel.receive(JSON.stringify(rejection));
@@ -1388,24 +1364,18 @@ describe('authenticated relay-only peers', () => {
     });
     const received: DataFrame[] = [];
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          identity: guest,
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-          reservationId: 'reservation-1',
-          localMemberId: 'guest-member',
-          onFrame: (frame: DataFrame) => {
-            received.push(frame);
-          },
-        } as never,
-      ),
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        localMemberId: 'guest-member',
+        onFrame: (frame: DataFrame) => {
+          received.push(frame);
+        },
+      } as never),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -1511,12 +1481,8 @@ describe('authenticated relay-only peers', () => {
         releaseStats = resolve;
       });
     };
-    const peer = createPeer(peerOptions(
-      guest.keyId,
-      creator.keyId,
-      creator.publicKey,
-      connection,
-      {
+    const peer = createPeer(
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
         identity: guest,
         localRole: 'guest',
         remoteRole: 'creator',
@@ -1524,9 +1490,11 @@ describe('authenticated relay-only peers', () => {
         creatorPublicKey: creator.publicKey,
         reservationId: 'reservation-1',
         localMemberId: 'guest-member',
-        onFrame: (frame) => { received.push(frame); },
-      },
-    ));
+        onFrame: (frame) => {
+          received.push(frame);
+        },
+      }),
+    );
     const offer: OfferFrame = {
       v: 1,
       type: 'offer',
@@ -1581,23 +1549,17 @@ describe('authenticated relay-only peers', () => {
     });
     const received: DataFrame[] = [];
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          identity: guest,
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-          reservationId: 'reservation-1',
-          onFrame: (frame: DataFrame) => {
-            received.push(frame);
-          },
-        } as never,
-      ),
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        onFrame: (frame: DataFrame) => {
+          received.push(frame);
+        },
+      } as never),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -1657,7 +1619,16 @@ describe('authenticated relay-only peers', () => {
     connection.channel.receive(JSON.stringify(welcome));
     await vi.waitFor(() => expect(received).toEqual([welcome]));
     expect(peer.send({ v: 1, type: 'audience-request', roomId: 'room-1', messageId: 'm' })).toBe(true);
-    expect(peer.send({ v: 1, type: 'audience-assignment', roomId: 'room-1', messageId: 'm', recipients: ['member-1'], order: 1 })).toBe(false);
+    expect(
+      peer.send({
+        v: 1,
+        type: 'audience-assignment',
+        roomId: 'room-1',
+        messageId: 'm',
+        recipients: ['member-1'],
+        order: 1,
+      }),
+    ).toBe(false);
     for (const frame of applicationFrames) {
       expect(peer.send(frame)).toBe(true);
       connection.channel.receive(JSON.stringify(frame));
@@ -1693,23 +1664,17 @@ describe('authenticated relay-only peers', () => {
     });
     const received: DataFrame[] = [];
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          identity: guest,
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-          reservationId: 'reservation-1',
-          onFrame: (frame: DataFrame) => {
-            received.push(frame);
-          },
-        } as never,
-      ),
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        onFrame: (frame: DataFrame) => {
+          received.push(frame);
+        },
+      } as never),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -1743,13 +1708,15 @@ describe('authenticated relay-only peers', () => {
       alias: 'guest',
       reservationId: 'reservation-2',
     };
-    connection.channel.receive(JSON.stringify({
-      v: 1,
-      type: 'welcome',
-      roomId: 'room-1',
-      credential: await signFrame(creator, wrongReservation),
-      openingMessage: 'wrong reservation',
-    }));
+    connection.channel.receive(
+      JSON.stringify({
+        v: 1,
+        type: 'welcome',
+        roomId: 'room-1',
+        credential: await signFrame(creator, wrongReservation),
+        openingMessage: 'wrong reservation',
+      }),
+    );
     await Promise.resolve();
 
     expect(received).toHaveLength(0);
@@ -1764,18 +1731,12 @@ describe('authenticated relay-only peers', () => {
       iceServers: [{ urls: 'turn:relay.example' }],
     });
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: wrongCreator.publicKey,
-        } as never,
-      ),
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: wrongCreator.publicKey,
+      } as never),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -1789,9 +1750,7 @@ describe('authenticated relay-only peers', () => {
       sdp: relaySdp,
     };
 
-    await expect(
-      peer.acceptSignal(await routedOffer(creator, offer)),
-    ).rejects.toThrow();
+    await expect(peer.acceptSignal(await routedOffer(creator, offer))).rejects.toThrow();
     expect(connection.remoteDescriptions).toHaveLength(0);
   });
 
@@ -1800,30 +1759,48 @@ describe('authenticated relay-only peers', () => {
     const local = await createIdentity();
     const remote = await createIdentity();
     const credential = await signFrame(creator, {
-      v: 1, type: 'member', roomId: 'room-1', inviteId: 'invite-1',
-      guestKeyId: remote.keyId, memberId: 'member-1', alias: 'remote',
+      v: 1,
+      type: 'member',
+      roomId: 'room-1',
+      inviteId: 'invite-1',
+      guestKeyId: remote.keyId,
+      memberId: 'member-1',
+      alias: 'remote',
       reservationId: 'remote-reservation',
     });
     const offer: OfferFrame = {
-      v: 1, type: 'offer', roomId: 'room-1', attemptId: 'guest-offer',
-      fromKeyId: remote.keyId, toKeyId: local.keyId,
-      fromConnectionId: 'remote-socket', toConnectionId: 'local-socket',
+      v: 1,
+      type: 'offer',
+      roomId: 'room-1',
+      attemptId: 'guest-offer',
+      fromKeyId: remote.keyId,
+      toKeyId: local.keyId,
+      fromConnectionId: 'remote-socket',
+      toConnectionId: 'local-socket',
       sdp: relaySdp,
     };
     const received: DataFrame[] = [];
     const make = (remoteReservationId: string) => {
       const connection = new FakePeerConnection({
-        iceTransportPolicy: 'relay', iceServers: [{ urls: 'turn:relay.example' }],
+        iceTransportPolicy: 'relay',
+        iceServers: [{ urls: 'turn:relay.example' }],
       });
-      const peer = createPeer(peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
-        identity: local, localRole: 'guest', remoteRole: 'guest',
-        creatorKeyId: creator.keyId, creatorPublicKey: creator.publicKey,
-        reservationId: 'local-reservation',
-        localMemberId: 'local-member',
-        remoteReservationId,
-        rosterMember: { memberId: 'member-1', keyId: remote.keyId, role: 'guest', credential },
-        onFrame: (frame) => { received.push(frame); },
-      }));
+      const peer = createPeer(
+        peerOptions(local.keyId, remote.keyId, remote.publicKey, connection, {
+          identity: local,
+          localRole: 'guest',
+          remoteRole: 'guest',
+          creatorKeyId: creator.keyId,
+          creatorPublicKey: creator.publicKey,
+          reservationId: 'local-reservation',
+          localMemberId: 'local-member',
+          remoteReservationId,
+          rosterMember: { memberId: 'member-1', keyId: remote.keyId, role: 'guest', credential },
+          onFrame: (frame) => {
+            received.push(frame);
+          },
+        }),
+      );
       return { peer, connection };
     };
     const valid = make('remote-reservation');
@@ -1868,26 +1845,20 @@ describe('authenticated relay-only peers', () => {
       reservationId: 'reservation-1',
     });
     const peer = createPeer(
-      peerOptions(
-        creator.keyId,
-        guest.keyId,
-        guest.publicKey,
-        connection,
-        {
-          identity: creator,
-          localRole: 'creator',
-          remoteRole: 'guest',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-          reservationId: 'reservation-1',
-          rosterMember: {
-            memberId: 'member-1',
-            keyId: guest.keyId,
-            role: 'guest',
-            credential,
-          },
+      peerOptions(creator.keyId, guest.keyId, guest.publicKey, connection, {
+        identity: creator,
+        localRole: 'creator',
+        remoteRole: 'guest',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        rosterMember: {
+          memberId: 'member-1',
+          keyId: guest.keyId,
+          role: 'guest',
+          credential,
         },
-      ),
+      }),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -1901,9 +1872,7 @@ describe('authenticated relay-only peers', () => {
       sdp: relaySdp,
     };
 
-    await expect(
-      peer.acceptSignal(await routedOffer(guest, offer)),
-    ).rejects.toThrow();
+    await expect(peer.acceptSignal(await routedOffer(guest, offer))).rejects.toThrow();
     expect(connection.remoteDescriptions).toHaveLength(0);
   });
 
@@ -1989,19 +1958,13 @@ describe('authenticated relay-only peers', () => {
       iceServers: [{ urls: 'turn:relay.example' }],
     });
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          identity: guest,
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-        },
-      ),
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+      }),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -2025,18 +1988,20 @@ describe('authenticated relay-only peers', () => {
     connection.emitConnectionState();
     await vi.waitFor(() => expect(peer.ready).toBe(true));
 
-    connection.channel.receive(JSON.stringify({
-      v: 1,
-      type: 'room-end',
-      roomId: 'room-1',
-      creatorKeyId: creator.keyId,
-      credential: await signFrame(creator, {
+    connection.channel.receive(
+      JSON.stringify({
         v: 1,
         type: 'room-end',
         roomId: 'room-1',
         creatorKeyId: creator.keyId,
+        credential: await signFrame(creator, {
+          v: 1,
+          type: 'room-end',
+          roomId: 'room-1',
+          creatorKeyId: creator.keyId,
+        }),
       }),
-    }));
+    );
     await vi.waitFor(() => expect(peer.ready).toBe(false));
     expect(connection.channel.readyState).toBe('closed');
   });
@@ -2050,23 +2015,17 @@ describe('authenticated relay-only peers', () => {
     });
     const received: DataFrame[] = [];
     const peer = createPeer(
-      peerOptions(
-        guest.keyId,
-        creator.keyId,
-        creator.publicKey,
-        connection,
-        {
-          identity: guest,
-          localRole: 'guest',
-          remoteRole: 'creator',
-          creatorKeyId: creator.keyId,
-          creatorPublicKey: creator.publicKey,
-          reservationId: 'reservation-1',
-          onFrame: (frame) => {
-            received.push(frame);
-          },
+      peerOptions(guest.keyId, creator.keyId, creator.publicKey, connection, {
+        identity: guest,
+        localRole: 'guest',
+        remoteRole: 'creator',
+        creatorKeyId: creator.keyId,
+        creatorPublicKey: creator.publicKey,
+        reservationId: 'reservation-1',
+        onFrame: (frame) => {
+          received.push(frame);
         },
-      ),
+      }),
     );
     const offer: OfferFrame = {
       v: 1,
@@ -2106,15 +2065,17 @@ describe('authenticated relay-only peers', () => {
       roomId: 'room-1',
       creatorKeyId: creator.keyId,
       revision: 1,
-      members: [{
-        memberId: member.memberId,
-        keyId: guest.keyId,
-        role: 'guest' as const,
-        alias: member.alias,
-        connectionId: 'local-socket',
-        credential: await signFrame(creator, member),
-        publicKey: guest.publicKey,
-      }],
+      members: [
+        {
+          memberId: member.memberId,
+          keyId: guest.keyId,
+          role: 'guest' as const,
+          alias: member.alias,
+          connectionId: 'local-socket',
+          credential: await signFrame(creator, member),
+          publicKey: guest.publicKey,
+        },
+      ],
     };
     const rosterFrame = {
       v: 1 as const,
@@ -2135,13 +2096,13 @@ describe('authenticated relay-only peers', () => {
       toKeyId: guest.keyId,
       nonce: 'creator-nonce',
     };
-    connection.channel.receive(JSON.stringify({
-      ...challenge,
-      credential: await signFrame(creator, challenge),
-    }));
-    await vi.waitFor(() =>
-      expect(received.at(-1)).toMatchObject({ type: 'liveness-challenge' }),
+    connection.channel.receive(
+      JSON.stringify({
+        ...challenge,
+        credential: await signFrame(creator, challenge),
+      }),
     );
+    await vi.waitFor(() => expect(received.at(-1)).toMatchObject({ type: 'liveness-challenge' }));
 
     const departure = {
       v: 1 as const,
@@ -2150,10 +2111,12 @@ describe('authenticated relay-only peers', () => {
       guestKeyId: guest.keyId,
       memberId: member.memberId,
     };
-    expect(peer.send({
-      ...departure,
-      credential: await signFrame(guest, departure),
-    })).toBe(true);
+    expect(
+      peer.send({
+        ...departure,
+        credential: await signFrame(guest, departure),
+      }),
+    ).toBe(true);
 
     const end = {
       v: 1 as const,

@@ -11,8 +11,13 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
   let leaked = false;
   let thirdParty = false;
   const inspect = (value: string) => {
-    if (value.includes(opener) || value.includes(message) ||
-        (secret && value.includes(secret)) || (fragment && value.includes(fragment))) leaked = true;
+    if (
+      value.includes(opener) ||
+      value.includes(message) ||
+      (secret && value.includes(secret)) ||
+      (fragment && value.includes(fragment))
+    )
+      leaked = true;
   };
   const monitor = async (context: BrowserContext) => {
     await context.addInitScript(() => {
@@ -24,14 +29,23 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
           peers.push(this);
         }
       };
-      Object.defineProperty(window, '__relayMetadata', { value: async () => Promise.all(peers.map(async (peer) => {
-        const stats = await peer.getStats();
-        const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
-        const pair = transport && stats.get(transport.selectedCandidatePairId);
-        return { policy: peer.getConfiguration().iceTransportPolicy,
-          local: pair && stats.get(pair.localCandidateId)?.candidateType,
-          remote: pair && stats.get(pair.remoteCandidateId)?.candidateType };
-      })) });
+      Object.defineProperty(window, '__relayMetadata', {
+        value: async () =>
+          Promise.all(
+            peers.map(async (peer) => {
+              const stats = await peer.getStats();
+              const transport = [...stats.values()].find(
+                (item) => item.type === 'transport' && item.selectedCandidatePairId,
+              );
+              const pair = transport && stats.get(transport.selectedCandidatePairId);
+              return {
+                policy: peer.getConfiguration().iceTransportPolicy,
+                local: pair && stats.get(pair.localCandidateId)?.candidateType,
+                remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+              };
+            }),
+          ),
+      });
     });
     await context.route('**/*', async (route) => {
       const url = route.request().url();
@@ -43,11 +57,19 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
         await route.abort();
       } else await route.continue();
     });
-    context.on('page', (page) => page.on('websocket', (socket) => {
-      inspect(socket.url());
-      socket.on('framesent', ({ payload }) => { frames++; inspect(String(payload)); });
-      socket.on('framereceived', ({ payload }) => { frames++; inspect(String(payload)); });
-    }));
+    context.on('page', (page) =>
+      page.on('websocket', (socket) => {
+        inspect(socket.url());
+        socket.on('framesent', ({ payload }) => {
+          frames++;
+          inspect(String(payload));
+        });
+        socket.on('framereceived', ({ payload }) => {
+          frames++;
+          inspect(String(payload));
+        });
+      }),
+    );
   };
   try {
     await Promise.all(contexts.map(monitor));
@@ -61,9 +83,11 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await guest.goto(`${baseURL}/${fragment}`);
     await expect(guest.getByText(opener)).toBeVisible({ timeout: 30000 });
     for (const page of [host, guest]) {
-      await expect.poll(() => page.evaluate(async () => (window as any).__relayMetadata())).toEqual(
-        expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
-      );
+      await expect
+        .poll(() => page.evaluate(async () => (window as any).__relayMetadata()))
+        .toEqual(
+          expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
+        );
     }
     await guest.getByLabel('Message', { exact: true }).pressSequentially(message);
     await guest.getByRole('button', { name: 'Send message' }).click();
@@ -73,7 +97,8 @@ test('preview and chat do not expose or persist room secrets', async ({ browser,
     await expect(bubble.locator('img')).toHaveCount(0);
     for (const [index, page] of [host, guest].entries()) {
       const storage = await page.evaluate(async () => ({
-        local: Object.keys(localStorage), session: { ...sessionStorage },
+        local: Object.keys(localStorage),
+        session: { ...sessionStorage },
         databases: await indexedDB.databases(),
         cacheNames: await caches.keys(),
         serviceWorkers: await navigator.serviceWorker.getRegistrations(),
@@ -114,18 +139,25 @@ test('unreachable TURN never permits a direct path and joining fails', async ({ 
       const candidates: string[] = [];
       window.RTCPeerConnection = class extends Original {
         constructor(config?: RTCConfiguration) {
-          super({ ...config, iceServers: config?.iceServers?.map((server) => ({
-            ...server, urls: 'turn:127.0.0.1:1?transport=udp',
-          })) });
+          super({
+            ...config,
+            iceServers: config?.iceServers?.map((server) => ({
+              ...server,
+              urls: 'turn:127.0.0.1:1?transport=udp',
+            })),
+          });
           peers.push(this);
           this.addEventListener('icecandidate', (event) => {
             if (event.candidate) candidates.push(event.candidate.type ?? 'unknown');
           });
         }
       };
-      Object.defineProperty(window, '__iceMetadata', { value: () => ({
-        policies: peers.map((peer) => peer.getConfiguration().iceTransportPolicy), candidates,
-      }) });
+      Object.defineProperty(window, '__iceMetadata', {
+        value: () => ({
+          policies: peers.map((peer) => peer.getConfiguration().iceTransportPolicy),
+          candidates,
+        }),
+      });
     });
     const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
     const fragment = new URL(await openRoom(host, baseURL!, 'Unreachable relay sentinel')).hash;

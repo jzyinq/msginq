@@ -45,12 +45,17 @@ export async function prepareImage(file: Blob): Promise<Blob> {
 export function uploadProblem(error: unknown): string {
   const reason = typeof error === 'object' && error !== null && 'reason' in error ? String(error.reason) : '';
   switch (reason) {
-    case 'image-room-full': return 'This room has reached its image limit.';
-    case 'image-storage-full': return 'The server has no room for more images. Try again later.';
-    case 'image-too-large': return 'That image is too large, even after shrinking.';
-    case 'image-type': return 'That file is not an image the chat can show.';
-    default: return error instanceof Error && error.message === 'image is too large'
-      ? 'That image is too large, even after shrinking.'
-      : 'Couldn\'t upload the image. Try again.';
+    case 'image-room-full':
+      return 'This room has reached its image limit.';
+    case 'image-storage-full':
+      return 'The server has no room for more images. Try again later.';
+    case 'image-too-large':
+      return 'That image is too large, even after shrinking.';
+    case 'image-type':
+      return 'That file is not an image the chat can show.';
+    default:
+      return error instanceof Error && error.message === 'image is too large'
+        ? 'That image is too large, even after shrinking.'
+        : "Couldn't upload the image. Try again.";
   }
 }

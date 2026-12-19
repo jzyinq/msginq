@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeInvite, maxRoomSize, type InviteLink } from '@msginq/protocol';
-  import { createRoomSession, type RoomDiagnostics, type RoomSession, type RoomView, type SavedRoom } from './room/session';
+  import {
+    createRoomSession,
+    type RoomDiagnostics,
+    type RoomSession,
+    type RoomView,
+    type SavedRoom,
+  } from './room/session';
   import { createWebSocketSignaling } from './rtc/signaling';
   import { avatarColors } from './ui/avatar';
   import { copyText } from './ui/clipboard';
@@ -58,13 +64,14 @@
     ...people.filter((person) => person.memberId === view?.selfId),
     ...people.filter((person) => person.memberId !== view?.selfId),
   ]);
-  const colors = $derived(avatarColors((view?.people ?? [])
-    .filter((person) => person.memberId !== view?.selfId).map((person) => person.memberId)));
+  const colors = $derived(
+    avatarColors(
+      (view?.people ?? []).filter((person) => person.memberId !== view?.selfId).map((person) => person.memberId),
+    ),
+  );
   // Once someone has joined, a message needs someone there to receive it.
   const deserted = $derived(alone && view !== null && !view.composerAvailable && notes.length > 0);
-  const hint = $derived(
-    deserted ? 'Everyone has left'
-      : alone ? 'Leave a first message…' : 'Message');
+  const hint = $derived(deserted ? 'Everyone has left' : alone ? 'Leave a first message…' : 'Message');
 
   const currentTrouble = $derived(inRoom ? connectionTrouble(view) : '');
   const troubled = $derived(currentTrouble !== '');
@@ -73,10 +80,14 @@
       trouble = '';
       return;
     }
-    const timer = setTimeout(() => { trouble = currentTrouble; }, 3000);
+    const timer = setTimeout(() => {
+      trouble = currentTrouble;
+    }, 3000);
     return () => clearTimeout(timer);
   });
-  $effect(() => { if (trouble && currentTrouble) trouble = currentTrouble; });
+  $effect(() => {
+    if (trouble && currentTrouble) trouble = currentTrouble;
+  });
   const readDetails = () => {
     const details = session?.diagnostics() ?? lastDetails;
     return details ? formatDiagnostics(details) : 'No connection was made.';
@@ -85,7 +96,9 @@
   function notify(message: string) {
     clearTimeout(toastTimer);
     toast = message;
-    toastTimer = setTimeout(() => { toast = ''; }, 3200);
+    toastTimer = setTimeout(() => {
+      toast = '';
+    }, 3200);
   }
 
   // A guest's link stays in the address bar, so that a refresh joins again.
@@ -175,7 +188,7 @@
   async function returnToRoom(saved: SavedRoom, hash: string): Promise<boolean> {
     const owner = attempt;
     const next = hash ? await decodeInvite(hash) : null;
-    if (!await claimRoom(saved) || owner !== attempt) return false;
+    if (!(await claimRoom(saved)) || owner !== attempt) return false;
     const host = saved.role === 'creator';
     if (hash) keepHash(hash);
     invite = next;
@@ -296,7 +309,12 @@
     const decoded = await Promise.resolve(decodeInvite(hash)).catch(() => null);
     if (owner !== attempt) return;
     if (decoded) await join(decoded);
-    else fail({ title: 'This link doesn’t work', message: 'Part of it may be missing. Copy the whole link and try again.', retry: false });
+    else
+      fail({
+        title: 'This link doesn’t work',
+        message: 'Part of it may be missing. Copy the whole link and try again.',
+        retry: false,
+      });
   }
 
   // Opening an invite in a tab that already shows the app changes only the
@@ -309,9 +327,14 @@
       notify('That’s the link to this room. Send it to someone else.');
       return;
     }
-    if (inRoom && !window.confirm(creator
-      ? 'Open this invitation? Your current room will end for everyone.'
-      : 'Open this invitation? You will leave your current room.')) {
+    if (
+      inRoom &&
+      !window.confirm(
+        creator
+          ? 'Open this invitation? Your current room will end for everyone.'
+          : 'Open this invitation? You will leave your current room.',
+      )
+    ) {
       keepHash(inviteHash);
       return;
     }
@@ -341,14 +364,36 @@
     // Firefox drops messages sent any later than this.
     window.addEventListener('beforeunload', () => session?.closing(), { signal });
     // Phones pause pages in the background, and the connections die unnoticed.
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) session?.wake(); }, { signal });
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (!document.hidden) session?.wake();
+      },
+      { signal },
+    );
     window.addEventListener('online', () => session?.wake(), { signal });
     // A page restored from the back/forward cache has lost its connections.
-    window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); }, { signal });
-    window.addEventListener('pointerdown', (event) => {
-      if (menuOpen && !menuArea?.contains(event.target as Node)) menuOpen = false;
-    }, { signal });
-    window.addEventListener('keydown', (event) => { if (event.key === 'Escape') menuOpen = false; }, { signal });
+    window.addEventListener(
+      'pageshow',
+      (event) => {
+        if (event.persisted) location.reload();
+      },
+      { signal },
+    );
+    window.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (menuOpen && !menuArea?.contains(event.target as Node)) menuOpen = false;
+      },
+      { signal },
+    );
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape') menuOpen = false;
+      },
+      { signal },
+    );
     return () => {
       listeners.abort();
       disposeSession();
@@ -356,7 +401,9 @@
   });
 </script>
 
-<svelte:head><meta name="description" content="Private chat for up to twelve people. No accounts, and nothing left behind." /></svelte:head>
+<svelte:head>
+  <meta name="description" content="Private chat for up to twelve people. No accounts, and nothing left behind." />
+</svelte:head>
 
 <div class="app">
   <header class:open={inRoom}>
@@ -364,22 +411,56 @@
       <div class="people" role="group" aria-label="{people.length} of {maxRoomSize} people in this room">
         {#each seated as person, index (person.memberId)}
           {@const self = person.memberId === view?.selfId}
-          <span class="avatar seat" class:self class:away={!self && person.presence !== 'online'} title={`${self ? 'You' : person.alias}${person.role === 'creator' ? ' (host)' : ''}`}
-            class:past3={index >= 3} class:past6={index >= 6}
-            style:--tag={self ? null : colors.get(person.memberId)}>{self ? 'Y' : person.alias[0]}{#if person.role === 'creator'}<span class="host" aria-hidden="true">host</span>{/if}</span>
+          <span
+            class="avatar seat"
+            class:self
+            class:away={!self && person.presence !== 'online'}
+            title={`${self ? 'You' : person.alias}${person.role === 'creator' ? ' (host)' : ''}`}
+            class:past3={index >= 3}
+            class:past6={index >= 6}
+            style:--tag={self ? null : colors.get(person.memberId)}
+          >
+            {self ? 'Y' : person.alias[0]}{#if person.role === 'creator'}<span class="host" aria-hidden="true">
+                host
+              </span>{/if}
+          </span>
         {/each}
-        {#each { length: Math.max(0, maxRoomSize - people.length) }}<span class="seat free" aria-hidden="true"></span>{/each}
+        {#each { length: Math.max(0, maxRoomSize - people.length) }}<span class="seat free" aria-hidden="true"
+          ></span>{/each}
         <span class="count">{people.length} of {maxRoomSize}</span>
       </div>
       <div class="tools" bind:this={menuArea}>
-      {#if creator && !alone}
-        <button type="button" class="primary copy" disabled={full} onclick={() => void copyInvite()}>{full ? 'Full' : 'Copy link'}</button>
-      {/if}
-        <button type="button" class="quiet more" aria-label="Room menu" aria-expanded={menuOpen} aria-controls="room-menu" onclick={() => { menuOpen = !menuOpen; }}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
+        {#if creator && !alone}
+          <button type="button" class="primary copy" disabled={full} onclick={() => void copyInvite()}>
+            {full ? 'Full' : 'Copy link'}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="quiet more"
+          aria-label="Room menu"
+          aria-expanded={menuOpen}
+          aria-controls="room-menu"
+          onclick={() => {
+            menuOpen = !menuOpen;
+          }}
+        >
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+            <path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" />
+          </svg>
         </button>
         {#if menuOpen}
-          <RoomMenu {people} {colors} selfId={view?.selfId} {creator} {link} {readDetails} onRename={rename} onReplace={() => void copyInvite(true)} onLeave={() => finish(creator ? 'ended' : 'left')} />
+          <RoomMenu
+            {people}
+            {colors}
+            selfId={view?.selfId}
+            {creator}
+            {link}
+            {readDetails}
+            onRename={rename}
+            onReplace={() => void copyInvite(true)}
+            onLeave={() => finish(creator ? 'ended' : 'left')}
+          />
         {/if}
       </div>
     {/if}
@@ -390,33 +471,85 @@
     <main class="center" role="status">
       <span class="cursor" aria-hidden="true"></span>
       <h1 class="display">{returning ? 'Back to your room' : hostAway ? 'Waiting for the host' : 'Taking you in'}</h1>
-      <p>{returning ? 'One moment.' : hostAway ? 'They’ve stepped away. You’ll join as soon as they’re back.' : 'No account, no name needed.'}</p>
+      <p>
+        {returning
+          ? 'One moment.'
+          : hostAway
+            ? 'They’ve stepped away. You’ll join as soon as they’re back.'
+            : 'No account, no name needed.'}
+      </p>
     </main>
   {:else if screen === 'failed' && failure}
     <main class="center rise" role="alert">
       <h1 class="display">{failure.title}</h1>
       <p>{failure.message}</p>
-      {#if failure.retry && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Try again</button>{/if}
-      <button type="button" class={failure.retry ? 'quiet alternative' : 'primary'} onclick={goHome}>Open your own room</button>
+      {#if failure.retry && invite}<button
+          type="button"
+          class="primary"
+          onclick={() => {
+            if (invite) void join(invite);
+          }}
+        >
+          Try again
+        </button>{/if}
+      <button type="button" class={failure.retry ? 'quiet alternative' : 'primary'} onclick={goHome}>
+        Open your own room
+      </button>
       {#if failure.retry}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else if screen === 'over'}
     <main class="center rise" role="status">
-      <h1 class="display">{ending === 'left' ? 'You’ve left.' : ending === 'lost' ? 'Connection lost' : 'All gone.'}</h1>
-      <p>{ending === 'left' ? 'Your copy of the conversation is gone too.' : ending === 'lost' ? 'You were away too long, so the messages on this device were cleared.' : 'The room is closed, and every message in it has disappeared.'}</p>
-      {#if ending === 'lost' && invite}<button type="button" class="primary" onclick={() => { if (invite) void join(invite); }}>Join again</button>{/if}
-      <button type="button" class={ending === 'lost' && invite ? 'quiet alternative' : 'primary'} onclick={goHome}>Open a new room</button>
+      <h1 class="display">
+        {ending === 'left' ? 'You’ve left.' : ending === 'lost' ? 'Connection lost' : 'All gone.'}
+      </h1>
+      <p>
+        {ending === 'left'
+          ? 'Your copy of the conversation is gone too.'
+          : ending === 'lost'
+            ? 'You were away too long, so the messages on this device were cleared.'
+            : 'The room is closed, and every message in it has disappeared.'}
+      </p>
+      {#if ending === 'lost' && invite}<button
+          type="button"
+          class="primary"
+          onclick={() => {
+            if (invite) void join(invite);
+          }}
+        >
+          Join again
+        </button>{/if}
+      <button type="button" class={ending === 'lost' && invite ? 'quiet alternative' : 'primary'} onclick={goHome}>
+        Open a new room
+      </button>
       {#if ending === 'lost'}<ConnectionDetails read={readDetails} />{/if}
     </main>
   {:else}
-    <Conversation {view} {colors} {notes} {hint} {selfName} onRename={rename} canSend={!opening && (view ? view.composerAvailable : creator)} bind:draft
-      onSend={send} onUploadImage={uploadImage} onReact={async (id, emoji, on) => session?.react(id, emoji, on)}
-      onTyping={(typing) => session?.setTyping(typing)} onViewed={(id, author) => session?.markViewed(id, author)}>
+    <Conversation
+      {view}
+      {colors}
+      {notes}
+      {hint}
+      {selfName}
+      onRename={rename}
+      canSend={!opening && (view ? view.composerAvailable : creator)}
+      bind:draft
+      onSend={send}
+      onUploadImage={uploadImage}
+      onReact={async (id, emoji, on) => session?.react(id, emoji, on)}
+      onTyping={(typing) => session?.setTyping(typing)}
+      onViewed={(id, author) => session?.markViewed(id, author)}
+    >
       {#if started && alone}
         <section class="prompt rise">
           <h2 class="display">{deserted ? 'Everyone has left.' : copied ? 'Now send it.' : 'Your room is open.'}</h2>
-          <p>{copied ? 'Same link for everyone. They’ll appear here when they open it.' : 'Copy the link, send it to your people, and talk.'}</p>
-          <button type="button" class="primary" onclick={() => void copyInvite()}>{copied ? 'Copy link again' : 'Copy invite link'}</button>
+          <p>
+            {copied
+              ? 'Same link for everyone. They’ll appear here when they open it.'
+              : 'Copy the link, send it to your people, and talk.'}
+          </p>
+          <button type="button" class="primary" onclick={() => void copyInvite()}>
+            {copied ? 'Copy link again' : 'Copy invite link'}
+          </button>
         </section>
       {/if}
     </Conversation>
@@ -427,51 +560,270 @@
         <span class="yours">You</span>
         {#each { length: maxRoomSize - 1 }}<span>free</span>{/each}
       </div>
-      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>Copy invite link</button>
+      <button type="button" class="primary" disabled={opening} onclick={() => void copyInvite()}>
+        Copy invite link
+      </button>
     </section>
   {/if}
 
-  <div class="toasts" role="status" aria-live="polite">{#if toast}<div class="toast rise">{toast}</div>{/if}</div>
+  <div class="toasts" role="status" aria-live="polite">
+    {#if toast}<div class="toast rise">{toast}</div>{/if}
+  </div>
 </div>
 
 <style>
-  .app { position:relative; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
-  header { flex:none; min-height:69px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 24px; }
-  .open { border-bottom:1px solid var(--line); }
-  .people { display:flex; align-items:center; gap:4px; min-width:0; }
-  .seat { flex:none; width:28px; height:28px; display:grid; place-items:center; border:1px solid var(--tag); background:var(--tag); color:#14120f; font-size:16px; font-weight:700; animation:load .4s steps(4); }
-  .self { --tag:var(--acc); color:var(--on); }
-  .seat { position:relative; }
-  .seat .host { position:absolute; right:-3px; top:-6px; padding:0 2px; background:var(--ink); color:var(--bg); font-size:8px; line-height:10px; font-weight:700; letter-spacing:.04em; }
-  .away { background:none; border-color:var(--mute); color:var(--ink); }
-  .free { background:none; border:1px dashed var(--line); animation:none; }
-  .count { margin-left:10px; font-size:15px; color:var(--mute); white-space:nowrap; }
-  .tools { display:flex; gap:8px; }
-  .copy { height:44px; padding:0 20px; }
-  .more { width:44px; display:grid; place-items:center; }
-  .trouble { flex:none; display:flex; align-items:center; justify-content:center; gap:10px; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); font-size:15px; line-height:1.35; }
-  .trouble span { flex:none; width:10px; height:10px; background:var(--hot); animation:blink 1.1s steps(1) infinite; }
-  .center { flex:1; display:grid; place-content:center; justify-items:start; gap:16px; padding:24px 24px 92px; }
-  .center p { max-width:38ch; color:var(--mute); }
-  .center h1 { max-width:14em; }
-  .alternative { padding:0 20px; }
-  .cursor { width:34px; height:56px; background:var(--acc); animation:blink 1.1s steps(1) infinite; }
-  .prompt { margin-bottom:auto; padding:24px 0; display:grid; justify-items:start; gap:10px; }
-  .prompt p { color:var(--mute); }
-  .prompt button { margin-top:8px; }
-  .intro { position:absolute; inset:0 0 118px; display:grid; place-content:center; justify-items:start; gap:26px; padding:24px; transition:opacity .3s steps(4),visibility .3s; }
-  .intro.gone { opacity:0; visibility:hidden; }
-  .intro h1 { font:400 clamp(48px,17vw,150px)/1 var(--display); color:var(--acc); white-space:nowrap; }
-  .intro p { max-width:40ch; font-size:20px; line-height:1.45; }
-  .sockets { display:grid; grid-template-columns:repeat(6,auto); gap:clamp(5px,1.5vw,10px); }
-  .sockets span { width:clamp(36px,12vw,64px); height:clamp(36px,12vw,64px); padding:5px 6px; display:flex; align-items:flex-end; border:2px dashed var(--line); color:var(--mute); font-size:15px; line-height:1.2; font-weight:700; }
-  .sockets .yours { border:2px solid var(--acc); background:var(--acc); color:var(--on); }
-  .intro button { height:64px; padding:0 36px; font-size:21px; }
-  .toasts { position:absolute; z-index:6; top:80px; left:16px; right:16px; display:grid; justify-items:center; pointer-events:none; }
-  .toast { padding:10px 18px; background:var(--ink); color:var(--bg); font-weight:700; }
+  .app {
+    position: relative;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    flex: none;
+    min-height: 69px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 24px;
+  }
+  .open {
+    border-bottom: 1px solid var(--line);
+  }
+  .people {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .seat {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--tag);
+    background: var(--tag);
+    color: #14120f;
+    font-size: 16px;
+    font-weight: 700;
+    animation: load 0.4s steps(4);
+  }
+  .self {
+    --tag: var(--acc);
+    color: var(--on);
+  }
+  .seat {
+    position: relative;
+  }
+  .seat .host {
+    position: absolute;
+    right: -3px;
+    top: -6px;
+    padding: 0 2px;
+    background: var(--ink);
+    color: var(--bg);
+    font-size: 8px;
+    line-height: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .away {
+    background: none;
+    border-color: var(--mute);
+    color: var(--ink);
+  }
+  .free {
+    background: none;
+    border: 1px dashed var(--line);
+    animation: none;
+  }
+  .count {
+    margin-left: 10px;
+    font-size: 15px;
+    color: var(--mute);
+    white-space: nowrap;
+  }
+  .tools {
+    display: flex;
+    gap: 8px;
+  }
+  .copy {
+    height: 44px;
+    padding: 0 20px;
+  }
+  .more {
+    width: 44px;
+    display: grid;
+    place-items: center;
+  }
+  .trouble {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .trouble span {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    background: var(--hot);
+    animation: blink 1.1s steps(1) infinite;
+  }
+  .center {
+    flex: 1;
+    display: grid;
+    place-content: center;
+    justify-items: start;
+    gap: 16px;
+    padding: 24px 24px 92px;
+  }
+  .center p {
+    max-width: 38ch;
+    color: var(--mute);
+  }
+  .center h1 {
+    max-width: 14em;
+  }
+  .alternative {
+    padding: 0 20px;
+  }
+  .cursor {
+    width: 34px;
+    height: 56px;
+    background: var(--acc);
+    animation: blink 1.1s steps(1) infinite;
+  }
+  .prompt {
+    margin-bottom: auto;
+    padding: 24px 0;
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+  }
+  .prompt p {
+    color: var(--mute);
+  }
+  .prompt button {
+    margin-top: 8px;
+  }
+  .intro {
+    position: absolute;
+    inset: 0 0 118px;
+    display: grid;
+    place-content: center;
+    justify-items: start;
+    gap: 26px;
+    padding: 24px;
+    transition:
+      opacity 0.3s steps(4),
+      visibility 0.3s;
+  }
+  .intro.gone {
+    opacity: 0;
+    visibility: hidden;
+  }
+  .intro h1 {
+    font: 400 clamp(48px, 17vw, 150px)/1 var(--display);
+    color: var(--acc);
+    white-space: nowrap;
+  }
+  .intro p {
+    max-width: 40ch;
+    font-size: 20px;
+    line-height: 1.45;
+  }
+  .sockets {
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+    gap: clamp(5px, 1.5vw, 10px);
+  }
+  .sockets span {
+    width: clamp(36px, 12vw, 64px);
+    height: clamp(36px, 12vw, 64px);
+    padding: 5px 6px;
+    display: flex;
+    align-items: flex-end;
+    border: 2px dashed var(--line);
+    color: var(--mute);
+    font-size: 15px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .sockets .yours {
+    border: 2px solid var(--acc);
+    background: var(--acc);
+    color: var(--on);
+  }
+  .intro button {
+    height: 64px;
+    padding: 0 36px;
+    font-size: 21px;
+  }
+  .toasts {
+    position: absolute;
+    z-index: 6;
+    top: 80px;
+    left: 16px;
+    right: 16px;
+    display: grid;
+    justify-items: center;
+    pointer-events: none;
+  }
+  .toast {
+    padding: 10px 18px;
+    background: var(--ink);
+    color: var(--bg);
+    font-weight: 700;
+  }
   /* Twelve seats no longer fit beside the tools: show who is here, then the count. */
-  @media (max-width:760px) { .free, .past6 { display:none; } }
-  @media (max-width:640px) { header { padding-inline:12px; } .people { gap:3px; } .seat { width:24px; height:30px; font-size:14px; } .count { margin-left:6px; font-size:14px; } .intro p { font-size:18px; } }
-  @media (max-width:420px) { .past3 { display:none; } }
-  @media (max-height:680px) { .sockets { display:none; } .intro { gap:18px; } .intro h1 { font-size:clamp(40px,14vh,90px); } }
+  @media (max-width: 760px) {
+    .free,
+    .past6 {
+      display: none;
+    }
+  }
+  @media (max-width: 640px) {
+    header {
+      padding-inline: 12px;
+    }
+    .people {
+      gap: 3px;
+    }
+    .seat {
+      width: 24px;
+      height: 30px;
+      font-size: 14px;
+    }
+    .count {
+      margin-left: 6px;
+      font-size: 14px;
+    }
+    .intro p {
+      font-size: 18px;
+    }
+  }
+  @media (max-width: 420px) {
+    .past3 {
+      display: none;
+    }
+  }
+  @media (max-height: 680px) {
+    .sockets {
+      display: none;
+    }
+    .intro {
+      gap: 18px;
+    }
+    .intro h1 {
+      font-size: clamp(40px, 14vh, 90px);
+    }
+  }
 </style>

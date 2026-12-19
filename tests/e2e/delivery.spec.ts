@@ -50,7 +50,9 @@ async function roomOfFour(contexts: BrowserContext[], baseURL: string, dropOffer
   await Promise.all(contexts.map(sabotage));
   if (dropOffers) {
     for (const context of contexts) {
-      await context.addInitScript((count) => { (window as any).__sabotage.dropOffers = count; }, dropOffers);
+      await context.addInitScript((count) => {
+        (window as any).__sabotage.dropOffers = count;
+      }, dropOffers);
     }
   }
   const pages = await Promise.all(contexts.map((context) => context.newPage()));
@@ -63,7 +65,8 @@ async function roomOfFour(contexts: BrowserContext[], baseURL: string, dropOffer
 
 async function expectEveryoneHas(pages: Page[], texts: string[]): Promise<void> {
   for (const page of pages) {
-    for (const text of texts) await expect(page.locator('.bubble').getByText(text, { exact: true })).toHaveCount(1, { timeout: 60000 });
+    for (const text of texts)
+      await expect(page.locator('.bubble').getByText(text, { exact: true })).toHaveCount(1, { timeout: 60000 });
   }
   for (const page of pages) await expect(page.getByText(/^Not delivered/)).toHaveCount(0);
 }
@@ -77,9 +80,16 @@ test('messages reach everyone after guests miss each other’s first offers', as
     stage = 'delivery';
     for (const [index, page] of pages.entries()) await send(page, `early ${index}`);
     stage = 'trouble is visible';
-    await expect.poll(async () => (await Promise.all(pages.map((page) => page.locator('.trouble').count()))).some(Boolean), { timeout: 10000 }).toBe(true);
+    await expect
+      .poll(async () => (await Promise.all(pages.map((page) => page.locator('.trouble').count()))).some(Boolean), {
+        timeout: 10000,
+      })
+      .toBe(true);
     stage = 'everyone catches up';
-    await expectEveryoneHas(pages, pages.map((_, index) => `early ${index}`));
+    await expectEveryoneHas(
+      pages,
+      pages.map((_, index) => `early ${index}`),
+    );
     stage = 'trouble clears';
     for (const page of pages) await expect(page.locator('.trouble')).toHaveCount(0);
     stage = 'details';
@@ -102,18 +112,30 @@ test('messages sent while connections are down arrive after they recover', async
   try {
     const pages = await roomOfFour(contexts, baseURL!);
     for (const [index, page] of pages.entries()) await send(page, `before ${index}`);
-    await expectEveryoneHas(pages, pages.map((_, index) => `before ${index}`));
+    await expectEveryoneHas(
+      pages,
+      pages.map((_, index) => `before ${index}`),
+    );
     stage = 'one guest loses every connection';
     // The server connection stays up, so only the peers themselves can recover.
-    await pages[1].evaluate(() => { for (const connection of (window as any).__sabotage.connections) connection.close(); });
+    await pages[1].evaluate(() => {
+      for (const connection of (window as any).__sabotage.connections) connection.close();
+    });
     for (const index of [0, 2, 3]) await send(pages[index], `during ${index}`);
-    await expectEveryoneHas(pages, [0, 2, 3].map((index) => `during ${index}`));
+    await expectEveryoneHas(
+      pages,
+      [0, 2, 3].map((index) => `during ${index}`),
+    );
     stage = 'the recovered guest can send';
     await send(pages[1], 'recovered');
     await expectEveryoneHas(pages, ['recovered']);
     stage = 'the host loses every connection';
-    await pages[0].evaluate(() => { for (const connection of (window as any).__sabotage.connections) connection.close(); });
-    await expect(pages[2].getByLabel('Message', { exact: true })).toHaveAttribute('data-hint', 'Message', { timeout: 30000 });
+    await pages[0].evaluate(() => {
+      for (const connection of (window as any).__sabotage.connections) connection.close();
+    });
+    await expect(pages[2].getByLabel('Message', { exact: true })).toHaveAttribute('data-hint', 'Message', {
+      timeout: 30000,
+    });
     await send(pages[0], 'host is back');
     await expectEveryoneHas(pages, ['host is back']);
   } catch (error) {
@@ -147,7 +169,10 @@ test('guests find each other when the server is slower than the relay', async ({
     const pages = await roomOfFour(contexts, baseURL!);
     stage = 'delivery';
     for (const [index, page] of pages.entries()) await send(page, `slow ${index}`);
-    await expectEveryoneHas(pages, pages.map((_, index) => `slow ${index}`));
+    await expectEveryoneHas(
+      pages,
+      pages.map((_, index) => `slow ${index}`),
+    );
   } catch (error) {
     if (process.env.E2E_DIAGNOSTICS === '1') console.error(error);
     throw new Error(`E2E failed at: ${stage}`, { cause: error });
@@ -174,7 +199,9 @@ test('a late message takes its place and is pointed out', async ({ browser, base
     await expectEveryoneHas(pages, ['later 24']);
     await expect(pages[2].getByText('held back')).toHaveCount(0);
     stage = 'late arrival';
-    await pages[1].evaluate(() => { (window as any).__hold = false; });
+    await pages[1].evaluate(() => {
+      (window as any).__hold = false;
+    });
     await expectEveryoneHas(pages, ['held back']);
     const expected = await pages[1].locator('.bubble').allInnerTexts();
     expect(expected.indexOf('held back')).toBe(expected.indexOf('later 0') - 1);
@@ -203,7 +230,10 @@ test('people offline for longer than a moment come back to every message in orde
     const pages = await roomOfFour(contexts, baseURL!);
     const order = (page: Page) => page.locator('.bubble').allInnerTexts();
     for (const [index, page] of pages.entries()) await send(page, `before ${index}`);
-    await expectEveryoneHas(pages, pages.map((_, index) => `before ${index}`));
+    await expectEveryoneHas(
+      pages,
+      pages.map((_, index) => `before ${index}`),
+    );
     stage = 'a guest is away for 45 seconds';
     await setOffline(pages[1], true);
     await send(pages[0], 'away 0');
@@ -223,7 +253,9 @@ test('people offline for longer than a moment come back to every message in orde
     await setOffline(pages[1], false);
     await pages[0].waitForTimeout(12_000);
     await setOffline(pages[0], false);
-    await expect(pages[1].getByLabel('Message', { exact: true })).toHaveAttribute('data-hint', 'Message', { timeout: 45000 });
+    await expect(pages[1].getByLabel('Message', { exact: true })).toHaveAttribute('data-hint', 'Message', {
+      timeout: 45000,
+    });
     await send(pages[1], 'both back');
     await expectEveryoneHas(pages, ['both back']);
   } catch (error) {

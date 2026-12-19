@@ -3,12 +3,7 @@ import { WebSocket } from 'ws';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  OutboundQueue,
-  createSignalServer,
-  isAllowedSignalOrigin,
-  type SignalServer,
-} from '../src/index';
+import { OutboundQueue, createSignalServer, isAllowedSignalOrigin, type SignalServer } from '../src/index';
 
 const servers: SignalServer[] = [];
 
@@ -40,9 +35,7 @@ function deferredTransport(): DeferredTransport {
 }
 
 afterEach(async () => {
-  await Promise.all(
-    servers.splice(0).map((server) => server.close()),
-  );
+  await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
 function get(
@@ -51,19 +44,16 @@ function get(
   headers: Record<string, string> = {},
 ): Promise<{ statusCode: number; body: string }> {
   return new Promise((resolve, reject) => {
-    const requestHandle = request(
-      { host: '127.0.0.1', port, path, headers },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('end', () => {
-          resolve({
-            statusCode: response.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString('utf8'),
-          });
+    const requestHandle = request({ host: '127.0.0.1', port, path, headers }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      response.on('end', () => {
+        resolve({
+          statusCode: response.statusCode ?? 0,
+          body: Buffer.concat(chunks).toString('utf8'),
         });
-      },
-    );
+      });
+    });
     requestHandle.on('error', reject);
     requestHandle.end();
   });
@@ -104,10 +94,7 @@ describe('signaling HTTP entry point', () => {
     });
     expect(allowed.statusCode).toBe(426);
 
-    const accepted = new WebSocket(
-      `ws://127.0.0.1:${address.port}/signal`,
-      { origin: 'http://chat.example.test' },
-    );
+    const accepted = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, { origin: 'http://chat.example.test' });
     await new Promise<void>((resolve, reject) => {
       accepted.once('open', () => resolve());
       accepted.once('error', reject);
@@ -115,10 +102,7 @@ describe('signaling HTTP entry point', () => {
     accepted.close();
     await new Promise<void>((resolve) => accepted.once('close', () => resolve()));
 
-    const rejected = new WebSocket(
-      `ws://127.0.0.1:${address.port}/signal`,
-      { origin: 'http://evil.example.test' },
-    );
+    const rejected = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, { origin: 'http://evil.example.test' });
     await new Promise<void>((resolve) => {
       rejected.once('error', () => resolve());
       rejected.once('close', () => resolve());
@@ -129,50 +113,31 @@ describe('signaling HTTP entry point', () => {
 describe('signaling terminal transport', () => {
   it('drains a queued terminal notification before closing', () => {
     const transport = deferredTransport();
-    const queue = new OutboundQueue(
-      transport as unknown as WebSocket,
-      1,
-      1_024,
-      () => undefined,
-    );
+    const queue = new OutboundQueue(transport as unknown as WebSocket, 1, 1_024, () => undefined);
 
     queue.enqueue({ type: 'prior-frame' });
     queue.closeAfter({ type: 'room-ended' }, 4002, 'room ended');
 
-    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([
-      { type: 'prior-frame' },
-    ]);
+    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([{ type: 'prior-frame' }]);
     transport.callbacks.shift()?.();
-    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([
-      { type: 'prior-frame' },
-      { type: 'room-ended' },
-    ]);
+    expect(transport.sent.map((value) => JSON.parse(value))).toEqual([{ type: 'prior-frame' }, { type: 'room-ended' }]);
     expect(transport.closed).toHaveLength(0);
 
     transport.callbacks.shift()?.();
-    expect(transport.closed).toEqual([
-      { code: 4002, reason: 'room ended' },
-    ]);
+    expect(transport.closed).toEqual([{ code: 4002, reason: 'room ended' }]);
   });
 
   it('closes a stalled terminal operation at its deadline', () => {
     vi.useFakeTimers();
     try {
       const transport = deferredTransport();
-      const queue = new OutboundQueue(
-        transport as unknown as WebSocket,
-        1,
-        1_024,
-        () => undefined,
-      );
+      const queue = new OutboundQueue(transport as unknown as WebSocket, 1, 1_024, () => undefined);
 
       queue.enqueue({ type: 'prior-frame' });
       queue.closeAfter({ type: 'room-ended' }, 4002, 'room ended');
       vi.advanceTimersByTime(251);
 
-      expect(transport.closed).toEqual([
-        { code: 4002, reason: 'room ended' },
-      ]);
+      expect(transport.closed).toEqual([{ code: 4002, reason: 'room ended' }]);
     } finally {
       vi.useRealTimers();
     }
@@ -192,7 +157,9 @@ describe('signaling network budgets', () => {
     const first = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
       origin: 'http://chat.example.test',
     });
-    const firstClosed = new Promise<void>((resolve) => { first.once('close', () => resolve()); });
+    const firstClosed = new Promise<void>((resolve) => {
+      first.once('close', () => resolve());
+    });
     await new Promise<void>((resolve, reject) => {
       first.once('open', () => resolve());
       first.once('error', reject);
@@ -211,15 +178,18 @@ describe('signaling network budgets', () => {
     expect(first.readyState).toBe(WebSocket.CLOSED);
 
     // The server may release the first socket a moment after the client sees it close.
-    const connectAndWait = () => new Promise<boolean>((resolve) => {
-      let opened = false;
-      const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
-        origin: 'http://chat.example.test',
+    const connectAndWait = () =>
+      new Promise<boolean>((resolve) => {
+        let opened = false;
+        const third = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+          origin: 'http://chat.example.test',
+        });
+        third.once('open', () => {
+          opened = true;
+        });
+        third.on('error', () => resolve(false));
+        third.once('close', () => resolve(opened));
       });
-      third.once('open', () => { opened = true; });
-      third.on('error', () => resolve(false));
-      third.once('close', () => resolve(opened));
-    });
     await expect.poll(connectAndWait, { timeout: 3_000 }).toBe(true);
   });
 
@@ -261,13 +231,14 @@ describe('signaling network budgets', () => {
     first.send('{');
     await firstClosed;
 
-    const connect = () => new Promise<WebSocket | undefined>((resolve) => {
-      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
-        origin: 'http://chat.example.test',
+    const connect = () =>
+      new Promise<WebSocket | undefined>((resolve) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${address.port}/signal`, {
+          origin: 'http://chat.example.test',
+        });
+        socket.once('open', () => resolve(socket));
+        socket.on('error', () => resolve(undefined));
       });
-      socket.once('open', () => resolve(socket));
-      socket.on('error', () => resolve(undefined));
-    });
     let second: WebSocket | undefined;
     await expect.poll(async () => (second = await connect()) !== undefined, { timeout: 3_000 }).toBe(true);
     if (!second) return;

@@ -24,17 +24,12 @@ function base64Url(bytes: Uint8Array): string {
   for (const byte of bytes) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
 function decodeSegment(segment: string): unknown {
   const binary = atob(segment.replaceAll('-', '+').replaceAll('_', '/') + '==='.slice((segment.length + 3) % 4));
-  return JSON.parse(
-    decoder.decode(Uint8Array.from(binary, (character) => character.charCodeAt(0))),
-  ) as unknown;
+  return JSON.parse(decoder.decode(Uint8Array.from(binary, (character) => character.charCodeAt(0)))) as unknown;
 }
 
 function encodeSegment(value: unknown): string {
@@ -74,9 +69,7 @@ describe('wire protocol', () => {
       ...challenge,
       challengeId: 'challenge-2',
     });
-    expect(
-      await verifyInviteProof(secret, proof, freshChallengeToken, guestKeyId),
-    ).toBe(false);
+    expect(await verifyInviteProof(secret, proof, freshChallengeToken, guestKeyId)).toBe(false);
   });
 
   it('round trips at the compact-token boundary before rejecting oversized output', async () => {
@@ -123,14 +116,18 @@ describe('wire protocol', () => {
     expect(parseSignal(frame as never)).toEqual(frame);
     const token = await signFrame(creator, frame as never);
     expect(await verifyFrame(token, creator.publicKey)).toEqual(frame);
-    expect(() => parseSignal({
-      ...frame,
-      fromConnectionId: undefined,
-    } as never)).toThrow();
-    expect(() => parseSignal({
-      ...frame,
-      toConnectionId: undefined,
-    } as never)).toThrow();
+    expect(() =>
+      parseSignal({
+        ...frame,
+        fromConnectionId: undefined,
+      } as never),
+    ).toThrow();
+    expect(() =>
+      parseSignal({
+        ...frame,
+        toConnectionId: undefined,
+      } as never),
+    ).toThrow();
   });
 
   it('rejects SDP over the independent 128 KiB UTF-8 limit', async () => {
@@ -169,29 +166,30 @@ describe('wire protocol', () => {
     expect(await verifyFrame(token, creator.publicKey)).toEqual(challenge);
     await expect(verifyFrame(token, other.publicKey)).rejects.toThrow();
     await expect(
-      verifyFrame(replacePayload(token, (payload) => {
-        payload.type = 'offer';
-      }), creator.publicKey),
+      verifyFrame(
+        replacePayload(token, (payload) => {
+          payload.type = 'offer';
+        }),
+        creator.publicKey,
+      ),
     ).rejects.toThrow();
     await expect(
-      verifyFrame(replacePayload(token, (payload) => {
-        payload.roomId = 'other-room';
-      }), creator.publicKey),
+      verifyFrame(
+        replacePayload(token, (payload) => {
+          payload.roomId = 'other-room';
+        }),
+        creator.publicKey,
+      ),
     ).rejects.toThrow();
 
     const secret = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
     const proof = await proveInvite(secret, token, guestKeyId);
 
     expect(await verifyInviteProof(secret, proof, token, guestKeyId)).toBe(true);
-    const changedChallenge =
-      token.slice(0, -1) + (token.endsWith('A') ? 'Q' : 'A');
-    expect(
-      await verifyInviteProof(secret, proof, changedChallenge, guestKeyId),
-    ).toBe(false);
+    const changedChallenge = token.slice(0, -1) + (token.endsWith('A') ? 'Q' : 'A');
+    expect(await verifyInviteProof(secret, proof, changedChallenge, guestKeyId)).toBe(false);
     expect(await verifyInviteProof(secret, proof, token, `${guestKeyId}-other`)).toBe(false);
-    expect(
-      await verifyInviteProof(new Uint8Array(32), proof, token, guestKeyId),
-    ).toBe(false);
+    expect(await verifyInviteProof(new Uint8Array(32), proof, token, guestKeyId)).toBe(false);
   });
 
   it('keeps signaling and data schemas strict and distinct', async () => {
@@ -263,11 +261,18 @@ describe('wire protocol', () => {
     };
 
     expect(parseData(welcome)).toEqual(welcome);
-    expect(parseData({ ...welcome, openingMessage: 'first\nsecond' })).toMatchObject({ openingMessage: 'first\nsecond' });
+    expect(parseData({ ...welcome, openingMessage: 'first\nsecond' })).toMatchObject({
+      openingMessage: 'first\nsecond',
+    });
     expect(parseData({ ...welcome, openingMessage: 'é'.repeat(4096) })).toBeDefined();
     const chat = {
-      v: 1 as const, type: 'chat' as const, roomId: 'room-1', messageId: 'message-1',
-      authorMemberId: 'member-1', recipients: ['member-2'], order: 1,
+      v: 1 as const,
+      type: 'chat' as const,
+      roomId: 'room-1',
+      messageId: 'message-1',
+      authorMemberId: 'member-1',
+      recipients: ['member-2'],
+      order: 1,
     };
     const signed = await signFrame(creator, { ...chat, text: 'first\n\tsecond' });
     expect(await verifyFrame(signed, creator.publicKey)).toMatchObject({ text: 'first\n\tsecond' });
@@ -335,14 +340,16 @@ describe('wire protocol', () => {
       ],
     };
     const rosterCredential = await signFrame(creator, roster);
-    expect(parseData({
-      v: 1,
-      type: 'roster',
-      roomId: 'room-1',
-      creatorKeyId: creator.keyId,
-      revision: 1,
-      credential: rosterCredential,
-    })).toMatchObject({
+    expect(
+      parseData({
+        v: 1,
+        type: 'roster',
+        roomId: 'room-1',
+        creatorKeyId: creator.keyId,
+        revision: 1,
+        credential: rosterCredential,
+      }),
+    ).toMatchObject({
       type: 'roster',
       revision: 1,
     });
@@ -355,10 +362,12 @@ describe('wire protocol', () => {
       memberId: guestMember.memberId,
     };
     const departureCredential = await signFrame(guest, departure);
-    expect(parseData({
-      ...departure,
-      credential: departureCredential,
-    })).toMatchObject({
+    expect(
+      parseData({
+        ...departure,
+        credential: departureCredential,
+      }),
+    ).toMatchObject({
       type: 'guest-leave',
       guestKeyId: guest.keyId,
     });
@@ -379,14 +388,18 @@ describe('wire protocol', () => {
       toKeyId: guest.keyId,
       nonce: 'nonce-1',
     };
-    expect(parseData({
-      ...challenge,
-      credential: await signFrame(guest, challenge),
-    })).toMatchObject({ type: 'liveness-challenge' });
-    expect(parseData({
-      ...response,
-      credential: await signFrame(creator, response),
-    })).toMatchObject({ type: 'liveness-response' });
+    expect(
+      parseData({
+        ...challenge,
+        credential: await signFrame(guest, challenge),
+      }),
+    ).toMatchObject({ type: 'liveness-challenge' });
+    expect(
+      parseData({
+        ...response,
+        credential: await signFrame(creator, response),
+      }),
+    ).toMatchObject({ type: 'liveness-response' });
 
     const end = {
       v: 1 as const,
@@ -394,27 +407,33 @@ describe('wire protocol', () => {
       roomId: 'room-1',
       creatorKeyId: creator.keyId,
     };
-    expect(parseData({
-      ...end,
-      credential: await signFrame(creator, end),
-    })).toMatchObject({ type: 'room-end' });
+    expect(
+      parseData({
+        ...end,
+        credential: await signFrame(creator, end),
+      }),
+    ).toMatchObject({ type: 'room-end' });
 
-    expect(() => parseData({
-      v: 1,
-      type: 'liveness-response',
-      roomId: 'room-1',
-      fromKeyId: creator.keyId,
-      toKeyId: guest.keyId,
-      nonce: 'nonce-1',
-      credential: 'x'.repeat(16 * 1024),
-    })).toThrow();
-    expect(() => parseData({
-      ...roster,
-      members: Array.from({ length: maxRoomSize }, (_, index) => ({
-        ...roster.members[0],
-        memberId: `member-${index}`,
-      })),
-    })).toThrow();
+    expect(() =>
+      parseData({
+        v: 1,
+        type: 'liveness-response',
+        roomId: 'room-1',
+        fromKeyId: creator.keyId,
+        toKeyId: guest.keyId,
+        nonce: 'nonce-1',
+        credential: 'x'.repeat(16 * 1024),
+      }),
+    ).toThrow();
+    expect(() =>
+      parseData({
+        ...roster,
+        members: Array.from({ length: maxRoomSize }, (_, index) => ({
+          ...roster.members[0],
+          memberId: `member-${index}`,
+        })),
+      }),
+    ).toThrow();
   });
 
   it('binds authenticated socket proofs to the room, socket, challenge, key and role', async () => {
@@ -451,7 +470,9 @@ describe('wire protocol', () => {
       expect(() => parseSignal(frame)).toThrow();
     }
     expect(() => parseData({ ...frames[1], recipients: ['a', 'a'] })).toThrow();
-    expect(() => parseData({ ...frames[1], recipients: Array.from({ length: maxRoomSize }, (_, index) => `member-${index}`) })).toThrow();
+    expect(() =>
+      parseData({ ...frames[1], recipients: Array.from({ length: maxRoomSize }, (_, index) => `member-${index}`) }),
+    ).toThrow();
     expect(() => parseData({ ...frames[2], reason: 'other' })).toThrow();
     expect(() => parseData({ ...frames[2], extra: true })).toThrow();
     for (const nickname of ['', '   ', ' Ana', 'Ana  B', 'a'.repeat(25), 'Ana\u0000', 'An\u202ea', 7]) {
@@ -468,12 +489,27 @@ describe('wire protocol', () => {
   it('signs reactions with an emoji from the shared set and keeps them off signaling', async () => {
     const identity = await createIdentity();
     const reaction = {
-      v: 1, type: 'reaction', roomId: 'room-1', messageId: 'm1', reactorMemberId: 'a', emoji: '👍', on: true, at: 1_700_000_000_000,
+      v: 1,
+      type: 'reaction',
+      roomId: 'room-1',
+      messageId: 'm1',
+      reactorMemberId: 'a',
+      emoji: '👍',
+      on: true,
+      at: 1_700_000_000_000,
     } as const;
     const token = await signFrame(identity, reaction);
     expect(await verifyFrame(token, identity.publicKey)).toEqual(reaction);
     expect(() => parseSignal(reaction)).toThrow();
-    for (const changes of [{ emoji: 'A' }, { emoji: '👍👍' }, { emoji: '🫠' }, { on: 'yes' }, { at: -1 }, { at: 1.5 }, { extra: 1 }]) {
+    for (const changes of [
+      { emoji: 'A' },
+      { emoji: '👍👍' },
+      { emoji: '🫠' },
+      { on: 'yes' },
+      { at: -1 },
+      { at: 1.5 },
+      { extra: 1 },
+    ]) {
       await expect(signFrame(identity, { ...reaction, ...changes } as never)).rejects.toThrow();
     }
     const message = { v: 1, type: 'reaction-message', roomId: 'room-1', token };
@@ -486,7 +522,13 @@ describe('wire protocol', () => {
   it('lets only the opening hold the separator between its messages', async () => {
     const identity = await createIdentity();
     const chat = {
-      v: 1, type: 'chat', roomId: 'room-1', messageId: 'opening:k', authorMemberId: 'k', recipients: [], order: 0,
+      v: 1,
+      type: 'chat',
+      roomId: 'room-1',
+      messageId: 'opening:k',
+      authorMemberId: 'k',
+      recipients: [],
+      order: 0,
       text: `first${openingSeparator}second\nline`,
     } as const;
     expect(await verifyFrame(await signFrame(identity, chat), identity.publicKey)).toEqual(chat);

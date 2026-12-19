@@ -6,24 +6,127 @@
 @import '@fontsource/workbench/400.css';
 
 /* Light is "Desktop", dark is "Phosphor". --hot marks things that need attention. */
-:root { color-scheme:light dark; --bg:#cdd3cb; --panel:#e4e8e1; --line:#6a7468; --ink:#141a15; --mute:#47524a; --acc:#0b5d3b; --on:#ffffff; --soft:#b3d1bf; --hot:#8f3b00; --display:Workbench,ui-monospace,monospace; }
-@media (prefers-color-scheme:dark) { :root { --bg:#0a0d0b; --panel:#141c17; --line:#3a5546; --ink:#e6f5eb; --mute:#9ab5a5; --acc:#3ddc84; --on:#04150b; --soft:#17402a; --hot:#ffc94d; } }
-* { box-sizing:border-box; min-width:0; }
-html, body, #app { height:100%; }
-body { margin:0; background:var(--bg); color:var(--ink); font:400 17px/1.5 'Chakra Petch',system-ui,sans-serif; }
-button { cursor:pointer; }
-button:disabled { opacity:.45; cursor:default; }
-:focus-visible { outline:2px solid var(--hot); outline-offset:3px; }
-h1, h2, p { margin:0; }
-.display { font:400 34px/1.15 var(--display); text-wrap:balance; }
-.primary { height:48px; padding:0 24px; background:var(--acc); color:var(--on); font-weight:700; white-space:nowrap; clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px)); }
-.primary:hover:enabled { background:var(--ink); color:var(--bg); }
+:root {
+  color-scheme: light dark;
+  --bg: #cdd3cb;
+  --panel: #e4e8e1;
+  --line: #6a7468;
+  --ink: #141a15;
+  --mute: #47524a;
+  --acc: #0b5d3b;
+  --on: #ffffff;
+  --soft: #b3d1bf;
+  --hot: #8f3b00;
+  --display: Workbench, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0d0b;
+    --panel: #141c17;
+    --line: #3a5546;
+    --ink: #e6f5eb;
+    --mute: #9ab5a5;
+    --acc: #3ddc84;
+    --on: #04150b;
+    --soft: #17402a;
+    --hot: #ffc94d;
+  }
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body,
+#app {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    400 17px/1.5 'Chakra Petch',
+    system-ui,
+    sans-serif;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--hot);
+  outline-offset: 3px;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+.display {
+  font: 400 34px/1.15 var(--display);
+  text-wrap: balance;
+}
+.primary {
+  height: 48px;
+  padding: 0 24px;
+  background: var(--acc);
+  color: var(--on);
+  font-weight: 700;
+  white-space: nowrap;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+.primary:hover:enabled {
+  background: var(--ink);
+  color: var(--bg);
+}
 /* The cut corners would clip an outline drawn outside the button. */
-.primary:focus-visible { outline-color:var(--on); outline-offset:-5px; }
-.quiet { min-height:44px; border:1px solid var(--line); }
-.quiet:hover:enabled, .quiet[aria-pressed='true'], .quiet[aria-expanded='true'] { background:var(--soft); border-color:var(--acc); }
-.rise { animation:type .28s steps(8); }
-@keyframes type { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
-@keyframes load { from { clip-path:inset(100% 0 0 0); } to { clip-path:inset(0); } }
-@keyframes blink { 50% { opacity:.15; } }
-@media (prefers-reduced-motion:reduce) { *, ::before, ::after { animation:none !important; transition:none !important; } }
+.primary:focus-visible {
+  outline-color: var(--on);
+  outline-offset: -5px;
+}
+.quiet {
+  min-height: 44px;
+  border: 1px solid var(--line);
+}
+.quiet:hover:enabled,
+.quiet[aria-pressed='true'],
+.quiet[aria-expanded='true'] {
+  background: var(--soft);
+  border-color: var(--acc);
+}
+.rise {
+  animation: type 0.28s steps(8);
+}
+@keyframes type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes load {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -14,7 +14,8 @@ if (!host || !domain || !/^[a-z0-9.-]+$/.test(domain)) {
 }
 
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' });
-const remote = (script) => execFileSync('ssh', ['-p', port, host, script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const remote = (script) =>
+  execFileSync('ssh', ['-p', port, host, script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 const out = 'dist/deploy';
 
 // The build strips types and runs nothing; verify the working copy first, so
@@ -43,7 +44,8 @@ cpSync('deploy/compose.yml', `${out}/compose.yml`);
 cpSync('deploy/configure.sh', `${out}/configure.sh`);
 writeFileSync(`${out}/.env`, `APP_DOMAIN=${domain}\n`);
 
-const checksums = () => remote('mkdir -p msginq && cd msginq && sha256sum signal/signal.mjs caddy/Caddyfile 2>/dev/null || true').split('\n');
+const checksums = () =>
+  remote('mkdir -p msginq && cd msginq && sha256sum signal/signal.mjs caddy/Caddyfile 2>/dev/null || true').split('\n');
 const before = checksums();
 // The page goes last, so that it never points to files that are not there yet.
 const upload = ['-rlpc', '--chmod=D755,F644', '-e', `ssh -p ${port}`];
@@ -51,16 +53,28 @@ run('rsync', [...upload, '--exclude=/web/index.html', `${out}/`, `${host}:msginq
 run('rsync', [...upload, '--delete', `${out}/web/`, `${host}:msginq/web/`]);
 
 if (remote('cd msginq && test -s secrets/turn.env && echo yes || true').trim() !== 'yes') {
-  console.log(`\nUploaded. Now enter the secrets, then deploy again:\n  ssh -t -p ${port} ${host} sh msginq/configure.sh`);
+  console.log(
+    `\nUploaded. Now enter the secrets, then deploy again:\n  ssh -t -p ${port} ${host} sh msginq/configure.sh`,
+  );
   process.exit(0);
 }
 // Restarting signaling ends every open room, so do it only for new code.
 const after = checksums();
-const changed = ['signal', 'caddy'].filter((name) =>
-  after.find((line) => line.includes(` ${name}/`)) !== before.find((line) => line.includes(` ${name}/`)));
-console.log(remote(`cd msginq && docker compose up -d --remove-orphans 2>&1${
-  changed.length ? ` && docker compose up -d --no-deps --force-recreate ${changed.join(' ')} 2>&1` : ''}`));
-console.log(changed.includes('signal') ? 'Signaling restarted; open rooms have ended.' : 'Signaling code is unchanged, so open rooms were kept.');
+const changed = ['signal', 'caddy'].filter(
+  (name) => after.find((line) => line.includes(` ${name}/`)) !== before.find((line) => line.includes(` ${name}/`)),
+);
+console.log(
+  remote(
+    `cd msginq && docker compose up -d --remove-orphans 2>&1${
+      changed.length ? ` && docker compose up -d --no-deps --force-recreate ${changed.join(' ')} 2>&1` : ''
+    }`,
+  ),
+);
+console.log(
+  changed.includes('signal')
+    ? 'Signaling restarted; open rooms have ended.'
+    : 'Signaling code is unchanged, so open rooms were kept.',
+);
 
 for (let attempt = 1; ; attempt += 1) {
   const response = await fetch(`https://${domain}/healthz`).catch(() => undefined);

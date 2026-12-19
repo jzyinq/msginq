@@ -2,7 +2,10 @@ import { test, expect, type Page } from './fixtures';
 import { editor, inviteLink, leaveRoom, openRoom } from './helpers';
 
 // A 1×1 PNG.
-const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==', 'base64');
+const pixel = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 test('image links load only when the reader asks', async ({ browser, baseURL }) => {
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
@@ -20,7 +23,9 @@ test('image links load only when the reader asks', async ({ browser, baseURL }) 
     await guest.goto(await openRoom(host, baseURL!, 'Image opener'));
     await expect(guest.getByText('Image opener')).toBeVisible({ timeout: 30000 });
     stage = 'send image links';
-    await host.getByLabel('Message', { exact: true }).fill('see https://images.example.test/cat.png and https://images.example.test/missing.png');
+    await host
+      .getByLabel('Message', { exact: true })
+      .fill('see https://images.example.test/cat.png and https://images.example.test/missing.png');
     await host.getByRole('button', { name: 'Send message' }).click();
     const message = guest.locator('article').filter({ hasText: 'see https://images.example.test/cat.png' });
     await expect(message.getByText('Image from images.example.test')).toHaveCount(2, { timeout: 30000 });
@@ -64,7 +69,8 @@ async function pasteImage(page: Page): Promise<void> {
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!), 'image/png'));
     const data = new DataTransfer();
     data.items.add(new File([blob], 'screenshot.png', { type: 'image/png' }));
-    document.querySelector('[aria-label="Message"]')!
+    document
+      .querySelector('[aria-label="Message"]')!
       .dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
 }
@@ -79,7 +85,9 @@ test('a pasted image uploads, shows for everyone and ends with the room', async 
     stage = 'paste uploads and inserts the address';
     await editor(host).fill('look at this');
     await pasteImage(host);
-    await expect(editor(host)).toContainText(/look at this\s*http:\/\/127\.0\.0\.1:\d+\/i\/[A-Za-z0-9_-]{22}$/u, { timeout: 15000 });
+    await expect(editor(host)).toContainText(/look at this\s*http:\/\/127\.0\.0\.1:\d+\/i\/[A-Za-z0-9_-]{22}$/u, {
+      timeout: 15000,
+    });
     const address = (await editor(host).textContent())!.match(/http\S+\/i\/[A-Za-z0-9_-]{22}/u)![0];
     const stored = await request.get(address);
     expect(stored.status()).toBe(200);
@@ -106,8 +114,9 @@ test('a pasted image uploads, shows for everyone and ends with the room', async 
     await expect(viewer).toBeHidden();
     stage = 'image returns after a refresh';
     await guest.reload();
-    await expect(guest.locator('article').filter({ hasText: 'look at this' }).getByRole('img', { name: 'Shared image' }))
-      .toBeVisible({ timeout: 30000 });
+    await expect(
+      guest.locator('article').filter({ hasText: 'look at this' }).getByRole('img', { name: 'Shared image' }),
+    ).toBeVisible({ timeout: 30000 });
     stage = 'image is deleted when the room ends';
     await leaveRoom(host);
     await expect.poll(async () => (await request.get(address)).status(), { timeout: 15000 }).toBe(404);
@@ -134,8 +143,9 @@ test('pasting an image on the start page opens the room', async ({ browser, base
     await expect(host.getByText('They’ll see this when they join')).toBeVisible();
     stage = 'guest sees the opening image';
     await guest.goto(await inviteLink(host));
-    await expect(guest.locator('article').filter({ hasText: 'first image' }).getByRole('img', { name: 'Shared image' }))
-      .toBeVisible({ timeout: 30000 });
+    await expect(
+      guest.locator('article').filter({ hasText: 'first image' }).getByRole('img', { name: 'Shared image' }),
+    ).toBeVisible({ timeout: 30000 });
   } catch (error) {
     throw new Error(`E2E failed at: ${stage}`, { cause: error });
   } finally {

@@ -1,11 +1,6 @@
 import { expect } from 'vitest';
 
-import {
-  signFrame,
-  verifyFrame,
-  type Identity,
-  type SignedFrame,
-} from '@msginq/protocol';
+import { signFrame, verifyFrame, type Identity, type SignedFrame } from '@msginq/protocol';
 
 import type { Connection, RoomService, RoomServiceOptions } from '../src/rooms';
 
@@ -67,11 +62,7 @@ export async function answerChallenge(
   await service.handle(socket, { type: 'authenticate', token });
 }
 
-export async function openRoom(
-  service: RoomService,
-  socket: TestConnection,
-  creator: Identity,
-): Promise<string> {
+export async function openRoom(service: RoomService, socket: TestConnection, creator: Identity): Promise<string> {
   await service.handle(socket, { type: 'open', publicKey: creator.publicKey });
   await answerChallenge(service, socket, creator, 'creator');
   return String(last(socket, 'room-opened').roomId);

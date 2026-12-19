@@ -1,15 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createWebSocketSignaling,
-  type WebSocketLike,
-} from '../src/rtc/signaling';
-import {
-  createIdentity,
-  createInvite,
-  decodeInvite,
-  signFrame,
-} from '@msginq/protocol';
+import { createWebSocketSignaling, type WebSocketLike } from '../src/rtc/signaling';
+import { createIdentity, createInvite, decodeInvite, signFrame } from '@msginq/protocol';
 import { createRoomSession } from '../src/room/session';
 import type { PeerOptions, PeerSession } from '../src/rtc/peer';
 
@@ -99,11 +91,13 @@ describe('browser signaling adapter', () => {
       roomId: 'room-1',
       member: { memberId: 'member-1' },
     });
-    expect(received).toEqual([{
-      type: 'guest-admitted',
-      roomId: 'room-1',
-      member: { memberId: 'member-1' },
-    }]);
+    expect(received).toEqual([
+      {
+        type: 'guest-admitted',
+        roomId: 'room-1',
+        member: { memberId: 'member-1' },
+      },
+    ]);
 
     connection.close();
     expect(socket?.readyState).toBe(3);
@@ -146,9 +140,7 @@ describe('browser signaling adapter', () => {
     });
     const previousSockets = FakeWebSocket.instances.length;
     const entering = room.enter(await decodeInvite(fragment));
-    await vi.waitFor(() =>
-      expect(FakeWebSocket.instances.length).toBeGreaterThan(previousSockets),
-    );
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(previousSockets));
     const socket = FakeWebSocket.instances.at(-1);
     socket?.open();
     await vi.waitFor(() => expect(socket?.sent).toHaveLength(1));
@@ -170,19 +162,17 @@ describe('browser signaling adapter', () => {
       role: 'guest',
       reservationId: 'reservation-1',
     });
-    await vi.waitFor(() =>
-      expect(socket?.sent.some((value) => value.includes('"authenticate"'))).toBe(
-        true,
-      ),
-    );
+    await vi.waitFor(() => expect(socket?.sent.some((value) => value.includes('"authenticate"'))).toBe(true));
     socket?.receive({
       type: 'turn',
       roomId: invite.roomId,
-      servers: [{
-        urls: ['turns:relay.example.test'],
-        username: 'user',
-        credential: 'credential',
-      }],
+      servers: [
+        {
+          urls: ['turns:relay.example.test'],
+          username: 'user',
+          credential: 'credential',
+        },
+      ],
     });
     socket?.receive({
       type: 'guest-connected',
@@ -210,11 +200,13 @@ describe('browser signaling adapter', () => {
       credential,
     });
     await vi.waitFor(() => expect(peerOptions).toBeDefined());
-    expect(peerOptions?.iceServers).toEqual([{
-      urls: ['turns:relay.example.test'],
-      username: 'user',
-      credential: 'credential',
-    }]);
+    expect(peerOptions?.iceServers).toEqual([
+      {
+        urls: ['turns:relay.example.test'],
+        username: 'user',
+        credential: 'credential',
+      },
+    ]);
 
     const welcome = {
       v: 1 as const,
@@ -226,10 +218,12 @@ describe('browser signaling adapter', () => {
     await peerOptions?.onFrame?.(welcome);
     expect(room.view()).toMatchObject({
       state: 'connected',
-      transcript: [{
-        authorId: creator.keyId,
-        text: 'Opening',
-      }],
+      transcript: [
+        {
+          authorId: creator.keyId,
+          text: 'Opening',
+        },
+      ],
     });
   });
 });

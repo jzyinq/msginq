@@ -6,14 +6,17 @@ export type MessagePart =
 // matches a distinct case, which keeps matching untrusted input linear.
 const special = '[\\\\*`\\[\\]!]';
 const body = (excluded: string): string => `((?:\\\\${special}|\\\\(?!${special})|[^\\\\\\n${excluded}])+)`;
-const syntax = new RegExp([
-  `\\\\(${special})`,
-  `(?<!(?<!\\\\)!)\\[${body('\\[\\]')}\\]\\(([^)\\s]+)\\)`,
-  `\\*\\*\\*${body('*')}\\*\\*\\*`,
-  `\\*\\*${body('*')}\\*\\*`,
-  `\\*${body('*')}\\*`,
-  `\`${body('`')}\``,
-].join('|'), 'gu');
+const syntax = new RegExp(
+  [
+    `\\\\(${special})`,
+    `(?<!(?<!\\\\)!)\\[${body('\\[\\]')}\\]\\(([^)\\s]+)\\)`,
+    `\\*\\*\\*${body('*')}\\*\\*\\*`,
+    `\\*\\*${body('*')}\\*\\*`,
+    `\\*${body('*')}\\*`,
+    `\`${body('`')}\``,
+  ].join('|'),
+  'gu',
+);
 const escaped = new RegExp(`\\\\(${special})`, 'gu');
 
 export function webLink(value: string): string | null {
@@ -64,19 +67,21 @@ export function serializeMessage(parts: readonly MessagePart[]): string {
       if (!text) continue;
       const next: MessagePart = text === '\n' ? { type: 'text', text } : { ...part, text };
       const last = merged.at(-1);
-      const same = last?.type === next.type &&
-        (last.type !== 'link' || next.type !== 'link' || last.href === next.href);
+      const same =
+        last?.type === next.type && (last.type !== 'link' || next.type !== 'link' || last.href === next.href);
       if (last && same) merged[merged.length - 1] = { ...last, text: last.text + text };
       else merged.push(next);
     }
   }
-  return merged.map((part, index) => {
-    const text = part.text.replace(/[\\*`[\]]/gu, '\\$&');
-    if (part.type === 'link') return `[${text}](${part.href.replaceAll(')', '%29')})`;
-    // "![" is image syntax, which is never a link.
-    if (part.type === 'text') return merged[index + 1]?.type === 'link' ? text.replace(/!$/u, '\\!') : text;
-    return markers[part.type] + text + markers[part.type];
-  }).join('');
+  return merged
+    .map((part, index) => {
+      const text = part.text.replace(/[\\*`[\]]/gu, '\\$&');
+      if (part.type === 'link') return `[${text}](${part.href.replaceAll(')', '%29')})`;
+      // "![" is image syntax, which is never a link.
+      if (part.type === 'text') return merged[index + 1]?.type === 'link' ? text.replace(/!$/u, '\\!') : text;
+      return markers[part.type] + text + markers[part.type];
+    })
+    .join('');
 }
 
 export type DisplayPart = MessagePart & { readonly href?: string };
@@ -148,16 +153,21 @@ export function imageLinks(parts: readonly DisplayPart[], origin?: string): read
 }
 
 /** The text to show around images from this app's server, without their addresses. */
-export function withoutHostedImages(parts: readonly DisplayPart[], links: readonly ImageLink[]): readonly DisplayPart[] {
+export function withoutHostedImages(
+  parts: readonly DisplayPart[],
+  links: readonly ImageLink[],
+): readonly DisplayPart[] {
   const hosted = new Set(links.filter((link) => link.hosted).map((link) => link.href));
   if (!hosted.size) return parts;
   const kept = parts.filter((part) => !part.href || !hosted.has(new URL(part.href).href));
-  const trimmed = kept.map((part, index) => {
-    let text = part.text;
-    if (index === 0) text = text.trimStart();
-    if (index === kept.length - 1) text = text.trimEnd();
-    return { ...part, text };
-  }).filter((part) => part.text);
+  const trimmed = kept
+    .map((part, index) => {
+      let text = part.text;
+      if (index === 0) text = text.trimStart();
+      if (index === kept.length - 1) text = text.trimEnd();
+      return { ...part, text };
+    })
+    .filter((part) => part.text);
   return trimmed;
 }
 

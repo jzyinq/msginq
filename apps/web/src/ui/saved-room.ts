@@ -37,12 +37,19 @@ export async function claimRoom(room: SavedRoom): Promise<boolean> {
   release?.();
   release = undefined;
   if (!navigator.locks) return true;
-  const request = (options: LockOptions) => new Promise<boolean>((resolve) => {
-    navigator.locks.request(`room-${room.key.x}`, options, (lock) => {
-      resolve(lock !== null);
-      return lock ? new Promise<void>((done) => { release = done; }) : undefined;
-    }).catch(() => resolve(false));
-  });
+  const request = (options: LockOptions) =>
+    new Promise<boolean>((resolve) => {
+      navigator.locks
+        .request(`room-${room.key.x}`, options, (lock) => {
+          resolve(lock !== null);
+          return lock
+            ? new Promise<void>((done) => {
+                release = done;
+              })
+            : undefined;
+        })
+        .catch(() => resolve(false));
+    });
   // The page being replaced by a refresh can hold the lock a little longer.
   return request({ signal: AbortSignal.timeout(1_500) });
 }

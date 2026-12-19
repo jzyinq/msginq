@@ -1,16 +1,7 @@
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 
-const publicJwkFields = new Set([
-  'kty',
-  'crv',
-  'x',
-  'y',
-  'alg',
-  'use',
-  'key_ops',
-  'ext',
-]);
+const publicJwkFields = new Set(['kty', 'crv', 'x', 'y', 'alg', 'use', 'key_ops', 'ext']);
 
 const fingerprintBytes = 16;
 const seedBytes = 16;
@@ -62,18 +53,11 @@ export function encodeBase64Url(value: Uint8Array): string {
   for (const byte of value) {
     binary += String.fromCharCode(byte);
   }
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
 export function decodeBase64Url(value: string): Uint8Array {
-  if (
-    typeof value !== 'string' ||
-    !/^[A-Za-z0-9_-]*$/u.test(value) ||
-    value.length % 4 === 1
-  ) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]*$/u.test(value) || value.length % 4 === 1) {
     throw new TypeError('invalid base64url');
   }
 
@@ -109,17 +93,9 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-export function requireExactKeys(
-  value: Record<string, unknown>,
-  expected: readonly string[],
-): void {
+export function requireExactKeys(value: Record<string, unknown>, expected: readonly string[]): void {
   const actual = Reflect.ownKeys(value);
-  if (
-    actual.length !== expected.length ||
-    actual.some(
-      (key) => typeof key !== 'string' || !expected.includes(key),
-    )
-  ) {
+  if (actual.length !== expected.length || actual.some((key) => typeof key !== 'string' || !expected.includes(key))) {
     throw new TypeError('unexpected object fields');
   }
 }
@@ -219,10 +195,7 @@ function rejectDuplicateJsonKeys(text: string): void {
       throw new TypeError('unterminated JSON array');
     }
 
-    while (
-      position < text.length &&
-      !/[\s,[\]{}]/u.test(text[position])
-    ) {
+    while (position < text.length && !/[\s,[\]{}]/u.test(text[position])) {
       position += 1;
     }
   };
@@ -246,16 +219,9 @@ export function parseJsonUtf8(value: Uint8Array): unknown {
   return parsed;
 }
 
-function requireAllowedKeys(
-  value: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
-): void {
+function requireAllowedKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>): void {
   const actual = Reflect.ownKeys(value);
-  if (
-    actual.some(
-      (key) => typeof key !== 'string' || !allowed.has(key),
-    )
-  ) {
+  if (actual.some((key) => typeof key !== 'string' || !allowed.has(key))) {
     throw new TypeError('unexpected object fields');
   }
 }
@@ -287,12 +253,7 @@ export function requireKeyId(value: unknown, field: string): string {
   return value;
 }
 
-export function requireText(
-  value: unknown,
-  field: string,
-  maxBytes: number,
-  allowControls = false,
-): string {
+export function requireText(value: unknown, field: string, maxBytes: number, allowControls = false): string {
   if (typeof value !== 'string' || encodeUtf8(value).byteLength > maxBytes) {
     throw new TypeError(`invalid ${field}`);
   }
@@ -309,12 +270,7 @@ export function validatePublicJwk(input: unknown): JsonWebKey {
 
   requireAllowedKeys(input, publicJwkFields);
 
-  if (
-    input.kty !== 'EC' ||
-    input.crv !== 'P-256' ||
-    typeof input.x !== 'string' ||
-    typeof input.y !== 'string'
-  ) {
+  if (input.kty !== 'EC' || input.crv !== 'P-256' || typeof input.x !== 'string' || typeof input.y !== 'string') {
     throw new TypeError('invalid public JWK');
   }
 
@@ -332,9 +288,7 @@ export function validatePublicJwk(input: unknown): JsonWebKey {
   }
   if (
     input.key_ops !== undefined &&
-    (!Array.isArray(input.key_ops) ||
-      input.key_ops.length !== 1 ||
-      input.key_ops[0] !== 'verify')
+    (!Array.isArray(input.key_ops) || input.key_ops.length !== 1 || input.key_ops[0] !== 'verify')
   ) {
     throw new TypeError('invalid public JWK operations');
   }
@@ -363,34 +317,24 @@ export async function keyId(key: JsonWebKey): Promise<string> {
     x: publicKey.x,
     y: publicKey.y,
   });
-  const digest = await getCrypto().subtle.digest(
-    'SHA-256',
-    asBuffer(encodeUtf8(thumbprint)),
-  );
+  const digest = await getCrypto().subtle.digest('SHA-256', asBuffer(encodeUtf8(thumbprint)));
   return encodeBase64Url(new Uint8Array(digest));
 }
 
 export async function validatePublicJwkPoint(key: JsonWebKey): Promise<void> {
   const publicKey = validatePublicJwk(key);
   try {
-    await getCrypto().subtle.importKey(
-      'jwk',
-      publicKey,
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['verify'],
-    );
+    await getCrypto().subtle.importKey('jwk', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
   } catch {
     throw new TypeError('invalid P-256 public key point');
   }
 }
 
 export async function createIdentity(): Promise<Identity> {
-  const generated = await getCrypto().subtle.generateKey(
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    true,
-    ['sign', 'verify'],
-  );
+  const generated = await getCrypto().subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+    'sign',
+    'verify',
+  ]);
   if (!('privateKey' in generated) || !('publicKey' in generated)) {
     throw new Error('failed to create identity');
   }
@@ -410,9 +354,9 @@ export function exportIdentity(identity: Identity): Promise<JsonWebKey> {
 }
 
 export async function importIdentity(input: JsonWebKey): Promise<Identity> {
-  const privateKey = await getCrypto().subtle.importKey(
-    'jwk', input, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'],
-  );
+  const privateKey = await getCrypto().subtle.importKey('jwk', input, { name: 'ECDSA', namedCurve: 'P-256' }, true, [
+    'sign',
+  ]);
   const publicKey = validatePublicJwk({ kty: input.kty, crv: input.crv, x: input.x, y: input.y });
   return { privateKey, publicKey, keyId: await keyId(publicKey) };
 }
@@ -424,9 +368,19 @@ export async function importIdentity(input: JsonWebKey): Promise<Identity> {
 async function deriveInvite(seed: Uint8Array, fingerprint: Uint8Array): Promise<Pick<Invite, 'inviteId' | 'secret'>> {
   const { subtle } = getCrypto();
   const key = await subtle.importKey('raw', asBuffer(seed), 'HKDF', false, ['deriveBits']);
-  const derive = async (info: string, bytes: number): Promise<Uint8Array> => new Uint8Array(await subtle.deriveBits({
-    name: 'HKDF', hash: 'SHA-256', salt: asBuffer(fingerprint), info: asBuffer(encodeUtf8(info)),
-  }, key, bytes * 8));
+  const derive = async (info: string, bytes: number): Promise<Uint8Array> =>
+    new Uint8Array(
+      await subtle.deriveBits(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: asBuffer(fingerprint),
+          info: asBuffer(encodeUtf8(info)),
+        },
+        key,
+        bytes * 8,
+      ),
+    );
   return {
     inviteId: encodeBase64Url(await derive('msginq invite id', 16)),
     secret: await derive('msginq invite secret', 32),
@@ -449,7 +403,7 @@ export async function createInvite(
     invite: {
       roomId: requireIdentifier(roomId, 'room ID'),
       creatorKey: validatePublicJwk(creatorKey),
-      ...await deriveInvite(seed, fingerprint),
+      ...(await deriveInvite(seed, fingerprint)),
     },
     fragment: `#${encodeBase64Url(code)}`,
   };
@@ -460,7 +414,7 @@ export async function decodeInvite(fragment: string): Promise<InviteLink | null>
     if (typeof fragment !== 'string' || !/^#[A-Za-z0-9_-]{43}$/u.test(fragment)) return null;
     const code = decodeBase64Url(fragment.slice(1));
     const fingerprint = code.slice(0, fingerprintBytes);
-    return { fingerprint, ...await deriveInvite(code.slice(fingerprintBytes), fingerprint) };
+    return { fingerprint, ...(await deriveInvite(code.slice(fingerprintBytes), fingerprint)) };
   } catch {
     return null;
   }

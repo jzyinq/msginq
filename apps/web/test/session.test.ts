@@ -13,16 +13,8 @@ import {
   type DataFrame,
   type Identity,
 } from '@msginq/protocol';
-import {
-  createRoomSession,
-  type RoomSession,
-  type SavedRoom,
-  type SessionDependencies,
-} from '../src/room/session';
-import {
-  type PeerOptions,
-  type PeerSession,
-} from '../src/rtc/peer';
+import { createRoomSession, type RoomSession, type SavedRoom, type SessionDependencies } from '../src/room/session';
+import { type PeerOptions, type PeerSession } from '../src/rtc/peer';
 import {
   type SignalingAdapter,
   type SignalingCommand,
@@ -85,15 +77,18 @@ class FakeSignalingHub implements SignalingAdapter {
 
   private connectionCount = 0;
 
-  private readonly guests = new Map<string, {
-    readonly connection: FakeConnection;
-    readonly inviteId: string;
-    readonly publicKey: JsonWebKey;
-    readonly guestKeyId: string;
-    admitted?: boolean;
-    member?: Record<string, unknown>;
-    credential?: string;
-  }>();
+  private readonly guests = new Map<
+    string,
+    {
+      readonly connection: FakeConnection;
+      readonly inviteId: string;
+      readonly publicKey: JsonWebKey;
+      readonly guestKeyId: string;
+      admitted?: boolean;
+      member?: Record<string, unknown>;
+      credential?: string;
+    }
+  >();
 
   private creator?: FakeConnection;
 
@@ -132,10 +127,7 @@ class FakeSignalingHub implements SignalingAdapter {
     return connection;
   }
 
-  public async route(
-    connection: FakeConnection,
-    command: SignalingCommand,
-  ): Promise<void> {
+  public async route(connection: FakeConnection, command: SignalingCommand): Promise<void> {
     this.commands.push(command);
     switch (command.type) {
       case 'open': {
@@ -185,9 +177,15 @@ class FakeSignalingHub implements SignalingAdapter {
         return;
       }
       case 'lookup':
-        connection.emit(this.knownInvites.has(String(command.inviteId))
-          ? { type: 'invite-found', roomId: this.roomId, creatorKey: this.impostorKey ?? this.creatorIdentity?.publicKey }
-          : { type: 'invite-unknown' });
+        connection.emit(
+          this.knownInvites.has(String(command.inviteId))
+            ? {
+                type: 'invite-found',
+                roomId: this.roomId,
+                creatorKey: this.impostorKey ?? this.creatorIdentity?.publicKey,
+              }
+            : { type: 'invite-unknown' },
+        );
         return;
       case 'invite':
         this.knownInvites.add(String(command.inviteId));
@@ -195,9 +193,7 @@ class FakeSignalingHub implements SignalingAdapter {
       case 'join': {
         const publicKey = command.publicKey as JsonWebKey;
         const guestKeyId = await keyId(publicKey);
-        const previous = [...this.guests.values()].find(
-          (guest) => guest.guestKeyId === guestKeyId,
-        );
+        const previous = [...this.guests.values()].find((guest) => guest.guestKeyId === guestKeyId);
         this.guests.set(connection.id, {
           connection,
           inviteId: String(command.inviteId),
@@ -257,10 +253,7 @@ class FakeSignalingHub implements SignalingAdapter {
       case 'reserve': {
         const guest = this.guests.get(String(command.connectionId));
         if (!guest || !this.creatorIdentity) return;
-        const reservation = await verifyFrame(
-          String(command.token),
-          this.creatorIdentity.publicKey,
-        );
+        const reservation = await verifyFrame(String(command.token), this.creatorIdentity.publicKey);
         if (reservation.type !== 'seat-reservation') return;
         guest.connection.emit({
           type: 'socket-challenge',
@@ -306,25 +299,21 @@ class FakeSignalingHub implements SignalingAdapter {
       }
       case 'authorize': {
         if (!this.creatorIdentity) return;
-        const member = await verifyFrame(
-          String(command.token),
-          this.creatorIdentity.publicKey,
-        );
+        const member = await verifyFrame(String(command.token), this.creatorIdentity.publicKey);
         if (member.type !== 'member') return;
-        const guest = [...this.guests.values()].find(
-          (candidate) => candidate.guestKeyId === member.guestKeyId,
-        );
+        const guest = [...this.guests.values()].find((candidate) => candidate.guestKeyId === member.guestKeyId);
         if (!guest) return;
         guest.admitted = true;
         guest.member = { ...member };
         guest.credential = String(command.token);
-        const deliver = (): void => guest.connection.emit({
-          type: 'guest-admitted',
-          roomId: this.roomId,
-          guestKeyId: member.guestKeyId,
-          member,
-          credential: command.token,
-        });
+        const deliver = (): void =>
+          guest.connection.emit({
+            type: 'guest-admitted',
+            roomId: this.roomId,
+            guestKeyId: member.guestKeyId,
+            member,
+            credential: command.token,
+          });
         if (this.delayAdmission) this.delayedAdmission = deliver;
         else deliver();
         return;
@@ -376,8 +365,12 @@ class FakeSignalingHub implements SignalingAdapter {
     const guest = [...this.guests.values()][0];
     if (!guest) throw new Error('missing guest');
     guest.connection.emit({
-      type: 'guest-connected', roomId: this.roomId, guestKeyId: guest.guestKeyId,
-      admitted: true, reservationId: 'reservation-1', creatorConnectionId: connectionId,
+      type: 'guest-connected',
+      roomId: this.roomId,
+      guestKeyId: guest.guestKeyId,
+      admitted: true,
+      reservationId: 'reservation-1',
+      creatorConnectionId: connectionId,
     });
   }
 
@@ -426,16 +419,11 @@ class FakePeer implements PeerSession {
     this.network.sentFrames.push(frame);
     if (frame.type === 'receipt' && this.network.suppressReceipts) return true;
     if (frame.type === 'audience-assignment' && this.network.suppressAudienceAssignments) return true;
-    if (
-      this.network.suppressLivenessResponses &&
-      frame.type === 'liveness-challenge'
-    ) {
+    if (this.network.suppressLivenessResponses && frame.type === 'liveness-challenge') {
       return true;
     }
     this.remote?.options.onFrame?.(
-      frame.type === 'welcome' && this.network.overrideWelcome
-        ? this.network.overrideWelcome
-        : frame,
+      frame.type === 'welcome' && this.network.overrideWelcome ? this.network.overrideWelcome : frame,
     );
     return true;
   }
@@ -513,7 +501,8 @@ class FakePeerNetwork {
 /** The signed contents of a chat message, or undefined for other frames. */
 function chatOf(frame: DataFrame): { messageId: string; text: string } | undefined {
   return frame.type === 'chat-message'
-    ? JSON.parse(Buffer.from(frame.token.split('.')[1], 'base64url').toString()) : undefined;
+    ? JSON.parse(Buffer.from(frame.token.split('.')[1], 'base64url').toString())
+    : undefined;
 }
 
 const texts = (session: RoomSession): string[] => session.view().transcript.map((entry) => entry.text);
@@ -558,7 +547,9 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
   hub.bindIdentity('creator-socket', creatorIdentity);
   const creator = createRoomSession({
     ...dependencies(creatorIdentity, hub, peers, () => now.value, undefined, reconnectWindowMs),
-    onSave: (room) => { saved.creator = room; },
+    onSave: (room) => {
+      saved.creator = room;
+    },
   });
   await creator.enter(null);
   const inviteLink = creator.invite();
@@ -566,7 +557,9 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
   if (!invite) throw new Error('invite did not decode');
   const guest = createRoomSession({
     ...dependencies(guestIdentity, hub, peers, () => now.value, undefined, reconnectWindowMs),
-    onSave: (room) => { saved.guest = room; },
+    onSave: (room) => {
+      saved.guest = room;
+    },
   });
   hub.bindIdentity('guest-socket', guestIdentity);
   await guest.enter(invite);
@@ -574,19 +567,25 @@ async function connectedRoom(reconnectWindowMs = 3_000): Promise<{
     expect(creator.view().state).toBe('connected');
     expect(guest.view().state).toBe('connected');
   });
-  const creatorMember = creator.view().people.find(
-    (person) => person.role === 'creator',
-  );
-  expect(guest.view().transcript).toMatchObject([{
-    authorId: creatorMember?.memberId,
-    text: 'Opening',
-  }]);
+  const creatorMember = creator.view().people.find((person) => person.role === 'creator');
+  expect(guest.view().transcript).toMatchObject([
+    {
+      authorId: creatorMember?.memberId,
+      text: 'Opening',
+    },
+  ]);
   const openingId = `opening:${creatorMember?.memberId}`;
-  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts)
-    .toMatchObject({ total: 1, delivered: 1, waiting: false });
+  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts).toMatchObject({
+    total: 1,
+    delivered: 1,
+    waiting: false,
+  });
   guest.markViewed(openingId, creatorMember!.memberId);
-  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts)
-    .toMatchObject({ total: 1, delivered: 1, viewed: 1 });
+  expect(creator.view().transcript.find((entry) => entry.id === openingId)?.receipts).toMatchObject({
+    total: 1,
+    delivered: 1,
+    viewed: 1,
+  });
   return { creator, guest, hub, peers, now, creatorIdentity, saved };
 }
 
@@ -631,7 +630,8 @@ describe('creator-controlled room sessions', () => {
     const peers = new FakePeerNetwork();
     hub.bindIdentity('creator-socket', creatorIdentity);
     const creator = createRoomSession({
-      ...dependencies(creatorIdentity, hub, peers, () => 1000), openingMessage: undefined,
+      ...dependencies(creatorIdentity, hub, peers, () => 1000),
+      openingMessage: undefined,
     });
     await creator.enter(null);
     expect(creator.view()).toMatchObject({ state: 'waiting', composerAvailable: true, selfId: creatorIdentity.keyId });
@@ -647,11 +647,14 @@ describe('creator-controlled room sessions', () => {
     // Each message keeps its own line breaks and takes its own reactions.
     const openingId = `opening:${creatorIdentity.keyId}`;
     expect(guest.view().transcript[0].parts).toEqual([
-      { id: `${openingId}:0`, text: 'first' }, { id: `${openingId}:1`, text: 'second\nline' },
+      { id: `${openingId}:0`, text: 'first' },
+      { id: `${openingId}:1`, text: 'second\nline' },
     ]);
     await creator.send('third');
     expect(creator.view().transcript.map((entry) => entry.text)).toEqual(['first\nsecond\nline', 'third']);
-    expect(guest.view().people.find((person) => person.memberId === guest.view().selfId)?.alias).toMatch(/^[A-Z][a-z]+$/);
+    expect(guest.view().people.find((person) => person.memberId === guest.view().selfId)?.alias).toMatch(
+      /^[A-Z][a-z]+$/,
+    );
     guest.closing();
     expect(hub.commands.some((command) => command.type === 'closing')).toBe(true);
     expect(guest.view().state).toBe('connected');
@@ -711,7 +714,10 @@ describe('creator-controlled room sessions', () => {
     const hub = new FakeSignalingHub();
     hub.failCreatorTurn = true;
     hub.bindIdentity('creator-socket', identity);
-    const session = createRoomSession({ ...dependencies(identity, hub, new FakePeerNetwork(), () => 1000), iceServers: [] });
+    const session = createRoomSession({
+      ...dependencies(identity, hub, new FakePeerNetwork(), () => 1000),
+      iceServers: [],
+    });
     await session.enter(null);
     expect(session.view()).toMatchObject({ state: 'error', error: 'turn-unavailable' });
     await session.leave();
@@ -753,7 +759,8 @@ describe('creator-controlled room sessions', () => {
     const session = createRoomSession({ ...dependencies(identity, hub, peers, () => 1000), iceServers: [] });
     await session.enter(null);
     hub.emit('creator-socket', {
-      type: 'turn', roomId: 'room-1',
+      type: 'turn',
+      roomId: 'room-1',
       servers: [{ urls: 'turn:relay.example.test' }],
       validForMs: 600_001,
     });
@@ -777,7 +784,12 @@ describe('creator-controlled room sessions', () => {
     try {
       const { creator, hub } = await connectedRoom();
       const socket = hub.connection('creator-socket');
-      socket.emit({ type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test' }], validForMs: 100_000 });
+      socket.emit({
+        type: 'turn',
+        roomId: 'room-1',
+        servers: [{ urls: 'turn:relay.example.test' }],
+        validForMs: 100_000,
+      });
       await vi.advanceTimersByTimeAsync(54_999);
       expect(socket.sent.some((command) => command.type === 'refresh')).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
@@ -799,7 +811,8 @@ describe('creator-controlled room sessions', () => {
       const { creator, guest, hub, peers } = await connectedRoom();
       const socket = hub.connection('creator-socket');
       const grant = (credential: string) => ({
-        type: 'turn', roomId: 'room-1',
+        type: 'turn',
+        roomId: 'room-1',
         servers: [{ urls: 'turn:relay.example.test', username: 'test', credential }],
         validForMs: 100_000,
       });
@@ -826,7 +839,8 @@ describe('creator-controlled room sessions', () => {
     try {
       const { creator, guest, hub } = await connectedRoom();
       const grant = (credential: string) => ({
-        type: 'turn', roomId: 'room-1',
+        type: 'turn',
+        roomId: 'room-1',
         servers: [{ urls: 'turn:relay.example.test', username: 'test', credential }],
         validForMs: 100_000,
       });
@@ -855,7 +869,8 @@ describe('creator-controlled room sessions', () => {
       const socket = hub.connection('creator-socket');
       const resumeCount = hub.commands.filter((command) => command.type === 'resume').length;
       socket.emit({
-        type: 'turn', roomId: 'room-1',
+        type: 'turn',
+        roomId: 'room-1',
         servers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'replacement' }],
         validForMs,
       });
@@ -882,7 +897,11 @@ describe('creator-controlled room sessions', () => {
     await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(2));
     expect(peers.creatorPeers()).toHaveLength(0);
     expect(peers.guestPeers()).toHaveLength(0);
-    const grant = { type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'test' }] };
+    const grant = {
+      type: 'turn',
+      roomId: 'room-1',
+      servers: [{ urls: 'turn:relay.example.test', username: 'test', credential: 'test' }],
+    };
     hub.emit('guest-socket', grant);
     await vi.waitFor(() => expect(peers.guestPeers()).toHaveLength(1));
     expect(peers.creatorPeers()).toHaveLength(0);
@@ -912,7 +931,12 @@ describe('creator-controlled room sessions', () => {
     const guest = createRoomSession({ ...dependencies(visitor, hub, peers, () => 1000), iceServers: [] });
     const entering = guest.enter(invite);
     await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(2));
-    hub.emit('creator-socket', { type: 'guest-left', roomId: 'room-1', guestKeyId: visitor.keyId, connectionId: 'guest-socket' });
+    hub.emit('creator-socket', {
+      type: 'guest-left',
+      roomId: 'room-1',
+      guestKeyId: visitor.keyId,
+      connectionId: 'guest-socket',
+    });
     hub.emit('creator-socket', { type: 'turn', roomId: 'room-1', servers: [{ urls: 'turn:relay.example.test' }] });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(peers.creatorPeers()).toHaveLength(0);
@@ -923,8 +947,14 @@ describe('creator-controlled room sessions', () => {
   it('publishes the entry state to existing subscribers before asynchronous work', async () => {
     const identity = await createIdentity();
     const invite = await decodeInvite((await createInvite('room-1', identity.publicKey)).fragment);
-    for (const [credential, expected] of [[null, 'creating'], [invite, 'joining']] as const) {
-      const session = createRoomSession({ createIdentity: () => new Promise(() => {}), signaling: new FakeSignalingHub() });
+    for (const [credential, expected] of [
+      [null, 'creating'],
+      [invite, 'joining'],
+    ] as const) {
+      const session = createRoomSession({
+        createIdentity: () => new Promise(() => {}),
+        signaling: new FakeSignalingHub(),
+      });
       const states: string[] = [];
       session.subscribe((view) => states.push(view.state));
       const entering = session.enter(credential);
@@ -1033,9 +1063,13 @@ describe('creator-controlled room sessions', () => {
     const messageId = creator.view().transcript.at(-1)!.id;
     const guestId = guest.view().selfId!;
     const hostId = creator.view().selfId!;
-    const reactionsIn = (session: RoomSession) => session.view().transcript.find((entry) => entry.id === messageId)?.reactions;
-    const namesIn = (session: RoomSession) => (reactionsIn(session) ?? []).map(({ emoji, memberIds }) =>
-      [emoji, memberIds.map((id) => session.view().people.find((person) => person.memberId === id)?.alias)]);
+    const reactionsIn = (session: RoomSession) =>
+      session.view().transcript.find((entry) => entry.id === messageId)?.reactions;
+    const namesIn = (session: RoomSession) =>
+      (reactionsIn(session) ?? []).map(({ emoji, memberIds }) => [
+        emoji,
+        memberIds.map((id) => session.view().people.find((person) => person.memberId === id)?.alias),
+      ]);
 
     expect(await guest.react(messageId, '👍', true)).toBeUndefined();
     expect(reactionsIn(guest)).toEqual([{ emoji: '👍', memberIds: [guestId] }]);
@@ -1044,14 +1078,22 @@ describe('creator-controlled room sessions', () => {
     expect(await creator.react(messageId, '👍', true)).toBeUndefined();
     now.value += 1;
     expect(await creator.react(messageId, '🎉', true)).toBeUndefined();
-    await vi.waitFor(() => expect(reactionsIn(guest)).toEqual([
-      { emoji: '👍', memberIds: [guestId, hostId] }, { emoji: '🎉', memberIds: [hostId] },
-    ]));
+    await vi.waitFor(() =>
+      expect(reactionsIn(guest)).toEqual([
+        { emoji: '👍', memberIds: [guestId, hostId] },
+        { emoji: '🎉', memberIds: [hostId] },
+      ]),
+    );
     expect(hub.commands.some((command) => JSON.stringify(command).includes('reaction'))).toBe(false);
 
     // Reactions name people by member ID, so a new name shows on old reactions at once.
     expect(guest.setNickname('Ana')).toBeUndefined();
-    await vi.waitFor(() => expect(namesIn(creator)).toEqual([['👍', ['Ana', hostName(hostId)]], ['🎉', [hostName(hostId)]]]));
+    await vi.waitFor(() =>
+      expect(namesIn(creator)).toEqual([
+        ['👍', ['Ana', hostName(hostId)]],
+        ['🎉', [hostName(hostId)]],
+      ]),
+    );
 
     expect(await guest.react(messageId, '👍', false)).toBeUndefined();
     await vi.waitFor(() => expect(reactionsIn(creator)?.[0]).toEqual({ emoji: '👍', memberIds: [hostId] }));
@@ -1061,9 +1103,12 @@ describe('creator-controlled room sessions', () => {
     const invite = await decodeInvite(new URL(creator.invite().url).hash);
     const reloaded = createRoomSession({ ...dependencies(undefined, hub, peers, () => now.value) });
     await reloaded.restore(room.saved.guest!, invite);
-    await vi.waitFor(() => expect(reactionsIn(reloaded)).toEqual([
-      { emoji: '👍', memberIds: [hostId] }, { emoji: '🎉', memberIds: [hostId] },
-    ]));
+    await vi.waitFor(() =>
+      expect(reactionsIn(reloaded)).toEqual([
+        { emoji: '👍', memberIds: [hostId] },
+        { emoji: '🎉', memberIds: [hostId] },
+      ]),
+    );
     await reloaded.leave();
     await creator.leave();
     await guest.leave();
@@ -1075,14 +1120,28 @@ describe('creator-controlled room sessions', () => {
     const roomId = guestPeer.options.roomId;
     const own = guest.view().selfId!;
     const hostId = creatorIdentity.keyId;
-    const reactionsTo = (id: string) => guest.view().transcript
-      .flatMap((entry) => [entry, ...(entry.parts ?? [])]).find((item) => item.id === id)?.reactions;
-    const receiveReaction = async (changes: object, signer = creatorIdentity) => guestPeer.receive({
-      v: 1, type: 'reaction-message', roomId, token: await signFrame(signer, {
-        v: 1, type: 'reaction', roomId, messageId: `opening:${hostId}:0`, reactorMemberId: hostId,
-        emoji: '👀', on: true, at: 5, ...changes,
-      }),
-    });
+    const reactionsTo = (id: string) =>
+      guest
+        .view()
+        .transcript.flatMap((entry) => [entry, ...(entry.parts ?? [])])
+        .find((item) => item.id === id)?.reactions;
+    const receiveReaction = async (changes: object, signer = creatorIdentity) =>
+      guestPeer.receive({
+        v: 1,
+        type: 'reaction-message',
+        roomId,
+        token: await signFrame(signer, {
+          v: 1,
+          type: 'reaction',
+          roomId,
+          messageId: `opening:${hostId}:0`,
+          reactorMemberId: hostId,
+          emoji: '👀',
+          on: true,
+          at: 5,
+          ...changes,
+        }),
+      });
     await receiveReaction({}, await createIdentity());
     await receiveReaction({ reactorMemberId: own });
     // The opening takes reactions line by line, and only for lines it has.
@@ -1096,14 +1155,25 @@ describe('creator-controlled room sessions', () => {
     // A reaction can arrive before its message.
     await receiveReaction({ messageId: 'later' });
     await guestPeer.receive({
-      v: 1, type: 'chat-message', roomId, token: await signFrame(creatorIdentity, {
-        v: 1, type: 'chat', roomId, messageId: 'later', authorMemberId: hostId, recipients: [own], order: 5, text: 'Later',
+      v: 1,
+      type: 'chat-message',
+      roomId,
+      token: await signFrame(creatorIdentity, {
+        v: 1,
+        type: 'chat',
+        roomId,
+        messageId: 'later',
+        authorMemberId: hostId,
+        recipients: [own],
+        order: 5,
+        text: 'Later',
       }),
     });
     await vi.waitFor(() => expect(reactionsTo('later')).toEqual([{ emoji: '👀', memberIds: [hostId] }]));
 
     const emoji = reactionEmoji.map(([glyph]) => glyph).filter((glyph) => glyph !== '👀');
-    for (const glyph of emoji.slice(0, maxReactionKinds - 1)) expect(await guest.react('later', glyph, true)).toBeUndefined();
+    for (const glyph of emoji.slice(0, maxReactionKinds - 1))
+      expect(await guest.react('later', glyph, true)).toBeUndefined();
     expect(await guest.react('later', emoji[maxReactionKinds], true)).toBe('message-full');
     expect(await guest.react('later', '👀', true)).toBeUndefined();
     expect(reactionsTo('later')).toHaveLength(maxReactionKinds);
@@ -1133,8 +1203,9 @@ describe('creator-controlled room sessions', () => {
       peers.suppressReceipts = true;
       await creator.send('Recipient leaves');
       await guest.leave();
-      expect(creator.view().transcript.find((entry) => entry.text === 'Recipient leaves')
-        ?.receipts?.recipients[0].status).toBe('not-delivered');
+      expect(
+        creator.view().transcript.find((entry) => entry.text === 'Recipient leaves')?.receipts?.recipients[0].status,
+      ).toBe('not-delivered');
     } finally {
       vi.useRealTimers();
       await creator.leave();
@@ -1170,13 +1241,12 @@ describe('creator-controlled room sessions', () => {
       peers.dropPair();
       now.value += 2_000;
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(creator.view().transcript.find((entry) => entry.text === 'Lease-bound retry')
-        ?.receipts?.recipients[0].status).toBe('not-delivered');
-      const atExpiry = peers.sentFrames.filter((frame) =>
-        chatOf(frame)?.text === 'Lease-bound retry').length;
+      expect(
+        creator.view().transcript.find((entry) => entry.text === 'Lease-bound retry')?.receipts?.recipients[0].status,
+      ).toBe('not-delivered');
+      const atExpiry = peers.sentFrames.filter((frame) => chatOf(frame)?.text === 'Lease-bound retry').length;
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(peers.sentFrames.filter((frame) =>
-        chatOf(frame)?.text === 'Lease-bound retry').length).toBe(atExpiry);
+      expect(peers.sentFrames.filter((frame) => chatOf(frame)?.text === 'Lease-bound retry').length).toBe(atExpiry);
       await expect(creator.send('Queue released')).rejects.toThrow('no-audience');
       await creator.leave();
       await guest.leave();
@@ -1189,8 +1259,8 @@ describe('creator-controlled room sessions', () => {
     const { creator, guest, peers } = await connectedRoom();
     vi.useFakeTimers();
     try {
-      const status = () => guest.view().transcript.find((entry) => entry.text === 'Eventually')
-        ?.receipts?.recipients[0].status;
+      const status = () =>
+        guest.view().transcript.find((entry) => entry.text === 'Eventually')?.receipts?.recipients[0].status;
       peers.blockChat = true;
       await guest.send('Eventually');
       await vi.advanceTimersByTimeAsync(120_000);
@@ -1211,14 +1281,18 @@ describe('creator-controlled room sessions', () => {
   it('tracks delivered separately from viewed and acknowledges a viewed message', async () => {
     const { creator, guest } = await connectedRoom();
     await guest.send('Receipt check');
-    await vi.waitFor(() => expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({ total: 1, delivered: 1, viewed: 0 }));
+    await vi.waitFor(() =>
+      expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({ total: 1, delivered: 1, viewed: 0 }),
+    );
     const received = creator.view().transcript.at(-1)!;
     expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({
-      delivered: 1, viewed: 0,
+      delivered: 1,
+      viewed: 0,
     });
     creator.markViewed(received.id, received.authorId);
     expect(guest.view().transcript.at(-1)?.receipts).toMatchObject({
-      delivered: 1, viewed: 1,
+      delivered: 1,
+      viewed: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -1232,11 +1306,18 @@ describe('creator-controlled room sessions', () => {
     const messageId = chatOf(chat)!.messageId;
     const creatorPeer = peers.creatorPeers().find((peer) => peer.ready)!;
     const count = creator.view().transcript.length;
-    creatorPeer.receive({ v: 1, type: 'receipt', roomId: chat.roomId,
-      messageId, authorMemberId: 'foreign', status: 'viewed' });
+    creatorPeer.receive({
+      v: 1,
+      type: 'receipt',
+      roomId: chat.roomId,
+      messageId,
+      authorMemberId: 'foreign',
+      status: 'viewed',
+    });
     expect(guest.view().transcript.at(-1)?.receipts?.viewed).toBe(0);
     creator.markViewed(messageId, creator.view().transcript.at(-1)!.authorId);
-    const receipts = () => peers.sentFrames.filter((frame) => frame.type === 'receipt' && frame.messageId === messageId);
+    const receipts = () =>
+      peers.sentFrames.filter((frame) => frame.type === 'receipt' && frame.messageId === messageId);
     const before = receipts().length;
     creatorPeer.receive(chat);
     await vi.waitFor(() => expect(receipts()).toHaveLength(before + 1));
@@ -1252,12 +1333,23 @@ describe('creator-controlled room sessions', () => {
     const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
     const roomId = guestPeer.options.roomId;
     const own = guest.view().selfId!;
-    const receive = async (changes: object, signer = creatorIdentity) => guestPeer.receive({
-      v: 1, type: 'chat-message', roomId, token: await signFrame(signer, {
-        v: 1, type: 'chat', roomId, messageId: 'x', authorMemberId: creatorIdentity.keyId,
-        recipients: [own], order: 9, text: 'forged', ...changes,
-      }),
-    });
+    const receive = async (changes: object, signer = creatorIdentity) =>
+      guestPeer.receive({
+        v: 1,
+        type: 'chat-message',
+        roomId,
+        token: await signFrame(signer, {
+          v: 1,
+          type: 'chat',
+          roomId,
+          messageId: 'x',
+          authorMemberId: creatorIdentity.keyId,
+          recipients: [own],
+          order: 9,
+          text: 'forged',
+          ...changes,
+        }),
+      });
     const before = texts(guest).length;
     await receive({}, await createIdentity());
     await receive({ recipients: ['someone-else'] });
@@ -1363,8 +1455,12 @@ describe('creator-controlled room sessions', () => {
     const guestPeer = peers.guestPeers().find((peer) => peer.ready)!;
     guestPeer.send({ v: 1, type: 'audience-request', roomId: guestPeer.options.roomId, messageId: 'message-1' });
     expect(peers.sentFrames).toContainEqual({
-      v: 1, type: 'audience-assignment', roomId: guestPeer.options.roomId,
-      messageId: 'message-1', recipients: [creatorIdentity.keyId], order: 1,
+      v: 1,
+      type: 'audience-assignment',
+      roomId: guestPeer.options.roomId,
+      messageId: 'message-1',
+      recipients: [creatorIdentity.keyId],
+      order: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -1379,11 +1475,20 @@ describe('creator-controlled room sessions', () => {
     }
     guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: 'overflow' });
     expect(peers.sentFrames.at(-1)).toEqual({
-      v: 1, type: 'audience-rejected', roomId, messageId: 'overflow', reason: 'audience-capacity',
+      v: 1,
+      type: 'audience-rejected',
+      roomId,
+      messageId: 'overflow',
+      reason: 'audience-capacity',
     });
     guestPeer.send({ v: 1, type: 'audience-request', roomId, messageId: 'm-0' });
     expect(peers.sentFrames.at(-1)).toEqual({
-      v: 1, type: 'audience-assignment', roomId, messageId: 'm-0', recipients: [creatorIdentity.keyId], order: 1,
+      v: 1,
+      type: 'audience-assignment',
+      roomId,
+      messageId: 'm-0',
+      recipients: [creatorIdentity.keyId],
+      order: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -1397,15 +1502,11 @@ describe('creator-controlled room sessions', () => {
     peers.suppressPairing = true;
     const now = { value: 1_000 };
     hub.bindIdentity('creator-socket', creatorIdentity);
-    const creator = createRoomSession(dependencies(
-      creatorIdentity, hub, peers, () => now.value,
-    ));
+    const creator = createRoomSession(dependencies(creatorIdentity, hub, peers, () => now.value));
     await creator.enter(null);
     const invite = await decodeInvite(new URL(creator.invite().url).hash);
     if (!invite) throw new Error('invite did not decode');
-    const guest = createRoomSession(dependencies(
-      guestIdentity, hub, peers, () => now.value,
-    ));
+    const guest = createRoomSession(dependencies(guestIdentity, hub, peers, () => now.value));
     hub.bindIdentity('guest-socket', guestIdentity);
     await guest.enter(invite);
     await vi.waitFor(() => {
@@ -1465,7 +1566,9 @@ describe('creator-controlled room sessions', () => {
     await vi.waitFor(() => expect(peers.provisionalPeers()).toHaveLength(1));
     const peer = peers.provisionalPeers()[0]!;
     vi.spyOn(peer, 'promoteGuest').mockRejectedValue(new Error('promotion rejected'));
-    vi.spyOn(peer, 'close').mockImplementation(() => { throw new Error('close failed'); });
+    vi.spyOn(peer, 'close').mockImplementation(() => {
+      throw new Error('close failed');
+    });
     peer.activate();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(hub.commands.some((command) => command.type === 'authorize')).toBe(false);
@@ -1532,8 +1635,12 @@ describe('creator-controlled room sessions', () => {
     const originalSign = crypto.subtle.sign.bind(crypto.subtle);
     let release!: () => void;
     let started!: () => void;
-    const signing = new Promise<void>((resolve) => { started = resolve; });
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const signing = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const spy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...args) => {
       started();
       await gate;
@@ -1584,22 +1691,24 @@ describe('creator-controlled room sessions', () => {
     let release!: () => void;
     let started!: () => void;
     let delayFirstSign = true;
-    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
-    const delayed = new Promise<void>((resolve) => { release = resolve; });
-    const sign = vi.spyOn(crypto.subtle, 'sign').mockImplementation(
-      async (...args: Parameters<SubtleCrypto['sign']>) => {
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sign = vi
+      .spyOn(crypto.subtle, 'sign')
+      .mockImplementation(async (...args: Parameters<SubtleCrypto['sign']>) => {
         if (delayFirstSign) {
           delayFirstSign = false;
           started();
           await delayed;
         }
         return originalSign(...args);
-      },
-    );
+      });
     try {
-      const before = peers.sentFrames.filter(
-        (frame) => frame.type === 'liveness-response',
-      ).length;
+      const before = peers.sentFrames.filter((frame) => frame.type === 'liveness-response').length;
       const handling = creatorPeer.options.onFrame!({
         v: 1,
         type: 'liveness-challenge',
@@ -1613,12 +1722,8 @@ describe('creator-controlled room sessions', () => {
       await guest.leave();
       release();
       await handling;
-      expect(peers.sentFrames.filter(
-        (frame) => frame.type === 'liveness-response',
-      )).toHaveLength(before);
-      expect(send.mock.calls.some(([frame]) =>
-        frame.type === 'liveness-response',
-      )).toBe(false);
+      expect(peers.sentFrames.filter((frame) => frame.type === 'liveness-response')).toHaveLength(before);
+      expect(send.mock.calls.some(([frame]) => frame.type === 'liveness-response')).toBe(false);
     } finally {
       release();
       sign.mockRestore();
@@ -1630,7 +1735,9 @@ describe('creator-controlled room sessions', () => {
     const oldIdentity = await createIdentity();
     const newIdentity = await createIdentity();
     let release!: (identity: Identity) => void;
-    const delayed = new Promise<Identity>((resolve) => { release = resolve; });
+    const delayed = new Promise<Identity>((resolve) => {
+      release = resolve;
+    });
     const hub = new FakeSignalingHub();
     hub.bindIdentity('creator-socket', newIdentity);
     const session = createRoomSession({
@@ -1640,7 +1747,9 @@ describe('creator-controlled room sessions', () => {
     const first = session.enter(null);
     await session.leave();
     let settled = false;
-    void first.then(() => { settled = true; });
+    void first.then(() => {
+      settled = true;
+    });
     await Promise.resolve();
     expect(settled).toBe(true);
     const second = session.enter(null);
@@ -1656,7 +1765,9 @@ describe('creator-controlled room sessions', () => {
     const identity = await createIdentity();
     const hub = new FakeSignalingHub();
     let release!: (connection: SignalingConnection) => void;
-    const delayed = new Promise<SignalingConnection>((resolve) => { release = resolve; });
+    const delayed = new Promise<SignalingConnection>((resolve) => {
+      release = resolve;
+    });
     const old = await hub.connect();
     hub.bindIdentity('guest-socket', identity);
     const close = vi.spyOn(old, 'close');
@@ -1664,12 +1775,14 @@ describe('creator-controlled room sessions', () => {
     const session = createRoomSession({
       identity,
       createIdentity: async () => identity,
-      signaling: { connect: () => ++calls === 1 ? delayed : hub.connect() },
+      signaling: { connect: () => (++calls === 1 ? delayed : hub.connect()) },
     });
     const first = session.enter(null);
     await session.leave();
     let settled = false;
-    void first.then(() => { settled = true; });
+    void first.then(() => {
+      settled = true;
+    });
     await Promise.resolve();
     expect(settled).toBe(true);
     const second = session.enter(null);
@@ -1687,31 +1800,31 @@ describe('creator-controlled room sessions', () => {
     const hub = new FakeSignalingHub();
     hub.bindIdentity('creator-socket', identity);
     const peers = new FakePeerNetwork();
-    const session = createRoomSession(dependencies(
-      identity,
-      hub,
-      peers,
-      () => 1_000,
-    ));
+    const session = createRoomSession(dependencies(identity, hub, peers, () => 1_000));
     await session.enter(null);
     await vi.waitFor(() => {
       expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(1);
     });
     const oldConnection = hub.connection('creator-socket');
-    const oldAuthenticationCount =
-      oldConnection.sent.filter((command) => command.type === 'authenticate').length;
-    const initialAuthentications =
-      hub.commands.filter((command) => command.type === 'authenticate').length;
+    const oldAuthenticationCount = oldConnection.sent.filter((command) => command.type === 'authenticate').length;
+    const initialAuthentications = hub.commands.filter((command) => command.type === 'authenticate').length;
     const originalSign = crypto.subtle.sign.bind(crypto.subtle);
     let release!: () => void;
     let signStarted!: () => void;
     let signFinished!: () => void;
-    const started = new Promise<void>((resolve) => { signStarted = resolve; });
-    const finished = new Promise<void>((resolve) => { signFinished = resolve; });
-    const delayedSign = new Promise<void>((resolve) => { release = resolve; });
+    const started = new Promise<void>((resolve) => {
+      signStarted = resolve;
+    });
+    const finished = new Promise<void>((resolve) => {
+      signFinished = resolve;
+    });
+    const delayedSign = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let delayFirstSign = true;
-    const sign = vi.spyOn(crypto.subtle, 'sign').mockImplementation(
-      async (...args: Parameters<SubtleCrypto['sign']>) => {
+    const sign = vi
+      .spyOn(crypto.subtle, 'sign')
+      .mockImplementation(async (...args: Parameters<SubtleCrypto['sign']>) => {
         const delayed = delayFirstSign;
         if (delayFirstSign) {
           delayFirstSign = false;
@@ -1721,8 +1834,7 @@ describe('creator-controlled room sessions', () => {
         const result = await originalSign(...args);
         if (delayed) signFinished();
         return result;
-      },
-    );
+      });
     try {
       hub.emit('creator-socket', {
         type: 'socket-challenge',
@@ -1735,18 +1847,21 @@ describe('creator-controlled room sessions', () => {
       await started;
       hub.drop('creator-socket');
       await vi.waitFor(() => {
-        expect(hub.commands.filter((command) => command.type === 'authenticate'))
-          .toHaveLength(initialAuthentications + 1);
+        expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(
+          initialAuthentications + 1,
+        );
       });
       release();
       await finished;
       await Promise.resolve();
       await Promise.resolve();
-      expect(oldConnection.sent.filter((command) => command.type === 'authenticate'))
-        .toHaveLength(oldAuthenticationCount);
+      expect(oldConnection.sent.filter((command) => command.type === 'authenticate')).toHaveLength(
+        oldAuthenticationCount,
+      );
       await vi.waitFor(() => {
-        expect(hub.commands.filter((command) => command.type === 'authenticate'))
-          .toHaveLength(initialAuthentications + 1);
+        expect(hub.commands.filter((command) => command.type === 'authenticate')).toHaveLength(
+          initialAuthentications + 1,
+        );
       });
     } finally {
       release();
@@ -1762,22 +1877,40 @@ describe('creator-controlled room sessions', () => {
     if (localMember.type !== 'member') throw new Error('invalid Welcome');
     const remote = await createIdentity();
     const member = {
-      v: 1 as const, type: 'member' as const, roomId: 'room-1',
-      inviteId: 'invite-remote', guestKeyId: remote.keyId,
-      memberId: 'remote-member', alias: 'remote', reservationId: 'remote-reservation',
+      v: 1 as const,
+      type: 'member' as const,
+      roomId: 'room-1',
+      inviteId: 'invite-remote',
+      guestKeyId: remote.keyId,
+      memberId: 'remote-member',
+      alias: 'remote',
+      reservationId: 'remote-reservation',
     };
     const credential = await signFrame(creatorIdentity, member);
     const roster = {
-      v: 1 as const, type: 'roster' as const, roomId: 'room-1',
-      creatorKeyId: creatorIdentity.keyId, revision: 100,
-      members: [{
-        memberId: member.memberId, keyId: remote.keyId, role: 'guest' as const, alias: member.alias,
-        publicKey: remote.publicKey, connectionId: 'remote-socket', credential,
-      }],
+      v: 1 as const,
+      type: 'roster' as const,
+      roomId: 'room-1',
+      creatorKeyId: creatorIdentity.keyId,
+      revision: 100,
+      members: [
+        {
+          memberId: member.memberId,
+          keyId: remote.keyId,
+          role: 'guest' as const,
+          alias: member.alias,
+          publicKey: remote.publicKey,
+          connectionId: 'remote-socket',
+          credential,
+        },
+      ],
     };
     peers.deliverToGuest({
-      v: 1, type: 'roster', roomId: 'room-1',
-      creatorKeyId: creatorIdentity.keyId, revision: roster.revision,
+      v: 1,
+      type: 'roster',
+      roomId: 'room-1',
+      creatorKeyId: creatorIdentity.keyId,
+      revision: roster.revision,
       credential: await signFrame(creatorIdentity, roster),
     });
     await vi.waitFor(() => {
@@ -1831,9 +1964,14 @@ describe('creator-controlled room sessions', () => {
       type: 'welcome',
       roomId: 'room-1',
       credential: await signFrame(creatorIdentity, {
-        v: 1, type: 'member', roomId: 'room-1', inviteId: invite.inviteId,
-        guestKeyId: guestIdentity.keyId, memberId: 'other-member',
-        alias: 'guest', reservationId: 'reservation-1',
+        v: 1,
+        type: 'member',
+        roomId: 'room-1',
+        inviteId: invite.inviteId,
+        guestKeyId: guestIdentity.keyId,
+        memberId: 'other-member',
+        alias: 'guest',
+        reservationId: 'reservation-1',
       }),
       openingMessage: 'wrong member',
     };
@@ -1861,7 +1999,8 @@ describe('creator-controlled room sessions', () => {
       async send(command): Promise<void> {
         sent.push(command);
         if (command.type === 'lookup') {
-          for (const listener of [...listeners]) listener({ type: 'invite-found', roomId: 'room-1', creatorKey: creator.publicKey });
+          for (const listener of [...listeners])
+            listener({ type: 'invite-found', roomId: 'room-1', creatorKey: creator.publicKey });
         }
         if (command.type !== 'join') return;
         const challenge = {
@@ -1902,9 +2041,7 @@ describe('creator-controlled room sessions', () => {
 
     await session.enter(await decodeInvite(fragment));
 
-    await vi.waitFor(() =>
-      expect(sent.some((command) => command.type === 'proof')).toBe(true),
-    );
+    await vi.waitFor(() => expect(sent.some((command) => command.type === 'proof')).toBe(true));
   });
 
   it('creator_ends_room_with_guests_connected', async () => {
@@ -2022,11 +2159,7 @@ describe('creator-controlled room sessions', () => {
     try {
       const { creator, guest, hub, now } = await connectedRoom();
       hub.drop('creator-socket');
-      await vi.waitFor(() =>
-        expect(hub.commands.some((command) => command.type === 'resume')).toBe(
-          true,
-        ),
-      );
+      await vi.waitFor(() => expect(hub.commands.some((command) => command.type === 'resume')).toBe(true));
       for (let elapsed = 0; elapsed < 10_000; elapsed += 1_000) {
         now.value += 1_000;
         await vi.advanceTimersByTimeAsync(1_000);
@@ -2048,11 +2181,7 @@ describe('creator-controlled room sessions', () => {
       const { creator, guest, hub } = await connectedRoom();
       hub.drop('guest-socket');
 
-      await vi.waitFor(() =>
-        expect(
-          hub.commands.filter((command) => command.type === 'join'),
-        ).toHaveLength(2),
-      );
+      await vi.waitFor(() => expect(hub.commands.filter((command) => command.type === 'join')).toHaveLength(2));
       await vi.waitFor(() => {
         expect(creator.view().state).toBe('connected');
         expect(guest.view().state).toBe('connected');
@@ -2074,7 +2203,9 @@ describe('creator-controlled room sessions', () => {
       await vi.waitFor(() => expect(guest.view().state).toBe('connected'));
       peers.suppressReceipts = false;
       await vi.advanceTimersByTimeAsync(3_000);
-      await vi.waitFor(() => expect(guest.view().transcript.find((entry) => entry.text === 'Reconnect retry')?.receipts?.delivered).toBe(1));
+      await vi.waitFor(() =>
+        expect(guest.view().transcript.find((entry) => entry.text === 'Reconnect retry')?.receipts?.delivered).toBe(1),
+      );
       expect(creator.view().transcript.filter((entry) => entry.text === 'Reconnect retry')).toHaveLength(1);
       expect(guest.view().transcript.find((entry) => entry.text === 'Reconnect retry')?.receipts?.delivered).toBe(1);
       await creator.leave();
@@ -2102,7 +2233,8 @@ describe('creator-controlled room sessions', () => {
     await laterPeer!.options.onFrame?.(chat);
     expect(texts(laterGuest)).not.toContain('Fixed audience');
     expect(creator.view().transcript.find((entry) => entry.id === messageId)?.receipts).toMatchObject({
-      total: 1, delivered: 1,
+      total: 1,
+      delivered: 1,
     });
     await creator.leave();
     await guest.leave();
@@ -2111,18 +2243,13 @@ describe('creator-controlled room sessions', () => {
 
   it('bumps the signed roster revision when a guest connection is replaced', async () => {
     const { hub, peers } = await connectedRoom();
-    const initialRevision = peers.sentFrames
-      .filter((frame) => frame.type === 'roster')
-      .at(-1)?.revision;
+    const initialRevision = peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)?.revision;
     expect(initialRevision).toBe(1);
 
     hub.notifyGuestReconnected();
 
     await vi.waitFor(() => {
-      expect(
-        peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)
-          ?.revision,
-      ).toBe(2);
+      expect(peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)?.revision).toBe(2);
     });
   });
 
@@ -2153,13 +2280,9 @@ describe('creator-controlled room sessions', () => {
       createIdentity: async () => creatorIdentity,
     });
     await creator.enter(null);
-    const firstInvite = await decodeInvite(
-      new URL(creator.invite().url).hash,
-    );
+    const firstInvite = await decodeInvite(new URL(creator.invite().url).hash);
     if (!firstInvite) throw new Error('first invite did not decode');
-    const firstGuest = createRoomSession(
-      dependencies(firstGuestIdentity, hub, peers, () => now.value),
-    );
+    const firstGuest = createRoomSession(dependencies(firstGuestIdentity, hub, peers, () => now.value));
     hub.bindIdentity('guest-socket', firstGuestIdentity);
     await firstGuest.enter(firstInvite);
     await vi.waitFor(() => {
@@ -2174,14 +2297,10 @@ describe('creator-controlled room sessions', () => {
     hub.bindIdentity('socket-3', creatorIdentity);
 
     await creator.enter(null);
-    const secondInvite = await decodeInvite(
-      new URL(creator.invite().url).hash,
-    );
+    const secondInvite = await decodeInvite(new URL(creator.invite().url).hash);
     if (!secondInvite) throw new Error('second invite did not decode');
     const secondGuestIdentity = await createIdentity();
-    const secondGuest = createRoomSession(
-      dependencies(secondGuestIdentity, hub, peers, () => now.value),
-    );
+    const secondGuest = createRoomSession(dependencies(secondGuestIdentity, hub, peers, () => now.value));
     await secondGuest.enter(secondInvite);
 
     await vi.waitFor(() => {
@@ -2189,10 +2308,7 @@ describe('creator-controlled room sessions', () => {
       expect(secondGuest.view().state).toBe('connected');
     });
     expect(creator.view().transcript.some((entry) => entry.text === 'prior-room-message')).toBe(false);
-    expect(
-      peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)
-        ?.revision,
-    ).toBe(1);
+    expect(peers.sentFrames.filter((frame) => frame.type === 'roster').at(-1)?.revision).toBe(1);
   });
   it('guest_departure_does_not_end_room', async () => {
     const { creator, guest } = await connectedRoom();

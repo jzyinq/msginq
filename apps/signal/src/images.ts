@@ -27,7 +27,10 @@ export type TicketResult =
 
 export type PutResult =
   | { readonly ok: true; readonly id: string }
-  | { readonly ok: false; readonly error: 'ticket-invalid' | 'image-too-large' | 'image-type' | 'image-room-full' | 'image-storage-full' };
+  | {
+      readonly ok: false;
+      readonly error: 'ticket-invalid' | 'image-too-large' | 'image-type' | 'image-room-full' | 'image-storage-full';
+    };
 
 export const defaultMaxImageBytes = 4 * 1024 * 1024;
 // Small enough that a few busy rooms cannot use up the shared total.
@@ -50,8 +53,15 @@ export function sniffImage(bytes: Uint8Array): ImageType | null {
   const starts = (...signature: number[]): boolean => signature.every((byte, index) => bytes[index] === byte);
   if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
   if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
-  if (starts(0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'image/gif';
-  if (starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+  if (starts(0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61)
+    return 'image/gif';
+  if (
+    starts(0x52, 0x49, 0x46, 0x46) &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
     return 'image/webp';
   }
   return null;

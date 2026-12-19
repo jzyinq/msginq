@@ -43,7 +43,10 @@ async function reserve(
   connectionId?: string,
 ): Promise<string> {
   const token = await reservationToken(creator, roomId, guest, firstInvite);
-  await service.handle(creatorSocket, connectionId ? { type: 'reserve', token, connectionId } : { type: 'reserve', token });
+  await service.handle(
+    creatorSocket,
+    connectionId ? { type: 'reserve', token, connectionId } : { type: 'reserve', token },
+  );
   return token;
 }
 
@@ -59,12 +62,7 @@ async function authorize(
   return token;
 }
 
-function offerToken(
-  creator: Identity,
-  roomId: string,
-  guest: Identity,
-  guestConnectionId: string,
-): Promise<string> {
+function offerToken(creator: Identity, roomId: string, guest: Identity, guestConnectionId: string): Promise<string> {
   return signFrame(creator, {
     v: 1,
     type: 'offer',
@@ -382,14 +380,7 @@ describe('signaling state machine', () => {
     });
     expect(JSON.stringify(creatorSocket.sent)).not.toContain('invite-secret');
 
-    await reserve(
-      service,
-      creatorSocket,
-      creator,
-      roomId,
-      guest,
-      guestSocket.id,
-    );
+    await reserve(service, creatorSocket, creator, roomId, guest, guestSocket.id);
     await authenticate(service, guestSocket, guest, 'join', roomId);
     await authorize(service, creatorSocket, creator, roomId, guest);
     expect(count(guestSocket, 'guest-admitted')).toBe(1);
@@ -480,13 +471,7 @@ describe('seat accounting and negotiation routing', () => {
     const creatorSocket = connection('creator');
     const roomId = await openRoom(service, creatorSocket, creator);
     const guest = await createIdentity();
-    const token = await reservationToken(
-      creator,
-      roomId,
-      guest,
-      'overload-invite',
-      'overload-reservation',
-    );
+    const token = await reservationToken(creator, roomId, guest, 'overload-invite', 'overload-reservation');
 
     const first = service.handle(creatorSocket, { type: 'reserve', token });
     await delayed.pause();
@@ -581,22 +566,8 @@ describe('seat accounting and negotiation routing', () => {
     const roomId = await openRoom(service, creatorSocket, creator);
     const guest = await createIdentity();
     const guestSocket = connection('guest');
-    await introduceAndProve(
-      service,
-      creatorSocket,
-      guestSocket,
-      creator,
-      guest,
-      roomId,
-      'invite-one',
-    );
-    const reservationOne = await reservationToken(
-      creator,
-      roomId,
-      guest,
-      'invite-one',
-      'reservation-one',
-    );
+    await introduceAndProve(service, creatorSocket, guestSocket, creator, guest, roomId, 'invite-one');
+    const reservationOne = await reservationToken(creator, roomId, guest, 'invite-one', 'reservation-one');
     await service.handle(creatorSocket, {
       type: 'reserve',
       connectionId: guestSocket.id,
@@ -607,22 +578,8 @@ describe('seat accounting and negotiation routing', () => {
 
     const guestTwo = await createIdentity();
     const guestTwoSocket = connection('guest-two');
-    await introduceAndProve(
-      service,
-      creatorSocket,
-      guestTwoSocket,
-      creator,
-      guestTwo,
-      roomId,
-      'invite-two',
-    );
-    const reservationTwo = await reservationToken(
-      creator,
-      roomId,
-      guestTwo,
-      'invite-two',
-      'reservation-two',
-    );
+    await introduceAndProve(service, creatorSocket, guestTwoSocket, creator, guestTwo, roomId, 'invite-two');
+    const reservationTwo = await reservationToken(creator, roomId, guestTwo, 'invite-two', 'reservation-two');
     await service.handle(creatorSocket, {
       type: 'reserve',
       connectionId: guestTwoSocket.id,
@@ -697,24 +654,12 @@ describe('seat accounting and negotiation routing', () => {
 
     await service.handle(creatorSocket, {
       type: 'authorize',
-      token: await memberToken(
-        creator,
-        roomId,
-        guest,
-        'invite-one',
-        'reservation-one',
-      ),
+      token: await memberToken(creator, roomId, guest, 'invite-one', 'reservation-one'),
     });
     expect(messagesOf(guestSocket, 'guest-admitted')).toHaveLength(1);
     await service.handle(creatorSocket, {
       type: 'authorize',
-      token: await memberToken(
-        creator,
-        roomId,
-        guestTwo,
-        'invite-two',
-        'reservation-two',
-      ),
+      token: await memberToken(creator, roomId, guestTwo, 'invite-two', 'reservation-two'),
     });
     expect(messagesOf(guestTwoSocket, 'guest-admitted')).toHaveLength(1);
   });
@@ -771,12 +716,7 @@ describe('introductions and pending resumes', () => {
       token: 'proof-for-second',
     });
 
-    const reservation = await reservationToken(
-      creator,
-      roomId,
-      guest,
-      inviteId,
-    );
+    const reservation = await reservationToken(creator, roomId, guest, inviteId);
     await service.handle(creatorSocket, {
       type: 'reserve',
       connectionId: second.id,
@@ -813,24 +753,10 @@ describe('introductions and pending resumes', () => {
     const existingGuestSocket = connection('guest-existing');
     await service.handle(creatorSocket, {
       type: 'reserve',
-      token: await reservationToken(
-        creator,
-        roomId,
-        existingGuest,
-        'existing-invite',
-      ),
+      token: await reservationToken(creator, roomId, existingGuest, 'existing-invite'),
     });
-    await join(
-      service,
-      existingGuestSocket,
-      existingGuest,
-      roomId,
-      'existing-invite',
-    );
-    const existingGuestChallenge = last(
-      existingGuestSocket,
-      'socket-challenge',
-    );
+    await join(service, existingGuestSocket, existingGuest, roomId, 'existing-invite');
+    const existingGuestChallenge = last(existingGuestSocket, 'socket-challenge');
     await service.handle(existingGuestSocket, {
       type: 'authenticate',
       token: await signFrame(existingGuest, {

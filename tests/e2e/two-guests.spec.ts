@@ -11,14 +11,23 @@ async function observeRelay(context: BrowserContext) {
         peers.push(this);
       }
     };
-    Object.defineProperty(window, '__relaySummary', { value: async () => Promise.all(peers.map(async (peer) => {
-      const stats = await peer.getStats();
-      const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
-      const pair = transport && stats.get(transport.selectedCandidatePairId);
-      return { policy: peer.getConfiguration().iceTransportPolicy,
-        local: pair && stats.get(pair.localCandidateId)?.candidateType,
-        remote: pair && stats.get(pair.remoteCandidateId)?.candidateType };
-    })) });
+    Object.defineProperty(window, '__relaySummary', {
+      value: async () =>
+        Promise.all(
+          peers.map(async (peer) => {
+            const stats = await peer.getStats();
+            const transport = [...stats.values()].find(
+              (item) => item.type === 'transport' && item.selectedCandidatePairId,
+            );
+            const pair = transport && stats.get(transport.selectedCandidatePairId);
+            return {
+              policy: peer.getConfiguration().iceTransportPolicy,
+              local: pair && stats.get(pair.localCandidateId)?.candidateType,
+              remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+            };
+          }),
+        ),
+    });
   });
 }
 
@@ -44,9 +53,11 @@ test('two guests exchange messages and old invites end with the creator', async 
     await b.goto(`${baseURL}/${link}`);
     await expect(b.getByText('Opening 🌱')).toBeVisible({ timeout: 30000 });
     for (const page of [host, a, b]) {
-      await expect.poll(() => page.evaluate(async () => (window as any).__relaySummary())).toEqual(
-        expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
-      );
+      await expect
+        .poll(() => page.evaluate(async () => (window as any).__relaySummary()))
+        .toEqual(
+          expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
+        );
     }
     await expect.poll(async () => (await names(host)).length).toBe(3);
     expect(new Set(await names(host)).size).toBe(3);
@@ -54,7 +65,10 @@ test('two guests exchange messages and old invites end with the creator', async 
     await a.bringToFront();
     await send(a, 'Hi **世界** 🙂');
     for (const page of [host, b]) {
-      await expect(page.locator('article').filter({ hasText: 'Hi 世界 🙂' }).locator('.bubble strong')).toHaveText('世界', { timeout: 30000 });
+      await expect(page.locator('article').filter({ hasText: 'Hi 世界 🙂' }).locator('.bubble strong')).toHaveText(
+        '世界',
+        { timeout: 30000 },
+      );
     }
     await send(b, 'From B 🧭');
     const bMessage = host.locator('article').filter({ hasText: 'From B 🧭' });
@@ -71,7 +85,8 @@ test('two guests exchange messages and old invites end with the creator', async 
     await other.goto('about:blank');
     await other.bringToFront();
     const background = await b.evaluate(() => ({
-      visibility: document.visibilityState, focused: document.hasFocus(),
+      visibility: document.visibilityState,
+      focused: document.hasFocus(),
     }));
     expect(background.visibility === 'hidden' || !background.focused).toBe(true);
     stage = 'creator delivery';
@@ -79,7 +94,9 @@ test('two guests exchange messages and old invites end with the creator', async 
     const message = host.locator('article').filter({ hasText: 'Receipt café 🐈' });
     await expect(message.locator('summary')).toContainText(/Delivered|Seen/, { timeout: 30000 });
     stage = 'background message rendered';
-    await expect(b.locator('article').filter({ hasText: 'Receipt café 🐈' }).locator('.bubble strong')).toHaveText('café');
+    await expect(b.locator('article').filter({ hasText: 'Receipt café 🐈' }).locator('.bubble strong')).toHaveText(
+      'café',
+    );
     await message.locator('summary').click();
     stage = 'background recipient delivered';
     await expect(message.getByText(`${aliasB}: Delivered`, { exact: true })).toBeVisible();

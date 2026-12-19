@@ -2,10 +2,14 @@ import type { MessageReceipts, ReceiptStatus } from '../room/receipts';
 
 export function formatRecipientStatus(status: ReceiptStatus): string {
   switch (status) {
-    case 'not-delivered': return 'Left before it arrived';
-    case 'pending': return 'Waiting to connect';
-    case 'viewed': return 'Seen';
-    default: return status[0].toUpperCase() + status.slice(1);
+    case 'not-delivered':
+      return 'Left before it arrived';
+    case 'pending':
+      return 'Waiting to connect';
+    case 'viewed':
+      return 'Seen';
+    default:
+      return status[0].toUpperCase() + status.slice(1);
   }
 }
 

@@ -12,8 +12,14 @@ describe('receipt tracker', () => {
     tracker.recordReceipt('m', 'outsider', 'viewed');
     tracker.recordReceipt('m', 'b', 'delivered');
     expect(tracker.snapshot('m')).toEqual({
-      recipients: [{ peerId: 'a', status: 'delivered' }, { peerId: 'b', status: 'viewed' }],
-      total: 2, delivered: 2, viewed: 1, waiting: false,
+      recipients: [
+        { peerId: 'a', status: 'delivered' },
+        { peerId: 'b', status: 'viewed' },
+      ],
+      total: 2,
+      delivered: 2,
+      viewed: 1,
+      waiting: false,
     });
   });
 
@@ -35,8 +41,14 @@ describe('receipt tracker', () => {
     tracker.recipientLeft('b');
     tracker.recordHandoff('m', 'a');
     expect(tracker.snapshot('m')).toEqual({
-      recipients: [{ peerId: 'a', status: 'not-delivered' }, { peerId: 'b', status: 'viewed' }],
-      total: 2, delivered: 1, viewed: 1, waiting: false,
+      recipients: [
+        { peerId: 'a', status: 'not-delivered' },
+        { peerId: 'b', status: 'viewed' },
+      ],
+      total: 2,
+      delivered: 1,
+      viewed: 1,
+      waiting: false,
     });
     tracker.recordReceipt('m', 'a', 'delivered');
     tracker.recordSend('expired', ['c']);
@@ -62,7 +74,11 @@ describe('receipt tracker', () => {
     expect(tracker.snapshot('unknown')).toBeNull();
     tracker.recordSend('empty', []);
     expect(tracker.snapshot('empty')).toEqual({
-      recipients: [], total: 0, delivered: 0, viewed: 0, waiting: true,
+      recipients: [],
+      total: 0,
+      delivered: 0,
+      viewed: 0,
+      waiting: true,
     });
   });
 });

@@ -24,8 +24,14 @@ const keepRuns = 20;
 const logDir = join(logRoot, new Date().toISOString().replace(/[:.]/g, '-'));
 await mkdir(logDir, { recursive: true });
 const runLog = createWriteStream(join(logDir, 'run.log'));
-const log = (line: string) => { console.error(line); runLog.write(`${line}\n`); };
-for (const old of (await readdir(logRoot)).filter((entry) => entry !== 'latest').sort().slice(0, -keepRuns)) {
+const log = (line: string) => {
+  console.error(line);
+  runLog.write(`${line}\n`);
+};
+for (const old of (await readdir(logRoot))
+  .filter((entry) => entry !== 'latest')
+  .sort()
+  .slice(0, -keepRuns)) {
   await rm(join(logRoot, old), { recursive: true, force: true });
 }
 await rm(join(logRoot, 'latest'), { force: true });
@@ -56,33 +62,53 @@ try {
     const keySecret = process.env.TURN_KEY_API_TOKEN;
     if (!keyId || !keySecret) throw new Error('Hosted TURN credentials are not configured');
     const issue = createCloudflareTurnIssuer({ keyId, keySecret });
-    signal = createSignalServer({ origin: `http://127.0.0.1:${webPort}`, turnIssuer: async () => {
-      const servers = await issue();
-      if (!tlsOnly) return servers;
-      return servers.map((server) => ({
-        ...server,
-        urls: (Array.isArray(server.urls) ? server.urls : [server.urls])
-          .filter((url): url is string => typeof url === 'string' && url === 'turns:turn.cloudflare.com:443?transport=tcp'),
-      }));
-    } });
+    signal = createSignalServer({
+      origin: `http://127.0.0.1:${webPort}`,
+      turnIssuer: async () => {
+        const servers = await issue();
+        if (!tlsOnly) return servers;
+        return servers.map((server) => ({
+          ...server,
+          urls: (Array.isArray(server.urls) ? server.urls : [server.urls]).filter(
+            (url): url is string => typeof url === 'string' && url === 'turns:turn.cloudflare.com:443?transport=tcp',
+          ),
+        }));
+      },
+    });
   } else {
     const turnPort = await freePort('127.0.0.1');
     const started = startCoturn({
-      name, label: `msginq.e2e=${name}`, listeningIp: '127.0.0.1', port: turnPort, secret,
-      realm: 'msginq-e2e.invalid', log: false,
+      name,
+      label: `msginq.e2e=${name}`,
+      listeningIp: '127.0.0.1',
+      port: turnPort,
+      secret,
+      realm: 'msginq-e2e.invalid',
+      log: false,
     });
     if (!started) throw new Error('Could not start local coturn container');
     containerCreated = true;
-    signal = createSignalServer({ origin: `http://127.0.0.1:${webPort}`, turn: {
-      urls: `turn:127.0.0.1:${turnPort}?transport=udp`, sharedSecret: secret,
-    } });
+    signal = createSignalServer({
+      origin: `http://127.0.0.1:${webPort}`,
+      turn: {
+        urls: `turn:127.0.0.1:${turnPort}?transport=udp`,
+        sharedSecret: secret,
+      },
+    });
   }
   await signal.listen(signalPort, '127.0.0.1');
   web = await preview({
-    root: 'apps/web', configFile: false,
-    preview: { host: '127.0.0.1', port: webPort, strictPort: true,
-      proxy: { '/signal': { target: `ws://127.0.0.1:${signalPort}`, ws: true },
-        '^/i(?:/|$)': { target: `http://127.0.0.1:${signalPort}` } } },
+    root: 'apps/web',
+    configFile: false,
+    preview: {
+      host: '127.0.0.1',
+      port: webPort,
+      strictPort: true,
+      proxy: {
+        '/signal': { target: `ws://127.0.0.1:${signalPort}`, ws: true },
+        '^/i(?:/|$)': { target: `http://127.0.0.1:${signalPort}` },
+      },
+    },
   });
   if (interrupted) throw new Error('Fixture interrupted');
   child = spawn('npx', ['playwright', 'test', ...process.argv.slice(2)], {
@@ -95,14 +121,20 @@ try {
       ...(tlsOnly ? { E2E_EXPECT_RELAY_PROTOCOL: 'tls' } : {}),
     },
   });
-  child.stdout!.on('data', (chunk: Buffer) => { process.stdout.write(chunk); runLog.write(chunk); });
-  child.stderr!.on('data', (chunk: Buffer) => { process.stderr.write(chunk); runLog.write(chunk); });
+  child.stdout!.on('data', (chunk: Buffer) => {
+    process.stdout.write(chunk);
+    runLog.write(chunk);
+  });
+  child.stderr!.on('data', (chunk: Buffer) => {
+    process.stderr.write(chunk);
+    runLog.write(chunk);
+  });
   exitCode = await new Promise<number>((resolve) => {
     child!.once('error', () => resolve(1));
     child!.once('exit', (code) => resolve(code ?? 1));
   });
 } catch (error) {
-  log(`E2E fixture setup failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+  log(`E2E fixture setup failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 } finally {
   try {
     if (web) await new Promise<void>((resolve) => web!.httpServer.close(() => resolve()));

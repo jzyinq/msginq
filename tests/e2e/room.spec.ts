@@ -27,15 +27,40 @@ async function instrument(context: BrowserContext) {
       iceErrors: [] as number[],
     };
     const allowed = new Set([
-      'turn', 'turn-unavailable', 'join-challenge', 'join-proof', 'socket-auth',
-      'authorize', 'join', 'proof', 'welcome', 'member', 'roster', 'offer', 'answer', 'signal', 'room-end',
-      'liveness-challenge', 'liveness-response',
-      'guest-connected', 'guest-authenticated', 'guest-admitted',
-      'invite-used', 'guest-key-used', 'turn-unavailable', 'error',
+      'turn',
+      'turn-unavailable',
+      'join-challenge',
+      'join-proof',
+      'socket-auth',
+      'authorize',
+      'join',
+      'proof',
+      'welcome',
+      'member',
+      'roster',
+      'offer',
+      'answer',
+      'signal',
+      'room-end',
+      'liveness-challenge',
+      'liveness-response',
+      'guest-connected',
+      'guest-authenticated',
+      'guest-admitted',
+      'invite-used',
+      'guest-key-used',
+      'turn-unavailable',
+      'error',
     ]);
     const safeErrorCodes = new Set([
-      'bad-request', 'forbidden', 'invite-used', 'guest-key-used',
-      'turn-unavailable', 'room-full', 'room-ended', 'unauthorized',
+      'bad-request',
+      'forbidden',
+      'invite-used',
+      'guest-key-used',
+      'turn-unavailable',
+      'room-full',
+      'room-ended',
+      'unauthorized',
     ]);
     const channelTypes = new Set(['welcome', 'roster', 'receipt']);
     const countChannelType = (direction: 'inbound' | 'outbound', data: unknown) => {
@@ -46,7 +71,9 @@ async function instrument(context: BrowserContext) {
           const counts = diagnostics.channelFrames[direction];
           counts[type] = Math.min((counts[type] ?? 0) + 1, 1000);
         }
-      } catch { /* Ignore non-JSON channel data without retaining it. */ }
+      } catch {
+        /* Ignore non-JSON channel data without retaining it. */
+      }
     };
     const countType = (direction: 'inbound' | 'outbound', data: unknown) => {
       if (typeof data !== 'string' || data.length > 256 * 1024) return;
@@ -65,7 +92,9 @@ async function instrument(context: BrowserContext) {
             counts[key] = Math.min((counts[key] ?? 0) + 1, 1000);
           }
         }
-      } catch { /* Ignore non-JSON signaling data without retaining it. */ }
+      } catch {
+        /* Ignore non-JSON signaling data without retaining it. */
+      }
     };
     if (enableDiagnostics) {
       const OriginalWebSocket = window.WebSocket;
@@ -73,7 +102,11 @@ async function instrument(context: BrowserContext) {
         constructor(url: string | URL, protocols?: string | string[]) {
           super(url, protocols);
           let isSignal = false;
-          try { isSignal = new URL(String(url), location.href).pathname === '/signal'; } catch { /* ignore */ }
+          try {
+            isSignal = new URL(String(url), location.href).pathname === '/signal';
+          } catch {
+            /* ignore */
+          }
           if (isSignal) {
             this.addEventListener('message', (event) => countType('inbound', event.data));
             const originalSend = this.send.bind(this);
@@ -96,7 +129,9 @@ async function instrument(context: BrowserContext) {
           channel.addEventListener('message', (event) => countChannelType('inbound', event.data));
           // The lib declares send() as four overloads; the patch accepts the
           // union the app may pass, so the original gets the same loose shape.
-          const originalSend = channel.send.bind(channel) as (data: string | ArrayBufferLike | Blob | ArrayBufferView) => void;
+          const originalSend = channel.send.bind(channel) as (
+            data: string | ArrayBufferLike | Blob | ArrayBufferView,
+          ) => void;
           channel.send = (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {
             countChannelType('outbound', typeof data === 'string' ? data : '');
             originalSend(data);
@@ -150,40 +185,55 @@ async function instrument(context: BrowserContext) {
         });
       }
     };
-    if (enableDiagnostics) Object.defineProperty(window, '__e2eDiagnostics', { value: async () => ({
-      ...diagnostics,
-      selected: await Promise.all(peers.map(async (peer) => {
-        const stats = await peer.getStats();
-        const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
-        const pair = transport && stats.get(transport.selectedCandidatePairId);
-        return {
-          localType: pair && stats.get(pair.localCandidateId)?.candidateType,
-          relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
-          remoteType: pair && stats.get(pair.remoteCandidateId)?.candidateType,
-          dtlsState: transport?.dtlsState,
-        };
-      })),
-      ui: {
-        openerVisible: [...document.querySelectorAll('body *')].some((node) =>
-          node.textContent?.startsWith('Hello from the opener') && node.getClientRects().length > 0),
-        waitingVisible: [...document.querySelectorAll('body *')].some((node) =>
-          node.textContent === 'Waiting for someone to join' && node.getClientRects().length > 0),
-        unableToConnectVisible: [...document.querySelectorAll('body *')].some((node) =>
-          node.textContent === 'Unable to connect' && node.getClientRects().length > 0),
-      },
-    }) });
+    if (enableDiagnostics)
+      Object.defineProperty(window, '__e2eDiagnostics', {
+        value: async () => ({
+          ...diagnostics,
+          selected: await Promise.all(
+            peers.map(async (peer) => {
+              const stats = await peer.getStats();
+              const transport = [...stats.values()].find(
+                (item) => item.type === 'transport' && item.selectedCandidatePairId,
+              );
+              const pair = transport && stats.get(transport.selectedCandidatePairId);
+              return {
+                localType: pair && stats.get(pair.localCandidateId)?.candidateType,
+                relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
+                remoteType: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+                dtlsState: transport?.dtlsState,
+              };
+            }),
+          ),
+          ui: {
+            openerVisible: [...document.querySelectorAll('body *')].some(
+              (node) => node.textContent?.startsWith('Hello from the opener') && node.getClientRects().length > 0,
+            ),
+            waitingVisible: [...document.querySelectorAll('body *')].some(
+              (node) => node.textContent === 'Waiting for someone to join' && node.getClientRects().length > 0,
+            ),
+            unableToConnectVisible: [...document.querySelectorAll('body *')].some(
+              (node) => node.textContent === 'Unable to connect' && node.getClientRects().length > 0,
+            ),
+          },
+        }),
+      });
     Object.defineProperty(window, '__relaySummary', {
-      value: async () => Promise.all(peers.map(async (peer) => {
-        const stats = await peer.getStats();
-        const transport = [...stats.values()].find((item) => item.type === 'transport' && item.selectedCandidatePairId);
-        const pair = transport && stats.get(transport.selectedCandidatePairId);
-        return {
-          policy: peer.getConfiguration().iceTransportPolicy,
-          local: pair && stats.get(pair.localCandidateId)?.candidateType,
-          relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
-          remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
-        };
-      })),
+      value: async () =>
+        Promise.all(
+          peers.map(async (peer) => {
+            const stats = await peer.getStats();
+            const transport = [...stats.values()].find(
+              (item) => item.type === 'transport' && item.selectedCandidatePairId,
+            );
+            const pair = transport && stats.get(transport.selectedCandidatePairId);
+            return {
+              policy: peer.getConfiguration().iceTransportPolicy,
+              local: pair && stats.get(pair.localCandidateId)?.candidateType,
+              relayProtocol: pair && stats.get(pair.localCandidateId)?.relayProtocol,
+              remote: pair && stats.get(pair.remoteCandidateId)?.candidateType,
+            };
+          }),
+        ),
     });
   }, diagnosticMode);
 }
@@ -207,28 +257,39 @@ test('creator and guest admit over relay and receive the opener', async ({ brows
     expect(fragment.length).toBeGreaterThan(1);
     second = await guest.newPage();
     stage = 'guest admission and opener';
-    try { await second.goto(`${baseURL}/${fragment}`); } catch { throw new Error('Guest navigation failed'); }
+    try {
+      await second.goto(`${baseURL}/${fragment}`);
+    } catch {
+      throw new Error('Guest navigation failed');
+    }
     const bubble = second.locator('.bubble').filter({ hasText: 'Hello from the opener' });
     await expect(bubble).toBeVisible({ timeout: 30000 });
     expect(await bubble.textContent()).toBe(opener);
     stage = 'selected relay candidate pairs';
     for (const page of [first, second]) {
-      await expect.poll(async () => page.evaluate(async () =>
-        (window as any).__relaySummary())).toEqual(
-        expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
-      );
+      await expect
+        .poll(async () => page.evaluate(async () => (window as any).__relaySummary()))
+        .toEqual(
+          expect.arrayContaining([expect.objectContaining({ policy: 'relay', local: 'relay', remote: 'relay' })]),
+        );
       const summaries = await page.evaluate(async () => (window as any).__relaySummary());
       expect(summaries.every((item: { policy: string }) => item.policy === 'relay')).toBe(true);
       if (process.env.E2E_EXPECT_RELAY_PROTOCOL === 'tls') {
-        expect(summaries.some((item: { relayProtocol?: string }) =>
-          item.relayProtocol === 'tcp' || item.relayProtocol === 'tls')).toBe(true);
+        expect(
+          summaries.some(
+            (item: { relayProtocol?: string }) => item.relayProtocol === 'tcp' || item.relayProtocol === 'tls',
+          ),
+        ).toBe(true);
       }
     }
   } catch {
     // Never report browser exception text, URLs, DOM snapshots or SDP.
     if (diagnosticMode) {
-      const reports = await Promise.all([first, second].map(async (page) =>
-        page ? page.evaluate(async () => await (window as any).__e2eDiagnostics?.() ?? null) : null));
+      const reports = await Promise.all(
+        [first, second].map(async (page) =>
+          page ? page.evaluate(async () => (await (window as any).__e2eDiagnostics?.()) ?? null) : null,
+        ),
+      );
       console.error('E2E bounded diagnostics:', JSON.stringify(reports));
     }
     throw new Error(`E2E failed at: ${stage}`);

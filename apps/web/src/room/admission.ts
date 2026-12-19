@@ -50,16 +50,9 @@ export interface AdmissionOptions {
   readonly challengeLifetimeMs?: number;
   readonly generateAlias?: () => string;
   readonly emitProof?: (proof: string) => void | Promise<void>;
-  readonly verifyProofContext?: (
-    proof: string,
-    context: CommitContext,
-  ) => boolean | Promise<boolean>;
-  readonly isAuthenticatedRelay?: (
-    context: CommitContext,
-  ) => boolean | Promise<boolean>;
-  readonly isSeatApproved?: (
-    context: CommitContext,
-  ) => boolean | Promise<boolean>;
+  readonly verifyProofContext?: (proof: string, context: CommitContext) => boolean | Promise<boolean>;
+  readonly isAuthenticatedRelay?: (context: CommitContext) => boolean | Promise<boolean>;
+  readonly isSeatApproved?: (context: CommitContext) => boolean | Promise<boolean>;
 }
 
 export interface Admission {
@@ -88,11 +81,7 @@ export interface Admission {
    * Creator-side only: bind a challenge to the exact prospect connection
    * before it is sent through the targeted signaling operation.
    */
-  issueChallenge(
-    inviteId: string,
-    guestKeyId: string,
-    connectionId: string,
-  ): Promise<string>;
+  issueChallenge(inviteId: string, guestKeyId: string, connectionId: string): Promise<string>;
 }
 
 interface PendingChallenge {
@@ -117,12 +106,7 @@ function invalid(message: string): never {
 }
 
 function requireIdentifier(value: unknown, field: string): string {
-  if (
-    typeof value !== 'string' ||
-    value.length === 0 ||
-    value.length > 256 ||
-    /[\u0000-\u001f\u007f]/u.test(value)
-  ) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256 || /[\u0000-\u001f\u007f]/u.test(value)) {
     invalid(`invalid ${field}`);
   }
   return value;
@@ -135,10 +119,7 @@ function randomIdentifier(): string {
   cryptoApi.getRandomValues(bytes);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
 }
 
 function nowMs(now: () => number): number {
@@ -180,13 +161,8 @@ export function createAdmission(options: AdmissionOptions): Admission {
     invalid('identity is required');
   }
   const now = options.now ?? (() => Date.now());
-  const challengeLifetimeMs =
-    options.challengeLifetimeMs ?? defaultChallengeLifetimeMs;
-  if (
-    !Number.isInteger(challengeLifetimeMs) ||
-    challengeLifetimeMs <= 0 ||
-    challengeLifetimeMs > 120_000
-  ) {
+  const challengeLifetimeMs = options.challengeLifetimeMs ?? defaultChallengeLifetimeMs;
+  if (!Number.isInteger(challengeLifetimeMs) || challengeLifetimeMs <= 0 || challengeLifetimeMs > 120_000) {
     invalid('invalid challenge lifetime');
   }
 
@@ -229,8 +205,10 @@ export function createAdmission(options: AdmissionOptions): Admission {
         claims.delete(id);
       }
     }
-    if (committedGuestKeys.size >= maxJoinsPerRoom ||
-        [...claims.values()].filter((claim) => !claim.committedGuestKeyId).length >= maxOpenClaims) {
+    if (
+      committedGuestKeys.size >= maxJoinsPerRoom ||
+      [...claims.values()].filter((claim) => !claim.committedGuestKeyId).length >= maxOpenClaims
+    ) {
       throw new Error('too many join attempts');
     }
     const state: InviteState = { invite: link };
@@ -238,11 +216,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
     return state;
   };
 
-  const issueChallenge = (
-    inviteId: string,
-    guestKeyId: string,
-    connectionId: string,
-  ): Promise<string> =>
+  const issueChallenge = (inviteId: string, guestKeyId: string, connectionId: string): Promise<string> =>
     serialize(serial, async () => {
       ensureCreator(options.role);
       requireIdentifier(inviteId, 'invite ID');
@@ -258,17 +232,10 @@ export function createAdmission(options: AdmissionOptions): Admission {
       const current = state.pending;
       const currentNow = nowMs(now);
       if (current && current.expiresAt > currentNow) {
-        if (
-          current.guestKeyId === guestKeyId &&
-          current.connectionId === connectionId &&
-          current.reservation
-        ) {
+        if (current.guestKeyId === guestKeyId && current.connectionId === connectionId && current.reservation) {
           throw new Error('join challenge was already consumed');
         }
-        if (
-          current.guestKeyId !== guestKeyId ||
-          current.connectionId !== connectionId
-        ) {
+        if (current.guestKeyId !== guestKeyId || current.connectionId !== connectionId) {
           throw new Error('invite has a pending claim');
         }
         // A second explicit issue is a retry: rotate the challenge so a proof
@@ -316,11 +283,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
       throw new Error('join challenge was already used');
     }
     const attempt = (async (): Promise<string> => {
-      const proof = await proveInvite(
-        invite.secret,
-        challengeToken,
-        options.identity.keyId,
-      );
+      const proof = await proveInvite(invite.secret, challengeToken, options.identity.keyId);
       await options.emitProof?.(proof);
       usedChallengeIds.add(verified.challengeId);
       return proof;
@@ -352,12 +315,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
         if (pending.reservation) {
           continue;
         }
-        const valid = await verifyInviteProof(
-          state.invite.secret,
-          proof,
-          pending.token,
-          pending.guestKeyId,
-        );
+        const valid = await verifyInviteProof(state.invite.secret, proof, pending.token, pending.guestKeyId);
         if (!valid) continue;
 
         const context: CommitContext = {
@@ -366,10 +324,7 @@ export function createAdmission(options: AdmissionOptions): Admission {
           reservationId: randomIdentifier(),
           connectionId: pending.connectionId,
         };
-        if (
-          !options.verifyProofContext ||
-          !(await options.verifyProofContext(proof, context))
-        ) {
+        if (!options.verifyProofContext || !(await options.verifyProofContext(proof, context))) {
           state.pending = undefined;
           throw new Error('proof connection context was not approved');
         }
@@ -416,14 +371,10 @@ export function createAdmission(options: AdmissionOptions): Admission {
         }
         const context = pending.reservation;
         const currentContext =
-          connectionId === undefined || connectionId === context.connectionId
-            ? context
-            : { ...context, connectionId };
+          connectionId === undefined || connectionId === context.connectionId ? context : { ...context, connectionId };
         if (
-          (options.isSeatApproved &&
-            !(await options.isSeatApproved(currentContext))) ||
-          (options.isAuthenticatedRelay &&
-            !(await options.isAuthenticatedRelay(currentContext)))
+          (options.isSeatApproved && !(await options.isSeatApproved(currentContext))) ||
+          (options.isAuthenticatedRelay && !(await options.isAuthenticatedRelay(currentContext)))
         ) {
           throw new Error('authenticated relay and approved seat are required');
         }
@@ -431,9 +382,11 @@ export function createAdmission(options: AdmissionOptions): Admission {
           throw new Error('authenticated relay and approved seat are required');
         }
         const prepared = await prepare?.(state.welcome);
-        if (!(await options.isSeatApproved(currentContext)) ||
-            !(await options.isAuthenticatedRelay(currentContext)) ||
-            (prepared && !prepared())) {
+        if (
+          !(await options.isSeatApproved(currentContext)) ||
+          !(await options.isAuthenticatedRelay(currentContext)) ||
+          (prepared && !prepared())
+        ) {
           throw new Error('authenticated relay and approved seat are required');
         }
         pending.reservation = currentContext;
@@ -441,32 +394,21 @@ export function createAdmission(options: AdmissionOptions): Admission {
       }
 
       const pending = state.pending;
-      if (
-        !pending ||
-        !pending.reservation ||
-        pending.guestKeyId !== guestKeyId
-      ) {
+      if (!pending || !pending.reservation || pending.guestKeyId !== guestKeyId) {
         throw new Error('approved reservation is required');
       }
       const context = pending.reservation;
-      if (
-        connectionId !== undefined &&
-        connectionId !== context.connectionId
-      ) {
+      if (connectionId !== undefined && connectionId !== context.connectionId) {
         throw new Error('commit connection context does not match reservation');
       }
       if (!options.isSeatApproved || !(await options.isSeatApproved(context))) {
         throw new Error('approved seat is required');
       }
-      if (
-        !options.isAuthenticatedRelay ||
-        !(await options.isAuthenticatedRelay(context))
-      ) {
+      if (!options.isAuthenticatedRelay || !(await options.isAuthenticatedRelay(context))) {
         throw new Error('authenticated relay is required');
       }
 
-      const alias =
-        options.generateAlias?.() ?? defaultAlias();
+      const alias = options.generateAlias?.() ?? defaultAlias();
       const member: MemberFrame = {
         v: 1,
         type: 'member',
@@ -484,9 +426,11 @@ export function createAdmission(options: AdmissionOptions): Admission {
       });
       parseData({ v: 1, type: 'welcome', roomId, ...welcome });
       const prepared = await prepare?.(welcome);
-      if (!(await options.isSeatApproved(context)) ||
-          !(await options.isAuthenticatedRelay(context)) ||
-          (prepared && !prepared())) {
+      if (
+        !(await options.isSeatApproved(context)) ||
+        !(await options.isAuthenticatedRelay(context)) ||
+        (prepared && !prepared())
+      ) {
         throw new Error('authenticated relay and approved seat are required');
       }
       state.committedGuestKeyId = guestKeyId;

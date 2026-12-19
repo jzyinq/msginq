@@ -27,16 +27,18 @@ if (runtime) {
   const usageLog = setInterval(() => {
     const usage = signal.usage();
     const memory = process.memoryUsage();
-    process.stdout.write(`${JSON.stringify({
-      usage: 'signal',
-      connections: usage.connections,
-      rooms: usage.rooms,
-      members: usage.members,
-      images: usage.images,
-      imageMb: mb(usage.imageBytes),
-      rssMb: mb(memory.rss),
-      heapMb: mb(memory.heapUsed),
-    })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({
+        usage: 'signal',
+        connections: usage.connections,
+        rooms: usage.rooms,
+        members: usage.members,
+        images: usage.images,
+        imageMb: mb(usage.imageBytes),
+        rssMb: mb(memory.rss),
+        heapMb: mb(memory.heapUsed),
+      })}\n`,
+    );
   }, 60_000);
   usageLog.unref();
 

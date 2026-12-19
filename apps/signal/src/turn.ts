@@ -33,23 +33,15 @@ function normalizeUrls(value: string | readonly string[]): string[] {
   return urls;
 }
 
-function normalizeSecret(
-  config: TurnConfig,
-): string | Uint8Array {
+function normalizeSecret(config: TurnConfig): string | Uint8Array {
   const secret = config.sharedSecret ?? config.secret;
-  if (
-    typeof secret !== 'string' &&
-    !(secret instanceof Uint8Array)
-  ) {
+  if (typeof secret !== 'string' && !(secret instanceof Uint8Array)) {
     invalid('TURN shared secret is required');
   }
   if (secret.length === 0 || secret.length > 512) {
     invalid('invalid TURN shared secret');
   }
-  if (
-    typeof secret === 'string' &&
-    encoder.encode(secret).byteLength > 512
-  ) {
+  if (typeof secret === 'string' && encoder.encode(secret).byteLength > 512) {
     invalid('invalid TURN shared secret');
   }
   return secret;
@@ -75,11 +67,7 @@ function normalizeSubject(subject: string): string {
  * The lifetime is intentionally fixed for the MVP so callers cannot
  * accidentally mint a long-lived relay credential.
  */
-export function issueTurnConfig(
-  config: TurnConfig,
-  subject: string,
-  nowMs: number,
-): RTCIceServer[] {
+export function issueTurnConfig(config: TurnConfig, subject: string, nowMs: number): RTCIceServer[] {
   if (!Number.isFinite(nowMs) || nowMs < 0) {
     invalid('invalid TURN clock');
   }
@@ -88,9 +76,7 @@ export function issueTurnConfig(
   const normalizedSubject = normalizeSubject(subject);
   const expiry = Math.floor(nowMs / 1000) + TURN_CREDENTIAL_LIFETIME_SECONDS;
   const username = `${expiry}:${normalizedSubject}`;
-  const credential = createHmac('sha1', sharedSecret)
-    .update(username, 'utf8')
-    .digest('base64');
+  const credential = createHmac('sha1', sharedSecret).update(username, 'utf8').digest('base64');
 
   return [
     {
@@ -101,8 +87,7 @@ export function issueTurnConfig(
   ];
 }
 
-const cloudflareCredentialEndpoint =
-  'https://rtc.live.cloudflare.com/v1/turn/keys/';
+const cloudflareCredentialEndpoint = 'https://rtc.live.cloudflare.com/v1/turn/keys/';
 const cloudflareResponseLimitBytes = 65_536;
 const cloudflareRequestDeadlineMs = 3_000;
 const cloudflareRelayUrls = [
@@ -199,11 +184,7 @@ function parseCloudflareCredentials(payload: unknown): RTCIceServer[] {
       credential = server.credential;
     }
   }
-  if (
-    username === undefined ||
-    credential === undefined ||
-    !cloudflareRelayUrls.every((url) => urls.has(url))
-  ) {
+  if (username === undefined || credential === undefined || !cloudflareRelayUrls.every((url) => urls.has(url))) {
     throw new Error();
   }
   return [{ urls: [...cloudflareRelayUrls], username, credential }];
@@ -214,9 +195,7 @@ function parseCloudflareCredentials(payload: unknown): RTCIceServer[] {
  * function requests fixed 600-second credentials and exposes only validated
  * UDP/3478 and TLS/TCP/443 relay URLs.
  */
-export function createCloudflareTurnIssuer(
-  options: CloudflareTurnIssuerOptions,
-): () => Promise<RTCIceServer[]> {
+export function createCloudflareTurnIssuer(options: CloudflareTurnIssuerOptions): () => Promise<RTCIceServer[]> {
   if (
     typeof options.keyId !== 'string' ||
     options.keyId.length === 0 ||

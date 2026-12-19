@@ -29,8 +29,16 @@ it('gives every link its own secret, unrelated to what the server sees', async (
 
 it('rejects malformed links', async () => {
   const { fragment } = await createInvite('room-1', (await createIdentity()).publicKey);
-  for (const broken of ['', '#', fragment.slice(0, -1), `${fragment}A`, fragment.slice(1), '#v1.eyJyb29tSWQiOiJyb29tLTEifQ',
-    `${fragment.slice(0, -1)}B`, fragment.replace(/.$/, '+')]) {
+  for (const broken of [
+    '',
+    '#',
+    fragment.slice(0, -1),
+    `${fragment}A`,
+    fragment.slice(1),
+    '#v1.eyJyb29tSWQiOiJyb29tLTEifQ',
+    `${fragment.slice(0, -1)}B`,
+    fragment.replace(/.$/, '+'),
+  ]) {
     expect(await decodeInvite(broken)).toBeNull();
   }
 });

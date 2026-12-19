@@ -54,25 +54,27 @@ export function readEditor(root: HTMLElement): string {
 }
 
 export function writeEditor(root: HTMLElement, value: string): void {
-  root.replaceChildren(...formatMessage(value).map((part) => {
-    if (part.type === 'text') return document.createTextNode(part.text);
-    if (part.type === 'link') {
-      const link = document.createElement('a');
-      link.href = part.href;
-      link.textContent = part.text;
-      return link;
-    }
-    if (part.type === 'code') {
-      const code = document.createElement('font');
-      code.setAttribute('face', codeFace);
-      code.textContent = part.text;
-      return code;
-    }
-    const element = document.createElement(part.type === 'em' ? 'i' : 'b');
-    if (part.type === 'strong-em') element.append(document.createElement('i'));
-    (element.firstElementChild ?? element).textContent = part.text;
-    return element;
-  }));
+  root.replaceChildren(
+    ...formatMessage(value).map((part) => {
+      if (part.type === 'text') return document.createTextNode(part.text);
+      if (part.type === 'link') {
+        const link = document.createElement('a');
+        link.href = part.href;
+        link.textContent = part.text;
+        return link;
+      }
+      if (part.type === 'code') {
+        const code = document.createElement('font');
+        code.setAttribute('face', codeFace);
+        code.textContent = part.text;
+        return code;
+      }
+      const element = document.createElement(part.type === 'em' ? 'i' : 'b');
+      if (part.type === 'strong-em') element.append(document.createElement('i'));
+      (element.firstElementChild ?? element).textContent = part.text;
+      return element;
+    }),
+  );
 }
 
 /** Empties the editor, including formatting the browser would apply to new text. */

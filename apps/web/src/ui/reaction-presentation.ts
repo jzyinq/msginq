@@ -14,7 +14,8 @@ export function formatReactors(
   nameOf: (memberId: string) => string,
 ): string {
   const names = memberIds.map((memberId, index) =>
-    memberId === selfId ? (index === 0 ? 'You' : 'you') : nameOf(memberId));
+    memberId === selfId ? (index === 0 ? 'You' : 'you') : nameOf(memberId),
+  );
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 

@@ -9,7 +9,10 @@ import { ImageStore, sniffImage } from '../src/images';
 import { createRoomService } from '../src/rooms';
 import { connection, last, messagesOf, openRoom } from './helpers';
 
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==', 'base64');
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==',
+  'base64',
+);
 const origin = 'https://chat.example.test';
 const servers: SignalServer[] = [];
 
@@ -28,7 +31,9 @@ function call(
     const handle = request({ host: '127.0.0.1', port, method, path, headers }, (response) => {
       const chunks: Buffer[] = [];
       response.on('data', (chunk: Buffer) => chunks.push(chunk));
-      response.on('end', () => resolve({ statusCode: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }));
+      response.on('end', () =>
+        resolve({ statusCode: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }),
+      );
     });
     handle.on('error', reject);
     handle.end(body);
@@ -47,7 +52,13 @@ describe('image store', () => {
 
   it('uses each ticket once, expires tickets and enforces size limits', () => {
     let now = 1_000;
-    const store = new ImageStore({ now: () => now, maxImageBytes: 100, maxRoomBytes: 2 * png.byteLength, maxTotalBytes: 3 * png.byteLength, ticketLifetimeMs: 10 });
+    const store = new ImageStore({
+      now: () => now,
+      maxImageBytes: 100,
+      maxRoomBytes: 2 * png.byteLength,
+      maxTotalBytes: 3 * png.byteLength,
+      ticketLifetimeMs: 10,
+    });
     const ticket = (roomId: string): string => {
       const issued = store.issueTicket(roomId);
       if (!issued.ok) throw new Error(issued.error);
@@ -76,7 +87,7 @@ describe('image store', () => {
     expect(store.issueTicket('room-c')).toEqual({ ok: false, error: 'image-storage-full' });
   });
 
-  it('forgets a room\'s images and open tickets when the room is deleted', () => {
+  it("forgets a room's images and open tickets when the room is deleted", () => {
     const store = new ImageStore();
     const issued = store.issueTicket('room-a');
     const unused = store.issueTicket('room-a');
@@ -137,7 +148,9 @@ describe('image HTTP routes', () => {
     if (!issued.ok) throw new Error(issued.error);
     const headers = { origin, 'x-upload-ticket': issued.ticket, 'content-type': 'image/png' };
 
-    expect((await call(port, 'POST', '/i', { ...headers, origin: 'https://evil.example.test' }, png)).statusCode).toBe(403);
+    expect((await call(port, 'POST', '/i', { ...headers, origin: 'https://evil.example.test' }, png)).statusCode).toBe(
+      403,
+    );
     expect((await call(port, 'POST', '/i', { origin }, png)).statusCode).toBe(401);
     const uploaded = await call(port, 'POST', '/i', headers, png);
     expect(uploaded.statusCode).toBe(201);
@@ -172,7 +185,13 @@ describe('image HTTP routes', () => {
       if (!issued.ok) throw new Error(issued.error);
       return issued.ticket;
     };
-    const big = await call(port, 'POST', '/i', { origin, 'x-upload-ticket': ticket() }, Buffer.concat([png, Buffer.alloc(2_000)]));
+    const big = await call(
+      port,
+      'POST',
+      '/i',
+      { origin, 'x-upload-ticket': ticket() },
+      Buffer.concat([png, Buffer.alloc(2_000)]),
+    );
     expect(big.statusCode).toBe(413);
     const svg = await call(port, 'POST', '/i', { origin, 'x-upload-ticket': ticket() }, Buffer.from('<svg/>'));
     expect(svg.statusCode).toBe(415);

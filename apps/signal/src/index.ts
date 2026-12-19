@@ -1,10 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {
-  createServer as createHttpServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 
@@ -60,21 +55,11 @@ export interface SignalUsage {
   readonly imageBytes: number;
 }
 
-export function isAllowedSignalOrigin(
-  origin: string | undefined,
-  expectedOrigin: string,
-): boolean {
-  return (
-    typeof origin === 'string' &&
-    origin.length > 0 &&
-    origin === expectedOrigin
-  );
+export function isAllowedSignalOrigin(origin: string | undefined, expectedOrigin: string): boolean {
+  return typeof origin === 'string' && origin.length > 0 && origin === expectedOrigin;
 }
 
-function requestOrigin(
-  request: IncomingMessage,
-  configuredOrigin: string | undefined,
-): string {
+function requestOrigin(request: IncomingMessage, configuredOrigin: string | undefined): string {
   if (configuredOrigin) {
     return configuredOrigin;
   }
@@ -86,10 +71,7 @@ function requestOrigin(
   return `${encrypted ? 'https' : 'http'}://${host}`;
 }
 
-function allowedOrigin(
-  request: IncomingMessage,
-  options: SignalServerOptions,
-): boolean {
+function allowedOrigin(request: IncomingMessage, options: SignalServerOptions): boolean {
   const origin = request.headers.origin;
   const expected = requestOrigin(request, options.origin);
   if (isAllowedSignalOrigin(origin, expected)) {
@@ -97,9 +79,7 @@ function allowedOrigin(
   }
   return (
     typeof origin === 'string' &&
-    (options.allowedOrigins ?? []).some((candidate) =>
-      isAllowedSignalOrigin(origin, candidate),
-    )
+    (options.allowedOrigins ?? []).some((candidate) => isAllowedSignalOrigin(origin, candidate))
   );
 }
 
@@ -122,11 +102,7 @@ function requestPath(request: IncomingMessage): string | null {
   }
 }
 
-function writeText(
-  response: ServerResponse,
-  statusCode: number,
-  body: string,
-): void {
+function writeText(response: ServerResponse, statusCode: number, body: string): void {
   response.statusCode = statusCode;
   response.setHeader('content-type', 'application/json; charset=utf-8');
   response.setHeader('cache-control', 'no-store');
@@ -171,11 +147,7 @@ function readBody(request: IncomingMessage, limit: number): Promise<Buffer | nul
   });
 }
 
-async function receiveImage(
-  request: IncomingMessage,
-  response: ServerResponse,
-  images: ImageStore,
-): Promise<void> {
+async function receiveImage(request: IncomingMessage, response: ServerResponse, images: ImageStore): Promise<void> {
   const ticket = request.headers['x-upload-ticket'];
   if (typeof ticket !== 'string' || !imageIdPattern.test(ticket) || !images.ticketIsValid(ticket)) {
     response.setHeader('connection', 'close');
@@ -203,12 +175,7 @@ async function receiveImage(
   else writeText(response, uploadErrorStatus[stored.error], JSON.stringify({ error: stored.error }));
 }
 
-function serveImage(
-  request: IncomingMessage,
-  response: ServerResponse,
-  images: ImageStore,
-  id: string,
-): void {
+function serveImage(request: IncomingMessage, response: ServerResponse, images: ImageStore, id: string): void {
   const image = images.get(id);
   if (!image) {
     writeText(response, 404, '{"error":"not-found"}');
@@ -227,10 +194,7 @@ function serveImage(
   response.end(request.method === 'HEAD' ? undefined : image.bytes);
 }
 
-function rejectUpgrade(
-  socket: NodeJS.WritableStream & { destroy: () => void },
-  statusCode: number,
-): void {
+function rejectUpgrade(socket: NodeJS.WritableStream & { destroy: () => void }, statusCode: number): void {
   const statusText =
     statusCode === 400
       ? 'Bad Request'
@@ -240,9 +204,7 @@ function rejectUpgrade(
           ? 'Service Unavailable'
           : 'Upgrade Required';
   try {
-    socket.write(
-      `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`,
-    );
+    socket.write(`HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`);
   } finally {
     socket.destroy();
   }
@@ -274,12 +236,7 @@ function rawText(raw: RawData): string {
   return raw.toString('utf8');
 }
 
-function boundedInteger(
-  value: number,
-  minimum: number,
-  maximum: number,
-  field: string,
-): number {
+function boundedInteger(value: number, minimum: number, maximum: number, field: string): number {
   if (!Number.isInteger(value) || value < minimum || value > maximum) {
     throw new RangeError(`invalid ${field}`);
   }
@@ -294,11 +251,7 @@ function boundedDuration(value: number, field: string): number {
 }
 
 function isAuthenticatedMessage(message: SignalServerMessage): boolean {
-  return (
-    message.type === 'room-opened' ||
-    message.type === 'room-resumed' ||
-    message.type === 'guest-connected'
-  );
+  return message.type === 'room-opened' || message.type === 'room-resumed' || message.type === 'guest-connected';
 }
 
 interface OutboundItem {
@@ -336,12 +289,7 @@ export class OutboundQueue {
 
   private terminalTimer?: NodeJS.Timeout;
 
-  public constructor(
-    socket: WebSocket,
-    maxMessages: number,
-    maxBytes: number,
-    onFailure: () => void,
-  ) {
+  public constructor(socket: WebSocket, maxMessages: number, maxBytes: number, onFailure: () => void) {
     this.socket = socket;
     this.maxMessages = maxMessages;
     this.maxBytes = maxBytes;
@@ -360,10 +308,7 @@ export class OutboundQueue {
       return;
     }
     const bytes = Buffer.byteLength(encoded);
-    if (
-      this.queue.length >= this.maxMessages ||
-      this.queuedBytes + bytes > this.maxBytes
-    ) {
+    if (this.queue.length >= this.maxMessages || this.queuedBytes + bytes > this.maxBytes) {
       this.fail();
       return;
     }
@@ -372,19 +317,12 @@ export class OutboundQueue {
     this.pump();
   }
 
-  public closeAfter(
-    message: SignalServerMessage,
-    code?: number,
-    reason?: string,
-  ): void {
+  public closeAfter(message: SignalServerMessage, code?: number, reason?: string): void {
     if (!this.accepting || this.closing) {
       this.forceClose(code, reason);
       return;
     }
-    if (
-      this.socket.readyState !== WebSocket.OPEN &&
-      this.socket.readyState !== WebSocket.CONNECTING
-    ) {
+    if (this.socket.readyState !== WebSocket.OPEN && this.socket.readyState !== WebSocket.CONNECTING) {
       this.forceClose(code, reason);
       return;
     }
@@ -449,10 +387,7 @@ export class OutboundQueue {
         this.pumping = false;
         if (error) {
           if (item.terminal) {
-            this.forceClose(
-              this.terminalClose?.code,
-              this.terminalClose?.reason,
-            );
+            this.forceClose(this.terminalClose?.code, this.terminalClose?.reason);
           } else {
             this.fail();
           }
@@ -467,10 +402,7 @@ export class OutboundQueue {
     } catch {
       this.pumping = false;
       if (item.terminal) {
-        this.forceClose(
-          this.terminalClose?.code,
-          this.terminalClose?.reason,
-        );
+        this.forceClose(this.terminalClose?.code, this.terminalClose?.reason);
       } else {
         this.fail();
       }
@@ -479,10 +411,7 @@ export class OutboundQueue {
 
   private fail(): void {
     if (this.closing) {
-      this.forceClose(
-        this.terminalClose?.code,
-        this.terminalClose?.reason,
-      );
+      this.forceClose(this.terminalClose?.code, this.terminalClose?.reason);
       return;
     }
     if (!this.accepting) {
@@ -540,9 +469,7 @@ export class OutboundQueue {
   }
 }
 
-function stripServerOptions(
-  options: SignalServerOptions,
-): RoomServiceOptions {
+function stripServerOptions(options: SignalServerOptions): RoomServiceOptions {
   const {
     origin: _origin,
     allowedOrigins: _allowedOrigins,
@@ -559,23 +486,12 @@ function stripServerOptions(
   return roomOptions;
 }
 
-export function createSignalServer(
-  options: SignalServerOptions = {},
-): SignalServer {
+export function createSignalServer(options: SignalServerOptions = {}): SignalServer {
   const maxPayloadBytes = options.maxPayloadBytes ?? defaultMaxPayloadBytes;
-  if (
-    !Number.isInteger(maxPayloadBytes) ||
-    maxPayloadBytes <= 0 ||
-    maxPayloadBytes > defaultMaxPayloadBytes
-  ) {
+  if (!Number.isInteger(maxPayloadBytes) || maxPayloadBytes <= 0 || maxPayloadBytes > defaultMaxPayloadBytes) {
     throw new RangeError('invalid signaling payload limit');
   }
-  const maxConnections = boundedInteger(
-    options.maxConnections ?? defaultMaxConnections,
-    1,
-    65_536,
-    'connection limit',
-  );
+  const maxConnections = boundedInteger(options.maxConnections ?? defaultMaxConnections, 1, 65_536, 'connection limit');
   const preAuthLifetimeMs = boundedDuration(
     options.preAuthLifetimeMs ?? defaultPreAuthLifetimeMs,
     'pre-authentication lifetime',
@@ -603,8 +519,7 @@ export function createSignalServer(
     'outbound byte limit',
   );
   const images = options.images ?? new ImageStore();
-  const service =
-    options.roomService ?? createRoomService({ ...stripServerOptions(options), images });
+  const service = options.roomService ?? createRoomService({ ...stripServerOptions(options), images });
   const webSocketServer = new WebSocketServer({
     noServer: true,
     maxPayload: maxPayloadBytes,
@@ -618,10 +533,7 @@ export function createSignalServer(
       writeText(response, 400, '{"error":"bad-request"}');
       return;
     }
-    if (
-      path === '/healthz' &&
-      (request.method === 'GET' || request.method === 'HEAD')
-    ) {
+    if (path === '/healthz' && (request.method === 'GET' || request.method === 'HEAD')) {
       writeText(response, 200, request.method === 'HEAD' ? '' : healthBody);
       return;
     }
@@ -681,14 +593,9 @@ export function createSignalServer(
     let authenticated = false;
     let finalized = false;
     let preAuthTimer: NodeJS.Timeout | undefined;
-    const outbound = new OutboundQueue(
-      webSocket,
-      maxOutboundMessages,
-      maxOutboundBytes,
-      () => {
-        service.disconnect(connectionId);
-      },
-    );
+    const outbound = new OutboundQueue(webSocket, maxOutboundMessages, maxOutboundBytes, () => {
+      service.disconnect(connectionId);
+    });
     const finish = (): void => {
       if (finalized) {
         return;
@@ -723,10 +630,7 @@ export function createSignalServer(
         outbound.closeAfter(message, code, reason);
       },
       close: (code, reason) => {
-        if (
-          webSocket.readyState === WebSocket.OPEN ||
-          webSocket.readyState === WebSocket.CONNECTING
-        ) {
+        if (webSocket.readyState === WebSocket.OPEN || webSocket.readyState === WebSocket.CONNECTING) {
           webSocket.close(code, reason);
         }
       },
@@ -744,10 +648,7 @@ export function createSignalServer(
     let inboundCount = 0;
     const acceptInbound = (): boolean => {
       const now = Date.now();
-      if (
-        now < inboundWindowStartedAt ||
-        now - inboundWindowStartedAt >= inboundRateWindowMs
-      ) {
+      if (now < inboundWindowStartedAt || now - inboundWindowStartedAt >= inboundRateWindowMs) {
         inboundWindowStartedAt = now;
         inboundCount = 0;
       }
@@ -794,10 +695,7 @@ export function createSignalServer(
   heartbeat.unref();
 
   let listening = false;
-  const listen = (
-    port = 0,
-    host = '127.0.0.1',
-  ): Promise<AddressInfo> =>
+  const listen = (port = 0, host = '127.0.0.1'): Promise<AddressInfo> =>
     new Promise((resolve, reject) => {
       const onError = (error: Error): void => {
         server.off('listening', onListening);

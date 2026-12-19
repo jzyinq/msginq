@@ -5,7 +5,17 @@ import { createReactions } from '../src/room/reactions';
 import { formatReactionProblem, formatReactors, quickReactions, searchEmoji } from '../src/ui/reaction-presentation';
 
 const reaction = (changes: Partial<ReactionFrame>) => ({
-  frame: { v: 1, type: 'reaction', roomId: 'r', messageId: 'm', reactorMemberId: 'a', emoji: '👍', on: true, at: 1, ...changes } as ReactionFrame,
+  frame: {
+    v: 1,
+    type: 'reaction',
+    roomId: 'r',
+    messageId: 'm',
+    reactorMemberId: 'a',
+    emoji: '👍',
+    on: true,
+    at: 1,
+    ...changes,
+  } as ReactionFrame,
   token: 'token',
 });
 
@@ -39,7 +49,8 @@ describe('reactions', () => {
   it(`allows ${maxReactionKinds} different emoji per message, and more people on each`, () => {
     const reactions = createReactions();
     const emoji = reactionEmoji.map(([glyph]) => glyph);
-    for (const glyph of emoji.slice(0, maxReactionKinds)) expect(reactions.apply(reaction({ emoji: glyph }))).toBe(true);
+    for (const glyph of emoji.slice(0, maxReactionKinds))
+      expect(reactions.apply(reaction({ emoji: glyph }))).toBe(true);
     const extra = reaction({ emoji: emoji[maxReactionKinds] });
     expect(reactions.problem(extra.frame)).toBe('message-full');
     expect(reactions.apply(extra)).toBe(false);
@@ -63,7 +74,10 @@ describe('reactions', () => {
 
 describe('reaction presentation', () => {
   it('names who reacted, the reader as you, as names stand now', () => {
-    const names = new Map([['a', 'Ola'], ['b', 'Ania']]);
+    const names = new Map([
+      ['a', 'Ola'],
+      ['b', 'Ania'],
+    ]);
     const nameOf = (id: string) => names.get(id) ?? 'Someone';
     expect(formatReactors(['a'], 'me', nameOf)).toBe('Ola');
     expect(formatReactors(['me'], 'me', nameOf)).toBe('You');
@@ -84,7 +98,11 @@ describe('reaction presentation', () => {
   });
 
   it('says which limit stopped a reaction', () => {
-    expect(formatReactionProblem('message-full')).toBe('This message has 10 different reactions, the most it can have. Add yours to one of them.');
-    expect(formatReactionProblem('room-full')).toBe('This room has 256 reactions, the most it can hold. Take one back to add another.');
+    expect(formatReactionProblem('message-full')).toBe(
+      'This message has 10 different reactions, the most it can have. Add yours to one of them.',
+    );
+    expect(formatReactionProblem('room-full')).toBe(
+      'This room has 256 reactions, the most it can hold. Take one back to add another.',
+    );
   });
 });

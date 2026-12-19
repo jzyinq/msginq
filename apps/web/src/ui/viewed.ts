@@ -1,7 +1,4 @@
-export function observeViews(
-  root: HTMLElement,
-  onView: (messageId: string, authorId: string) => void,
-): () => void {
+export function observeViews(root: HTMLElement, onView: (messageId: string, authorId: string) => void): () => void {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
   if (!win) return () => {};
@@ -11,24 +8,38 @@ export function observeViews(
   const selector = '[data-message-id][data-author-id]';
 
   const check = (node: HTMLElement): void => {
-    if (doc.visibilityState !== 'visible' || !doc.hasFocus() ||
-        !intersecting.has(node) || sent.has(node) || !node.dataset.messageId ||
-        !node.dataset.authorId) return;
+    if (
+      doc.visibilityState !== 'visible' ||
+      !doc.hasFocus() ||
+      !intersecting.has(node) ||
+      sent.has(node) ||
+      !node.dataset.messageId ||
+      !node.dataset.authorId
+    )
+      return;
     const rect = node.getBoundingClientRect();
     const bounds = root.getBoundingClientRect();
-    if (rect.bottom <= Math.max(0, bounds.top) || rect.top >= Math.min(win.innerHeight, bounds.bottom) ||
-        rect.right <= Math.max(0, bounds.left) || rect.left >= Math.min(win.innerWidth, bounds.right)) return;
+    if (
+      rect.bottom <= Math.max(0, bounds.top) ||
+      rect.top >= Math.min(win.innerHeight, bounds.bottom) ||
+      rect.right <= Math.max(0, bounds.left) ||
+      rect.left >= Math.min(win.innerWidth, bounds.right)
+    )
+      return;
     sent.add(node);
     onView(node.dataset.messageId, node.dataset.authorId);
   };
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      const node = entry.target as HTMLElement;
-      if (entry.isIntersecting) intersecting.add(node);
-      else intersecting.delete(node);
-      check(node);
-    }
-  }, { root });
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        if (entry.isIntersecting) intersecting.add(node);
+        else intersecting.delete(node);
+        check(node);
+      }
+    },
+    { root },
+  );
   const sync = (): void => {
     const current = new Set(Array.from(root.querySelectorAll<HTMLElement>(selector)));
     for (const node of observed) {
