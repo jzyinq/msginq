@@ -110,8 +110,8 @@ function startLocalCoturn(name, host, port, secret) {
 }
 
 async function main() {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node.js 22.12 or later is required.');
+  const major = Number.parseInt(process.versions.node, 10);
+  if (major < 26) throw new Error('Node.js 26 or later is required.');
   const webPort = Number(process.env.WEB_PORT ?? 5173);
   if (!Number.isInteger(webPort) || webPort < 1 || webPort > 65_535) throw new Error('WEB_PORT must be a port number.');
   const { origin } = new URL(`http://localhost:${webPort}`);

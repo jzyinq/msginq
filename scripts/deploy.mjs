@@ -32,7 +32,7 @@ await build({
   outfile: `${out}/signal/signal.mjs`,
   bundle: true,
   platform: 'node',
-  target: 'node22',
+  target: 'node26',
   format: 'esm',
   // ws is CommonJS and loads Node's own modules with require.
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },

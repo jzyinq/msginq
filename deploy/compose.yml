@@ -14,7 +14,7 @@ x-service: &service
 services:
   signal:
     <<: *service
-    image: node:22-alpine
+    image: node:26-alpine
     user: node
     init: true
     # The JavaScript heap needs about 15 MB with 1000 connections open. The cap

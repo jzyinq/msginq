@@ -44,7 +44,7 @@ through TURN, keeping participants' IP addresses private from each other.
 
 ## Local development
 
-Use Node.js 22.12 or later, npm, and Docker Engine on Linux. From the repository
+Use Node.js 26 or later, npm, and Docker Engine on Linux. From the repository
 root, run:
 
 ```sh
