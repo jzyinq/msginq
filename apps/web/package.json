@@ -7,7 +7,7 @@
     "@fontsource/chakra-petch": "^5.3.1",
     "@fontsource/workbench": "^5.3.1",
     "@msginq/protocol": "0.0.0",
-    "svelte": "^5.60.2"
+    "svelte": "^5.61.1"
   },
   "scripts": {
     "test": "vitest run test",
@@ -18,8 +18,8 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "svelte-check": "^4.7.9",
+    "svelte-check": "^4.8.1",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.1"
+    "vite": "^8.4.4"
   }
 }
